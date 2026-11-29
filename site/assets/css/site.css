@@ -1574,3 +1574,71 @@ h1, h2, h3 { hyphens: manual; }
 /* подсказки поиска на телефоне — во всю ширину шапки, а не по ширине поля */
 @media (max-width: 999px) { .hbar-in { position: relative; } .hbar .search { position: static; } .hbar .suggest { left: 0; right: 0; top: calc(100% + 8px); max-height: min(64vh, 520px); } }
 @media (max-width: 999px) { .hbar .search-i { display: none; } .hbar .search input { background: rgba(11, 42, 107, .05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%235d6c83' stroke-width='2' stroke-linecap='round' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 13px center; } .hbar .search input:focus { background-color: #fff; } }
+
+/* ==========================================================================
+   29.11 — правки заказчика: шапка как на baza.digital, подвал во всю ширину, «О компании» на телефоне,
+   полоса «Есть вопросы?», квадратные фото товаров
+   ========================================================================== */
+
+/* Шапка. Верхняя часть (логотип, адрес, меню) уезжает вместе со страницей, закреплена только строка
+   «Каталог + поиск + сравнение + корзина». Никаких скриптовых «прятаний» — ничего не дёргается и не пропадает. */
+.head { position: static; display: contents; transform: none !important; transition: none !important; will-change: auto; }
+.head .hd, .head .hbar-in { opacity: 1 !important; }
+.hbar { position: sticky; top: 0; z-index: 40; }
+.hd { background: transparent; }
+.hd-nav { background: transparent; border-radius: 0; box-shadow: none; padding: 2px 0 4px; }
+.hd-nav-in { width: fit-content; max-width: 100%; height: auto; margin: 0 auto; padding: 5px; gap: 2px; border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px var(--line), 0 10px 30px -22px rgba(11, 44, 114, .45); }
+.hd-nav-in > a { flex: none; height: 42px; padding: 0 20px; border-radius: 999px; color: var(--ink-2); font-weight: 600; font-size: 15px; transition: background-color 160ms var(--ease), color 160ms var(--ease), box-shadow 160ms var(--ease); }
+.hd-nav-in > a:hover { background: #eef3fb; color: var(--ink); }
+.hd-nav-in > a[aria-current] { background: var(--bar-g); color: #fff; box-shadow: 0 8px 18px -10px rgba(11, 44, 114, .8); }
+.hd-nav-in > a[aria-current]:hover { color: #fff; }
+@media (min-width: 1000px) and (max-width: 1199px) { .hd-nav-in > a { padding: 0 13px; font-size: 14.5px; } }
+.hbar { padding: 8px 0; }
+.hbar-in { transition: box-shadow 320ms var(--ease); }
+@media (max-width: 999px) {
+  .hbar { padding: max(8px, env(safe-area-inset-top)) 0 6px; }
+}
+
+/* Подвал: тёмно-синяя панель во всю ширину, скругление только сверху. Ниже подвала при «оттяжке» страницы — тот же цвет. */
+html { background: linear-gradient(var(--bg) 50%, #0b2a6b 50%); }
+body { background: var(--bg); }
+.ft { margin-top: 48px; padding-bottom: 0; background: #0b2a6b; border-radius: 32px 32px 0 0; }
+.ft > .wrap { padding-left: var(--gut); padding-right: var(--gut); }
+.ft-card { padding: 40px 0 calc(22px + env(safe-area-inset-bottom)); border-radius: 0; background: transparent; }
+@media (min-width: 900px) { .ft { border-radius: 40px 40px 0 0; } .ft-card { padding: 52px 0 26px; } }
+@media (max-width: 999px) { .ft { padding-bottom: 0; } .ft > .wrap { padding: 0 var(--gut); } .ft-card { padding-bottom: calc(100px + env(safe-area-inset-bottom)); } }
+
+/* «О компании» на главной: здание целиком, без обрезки краёв и без тени-фильтра, которая резалась краем блока */
+.about2-pic { position: relative; margin: 0; display: flex; justify-content: center; }
+.about2-pic img { position: relative; z-index: 1; width: 100%; max-width: 640px; height: auto; filter: none; }
+.about2-pic::after { content: ""; position: absolute; z-index: 0; left: 10%; right: 10%; bottom: 2%; height: 14%; border-radius: 50%; background: radial-gradient(closest-side, rgba(11, 44, 114, .28), rgba(11, 44, 114, 0)); }
+@media (max-width: 899px) { .about2 { gap: 18px; padding-bottom: 18px; } .about2-pic img { width: 100%; } }
+@media (min-width: 900px) { .about2-pic { margin: 0; } }
+
+/* «Есть вопросы?» — широкая полоса под первым экраном (раньше висела в левой колонке и оставляла пустоту) */
+.sb-help-wide { margin-top: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 22px 20px; border-radius: var(--r-band); }
+.sb-help-wide .sb-help-art { position: absolute; right: 14px; top: 14px; width: 72px; height: 72px; }
+.sb-help-wide h2 { padding-right: 80px; font-size: clamp(22px, 2.2vw, 28px); }
+.sb-help-wide .sbw-copy { display: grid; gap: 6px; }
+.sb-help-wide .sbw-act { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; }
+.sb-help-wide .sb-help-phone { font-size: 20px; }
+@media (min-width: 900px) {
+  .sb-help-wide { grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 24px; padding: 26px 34px; }
+  .sb-help-wide .sb-help-art { position: static; width: 96px; height: 96px; }
+  .sb-help-wide h2 { padding-right: 0; }
+  .sb-help-wide p { max-width: 560px; }
+}
+/* левая колонка главной — только каталог и преимущества, и она не длиннее правой */
+@media (min-width: 1000px) { .hm { align-items: start; } .hm-side { position: sticky; top: 92px; } }
+
+/* Фото товаров: квадрат на белом — вертикальные фото упоров больше не дают серых полос по бокам */
+.pc-img, .ci-img, .gal-main, .ms-card-img, .q-card-img { background: #fff; }
+.pc-img { box-shadow: inset 0 0 0 1px #eef2f8; }
+.pc-img img { object-fit: contain; }
+/* полоса прокрутки — поверх страницы, без отдельной белой колонки справа (она и давала «белую полоску» у подвала) */
+html { scrollbar-gutter: auto; }
+.wrap.sb-help-wide { width: calc(100% - var(--gut) * 2); max-width: var(--wrap); }
+@media (max-width: 639px) { .wrap.sb-help-wide { width: calc(100% - 16px); } }
+html.menu-on { scrollbar-gutter: stable; } /* пока открыто меню — место под полосу держится, страница не сдвигается */
+@media (max-width: 999px) { .sb-help-wide { display: none; } } /* на телефоне такой блок уже есть внизу главной */
+@media (max-width: 899px) { .about2-pic img { width: 94%; } .about2 { padding-bottom: 22px; } }

@@ -66,6 +66,23 @@ function setup_code() {
   if (!is_file($f)) @file_put_contents($f, strtoupper(bin2hex(random_bytes(4))));
   return trim((string)@file_get_contents($f));
 }
+/** Ключ доступа владельца: app/access-key.php (лежит в архиве сайта) или 'access_key' в config.php.
+ *  Им проходят первый запуск и сбрасывают забытый пароль владельца — не нужно искать файл на хостинге. */
+function access_key() {
+  $k = (string)cfg('access_key', '');
+  if ($k === '' && is_file(APP_DIR . '/access-key.php')) { $v = include APP_DIR . '/access-key.php'; if (is_string($v)) $k = $v; }
+  return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $k));
+}
+function access_key_ok($in) {
+  $k = access_key(); $in = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$in));
+  return strlen($k) >= 12 && $in !== '' && hash_equals($k, $in);
+}
+/** Не больше 8 неудачных попыток ключа с адреса за 15 минут (та же таблица, что у входа) */
+function key_attempts_ok() {
+  return q_val('SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND at > ?', [ip_hash(), time() - 900]) < 8;
+}
+function key_attempt_fail() { q('INSERT INTO login_attempts (ip, login, at) VALUES (?, ?, ?)', [ip_hash(), '#key', time()]); usleep(400000); }
+
 function users_exist() { return (int)q_val('SELECT COUNT(*) FROM users') > 0; }
 function password_problem($p) {
   if (mb_strlen($p) < 10) return 'Пароль — не короче 10 символов.';

@@ -47,13 +47,6 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
       <ul><?php foreach ($c['advantages']['items'] as $a): ?><li><span class="sb-adv-ic"><?= icon3d($a['icon'] ?? 'check', 44) ?></span><span><b><?= h($a['title']) ?></b><small><?= h($a['text']) ?></small></span></li><?php endforeach; ?></ul>
     </section>
     <?php endif; ?>
-    <section class="sb-help" aria-labelledby="sb-help-t">
-      <img class="sb-help-art" src="<?= h(site_img('ui-support')) ?>" alt="" width="84" height="84" loading="lazy">
-      <h2 id="sb-help-t">Есть вопросы?</h2>
-      <p><?= h($c['help']['text']) ?></p>
-      <a class="sb-help-phone" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= h($s['phone']) ?></a>
-      <button class="btn btn-white" type="button" data-lead="question" data-title="Задать вопрос">Связаться с нами<?= icon('chevron-r') ?></button>
-    </section>
   </aside>
 
   <div class="hm-main">
@@ -125,6 +118,14 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
   <?php endif; ?>
   </div>
 </div>
+  <section class="wrap sb-help sb-help-wide" aria-labelledby="sb-help-t">
+    <img class="sb-help-art" src="<?= h(site_img('ui-support')) ?>" alt="" width="84" height="84" loading="lazy">
+    <div class="sbw-copy"><h2 id="sb-help-t">Есть вопросы?</h2>
+    <p><?= h($c['help']['text']) ?></p>
+    </div>
+<div class="sbw-act"><a class="sb-help-phone" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= h($s['phone']) ?></a>
+    <button class="btn btn-white" type="button" data-lead="question" data-title="Задать вопрос">Связаться с нами<?= icon('chevron-r') ?></button></div>
+  </section>
 
 <?php foreach ($c['blocks'] as $blk): if (empty($blk['on'])) continue; switch ($blk['id']):
 

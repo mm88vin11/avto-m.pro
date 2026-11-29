@@ -68,6 +68,7 @@
   var lastY = Math.max(0, window.scrollY), acc = 0, headHidden = false, headTick = false, headH = 0, freezeTill = 0;
   function measureHead() { headH = head.offsetHeight; head.style.setProperty('--head-shift', (headTop && headTop.offsetHeight ? headTop.offsetHeight : 0) + 'px'); }
   function setHead(hide) {
+    hide = false; // 29.11: шапка больше не прячется — закреплена только строка каталога и поиска, ничего не дёргается
     if (hide === headHidden) return;
     headHidden = hide;
     head.classList.toggle('is-hidden', hide);

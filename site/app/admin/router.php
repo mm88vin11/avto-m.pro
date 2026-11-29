@@ -14,7 +14,9 @@ if (!users_exist()) {
   $err = '';
   if ($isPost && csrf_ok()) {
     $p = (string)($_POST['password'] ?? '');
-    if (!hash_equals($code, strtoupper(trim((string)($_POST['code'] ?? ''))))) $err = 'Неверный код настройки.';
+    $given = strtoupper(trim((string)($_POST['code'] ?? '')));
+    if (!key_attempts_ok()) $err = 'Слишком много попыток. Подождите 15 минут.';
+    elseif (!access_key_ok($given) && !hash_equals($code, $given)) { key_attempt_fail(); $err = 'Неверный ключ доступа.'; }
     elseif (trim($_POST['login'] ?? '') === '' || trim($_POST['name'] ?? '') === '') $err = 'Заполните логин и имя.';
     elseif ($e = password_problem($p)) $err = $e;
     elseif ($p !== ($_POST['password2'] ?? '')) $err = 'Пароли не совпадают.';
@@ -31,10 +33,10 @@ if (!users_exist()) {
   <form class="a-auth-box" method="post" action="/admin">
     <img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68">
     <h1>Первый запуск</h1>
-    <p class="a-muted">Создайте учётную запись владельца. Код настройки лежит на хостинге в файле <code>app/data/setup-code.txt</code>.</p>
+    <p class="a-muted">Создайте учётную запись владельца. Введите <b>ключ доступа</b> — он в файле <code>ЗАПУСК.txt</code> из архива с сайтом (на хостинге — <code>app/access-key.php</code>). Подойдёт и код из <code>app/data/setup-code.txt</code>.</p>
     <?php if ($err): ?><div class="a-flash a-flash-err"><?= a_icon('alert') ?><span><?= h($err) ?></span></div><?php endif; ?>
     <?= csrf_field() ?>
-    <?= a_field('code', 'Код настройки', '', ['required' => true, 'attrs' => ' autocomplete="off"']) ?>
+    <?= a_field('code', 'Ключ доступа', $_POST['code'] ?? '', ['required' => true, 'attrs' => ' autocomplete="off"']) ?>
     <?= a_field('name', 'Ваше имя', $_POST['name'] ?? '', ['required' => true]) ?>
     <?= a_field('login', 'Логин', $_POST['login'] ?? '', ['required' => true, 'attrs' => ' autocomplete="username"']) ?>
     <?= a_field('password', 'Пароль — от 10 символов', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="new-password"']) ?>
@@ -48,6 +50,42 @@ if (!users_exist()) {
 
 /* --- вход и выход --- */
 if ($route === '/logout') { if ($isPost && csrf_ok()) admin_logout(); redirect('/admin/login'); }
+if (!admin_user() && $route === '/reset') {
+  // забыли пароль: ключ доступа → новый пароль для владельца (логин владельца показываем после проверки ключа не нужно — вводится)
+  $err = '';
+  if ($isPost && csrf_ok()) {
+    $p = (string)($_POST['password'] ?? '');
+    $owner = q_one("SELECT * FROM users WHERE role = 'owner' AND active = 1 ORDER BY id LIMIT 1");
+    if (!key_attempts_ok()) $err = 'Слишком много попыток. Подождите 15 минут.';
+    elseif (!access_key_ok($_POST['key'] ?? '')) { key_attempt_fail(); $err = 'Неверный ключ доступа.'; }
+    elseif (!$owner) $err = 'Владелец не найден.';
+    elseif ($e = password_problem($p)) $err = $e;
+    elseif ($p !== ($_POST['password2'] ?? '')) $err = 'Пароли не совпадают.';
+    else {
+      q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($p, PASSWORD_DEFAULT), $owner['id']]);
+      admin_login($owner['login'], $p);
+      flash('Новый пароль сохранён. Ваш логин: ' . $owner['login']);
+      redirect('/admin');
+    }
+  }
+  a_head('Восстановление доступа');
+  ?>
+  <form class="a-auth-box" method="post" action="/admin/reset">
+    <img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68">
+    <h1>Новый пароль владельца</h1>
+    <p class="a-muted">Ключ доступа — в файле <code>ЗАПУСК.txt</code> из архива с сайтом (на хостинге — <code>app/access-key.php</code>). Товары, заявки и настройки останутся.</p>
+    <?php if ($err): ?><div class="a-flash a-flash-err"><?= a_icon('alert') ?><span><?= h($err) ?></span></div><?php endif; ?>
+    <?= csrf_field() ?>
+    <?= a_field('key', 'Ключ доступа', '', ['required' => true, 'attrs' => ' autocomplete="off"']) ?>
+    <?= a_field('password', 'Новый пароль — от 10 символов', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="new-password"']) ?>
+    <?= a_field('password2', 'Пароль ещё раз', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="new-password"']) ?>
+    <button class="a-btn a-btn-primary a-btn-block" type="submit">Сохранить и войти</button>
+    <p class="a-muted a-center"><a href="<?= h(base_url('/admin/login')) ?>">Вернуться ко входу</a></p>
+  </form>
+  <?php
+  a_foot();
+  exit;
+}
 if (!admin_user()) {
   $err = '';
   if ($isPost && $route === '/login' && csrf_ok()) {
@@ -64,7 +102,7 @@ if (!admin_user()) {
     <?= a_field('login', 'Логин', $_POST['login'] ?? '', ['required' => true, 'attrs' => ' autocomplete="username" autofocus']) ?>
     <?= a_field('password', 'Пароль', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="current-password"']) ?>
     <button class="a-btn a-btn-primary a-btn-block" type="submit">Войти</button>
-    <p class="a-muted a-center">Забыли пароль — попросите владельца сбросить его в разделе «Сотрудники».</p>
+    <p class="a-muted a-center">Сотрудник забыл пароль — владелец сбросит его в «Сотрудниках». Владелец — <a href="<?= h(base_url('/admin/reset')) ?>">войти по ключу доступа</a>.</p>
   </form>
   <?php
   a_foot();

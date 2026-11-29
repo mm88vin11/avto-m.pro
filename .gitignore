@@ -8,3 +8,4 @@ dist/
 qa-shots/
 node_modules/
 .DS_Store
+site/app/access-key.php
