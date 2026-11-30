@@ -62,7 +62,7 @@
      Прокрутили вниз — шапка уезжает (на компьютере остаётся строка «Каталог продукции» с поиском, на телефоне
      прячется целиком). Чтобы вернуть её, достаточно немного прокрутить вверх — на 48 px, а не на любой случайный
      сдвиг пальца. Пока открыто меню, подсказки поиска или фокус в поиске, шапка не прячется. */
-  var head = $('[data-head]'), headTop = head && $('.hd', head);
+  var head = $('[data-head]'), headTop = null, wide = window.matchMedia('(min-width: 1000px)');
   // Решение «спрятать/показать» — с запасом хода (как на baza.digital): мелкие подёргивания пальца, «оттяжка» Safari
   // у краёв страницы и подгрузка картинок (страница меняет высоту) шапку не трогают. Высоты читаем один раз — не на каждом кадре.
   var lastY = Math.max(0, window.scrollY), acc = 0, headHidden = false, headTick = false, headH = 0, freezeTill = 0;
@@ -79,7 +79,7 @@
     var y = raw, dy = y - lastY; lastY = y;
     head.classList.toggle('is-scrolled', y > 4);
     var busy = html.classList.contains('menu-on') || (d.activeElement && d.activeElement.closest && d.activeElement.closest('[data-search]'));
-    if (busy || y < headH + 40) { acc = 0; setHead(false); return; }
+    if (busy || y < headH + 40 || wide.matches) { acc = 0; setHead(false); return; } // на компьютере синяя строка всегда на экране (30.11)
     if (performance.now() < freezeTill) { acc = 0; return; } // высота страницы меняется — это не жест человека
     acc = (dy > 0) === (acc > 0) ? acc + dy : dy;
     if (acc > 36) setHead(true);
@@ -252,21 +252,40 @@
   });
 
   /* ---------- формы заявок ---------- */
+  // 30.11: стирание работает через скобки, пробелы и тире — если стёрли знак маски, уходит цифра перед ним;
+  // курсор остаётся на месте правки, а не прыгает в конец
   function maskPhone(inp) {
-    inp.addEventListener('input', function () {
-      var v = inp.value.replace(/\D/g, '');
-      if (v[0] === '8') v = '7' + v.slice(1);
-      if (v && v[0] !== '7') v = '7' + v;
-      v = v.slice(0, 11);
+    var prev = '';
+    function fmt(v) {
       var r = '+7';
       if (v.length > 1) r += ' (' + v.slice(1, 4);
-      if (v.length >= 4) r += ') ' + v.slice(4, 7);
-      if (v.length >= 7) r += '-' + v.slice(7, 9);
-      if (v.length >= 9) r += '-' + v.slice(9, 11);
-      inp.value = v.length ? r : '';
+      if (v.length > 4) r += ') ' + v.slice(4, 7);
+      if (v.length > 7) r += '-' + v.slice(7, 9);
+      if (v.length > 9) r += '-' + v.slice(9, 11);
+      return v.length > 1 ? r : '';
+    }
+    function digitsBefore(str, pos) { return str.slice(0, pos).replace(/\D/g, '').length; }
+    inp.addEventListener('input', function (e) {
+      var raw = inp.value, caret = inp.selectionStart == null ? raw.length : inp.selectionStart;
+      var v = raw.replace(/\D/g, ''), del = e.inputType && e.inputType.indexOf('delete') === 0;
+      var at = digitsBefore(raw, caret);
+      if (del && v === prev.replace(/\D/g, '') && v.length) {
+        // стёрли скобку, пробел или тире: убираем цифру слева (Backspace) или справа (Delete)
+        var k = e.inputType === 'deleteContentForward' ? at : at - 1;
+        if (k >= 1) { v = v.slice(0, k) + v.slice(k + 1); at = e.inputType === 'deleteContentForward' ? at : at - 1; }
+      }
+      if (v[0] === '8') v = '7' + v.slice(1);
+      if (v && v[0] !== '7') { v = '7' + v; at++; }
+      v = v.slice(0, 11);
+      var out = fmt(v);
+      inp.value = out; prev = out;
+      // курсор — после той же по счёту цифры
+      var pos = out.length;
+      if (at < v.length) { var n = 0; for (var i = 0; i < out.length; i++) { if (/\d/.test(out[i])) { n++; if (n === Math.max(1, at)) { pos = i + 1; break; } } } }
+      try { if (d.activeElement === inp) inp.setSelectionRange(pos, pos); } catch (er) {}
     });
-    inp.addEventListener('focus', function () { if (!inp.value) inp.value = '+7 ('; });
-    inp.addEventListener('blur', function () { if (inp.value.replace(/\D/g, '').length <= 1) inp.value = ''; });
+    inp.addEventListener('focus', function () { if (!inp.value) { inp.value = '+7 ('; prev = inp.value; } });
+    inp.addEventListener('blur', function () { if (inp.value.replace(/\D/g, '').length <= 1) { inp.value = ''; prev = ''; } });
   }
   $$('[data-phone]').forEach(maskPhone);
   function setErr(form, name, msg) {
@@ -736,4 +755,29 @@
     show(0, true);
     slider.classList.add('is-ready');
   })();
+})();
+
+/* 30.11: своя полоса прокрутки на компьютере — тонкая синяя, видна при прокрутке и наведении, ползунок тянется мышью,
+   щелчок по дорожке прокручивает к этому месту. Телефоны и «меньше движения» — обычная прокрутка браузера */
+(function () {
+  var mq = window.matchMedia('(hover: hover) and (pointer: fine)');
+  if (!mq.matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var d = document, html = d.documentElement, bar = d.createElement('div'), th = d.createElement('i'), t = 0, raf = 0, drag = null;
+  bar.className = 'sbar'; bar.setAttribute('aria-hidden', 'true'); bar.appendChild(th); d.body.appendChild(bar); html.classList.add('sb-on');
+  function max() { return Math.max(0, html.scrollHeight - innerHeight); }
+  function paint() {
+    raf = 0; var H = bar.clientHeight, m = max(); if (!m) { bar.style.display = 'none'; return; } bar.style.display = '';
+    var h = Math.max(40, H * innerHeight / html.scrollHeight), y = (H - h) * (scrollY / m);
+    th.style.height = h + 'px'; th.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
+  }
+  function show() { bar.classList.add('on'); clearTimeout(t); t = setTimeout(function () { if (!drag) bar.classList.remove('on'); }, 1100); }
+  addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(paint); show(); }, { passive: true });
+  addEventListener('resize', function () { if (!raf) raf = requestAnimationFrame(paint); }, { passive: true });
+  if ('ResizeObserver' in window) new ResizeObserver(function () { if (!raf) raf = requestAnimationFrame(paint); }).observe(d.body);
+  th.addEventListener('pointerdown', function (e) { e.preventDefault(); drag = { y: e.clientY, s: scrollY }; th.setPointerCapture(e.pointerId); bar.classList.add('drag'); });
+  th.addEventListener('pointermove', function (e) { if (!drag) return; var H = bar.clientHeight - th.offsetHeight; scrollTo(0, drag.s + (e.clientY - drag.y) / Math.max(1, H) * max()); });
+  function up() { drag = null; bar.classList.remove('drag'); show(); }
+  th.addEventListener('pointerup', up); th.addEventListener('pointercancel', up);
+  bar.addEventListener('pointerdown', function (e) { if (e.target === th) return; var r = bar.getBoundingClientRect(); scrollTo({ top: (e.clientY - r.top) / r.height * max() - innerHeight / 2, behavior: 'smooth' }); });
+  paint();
 })();

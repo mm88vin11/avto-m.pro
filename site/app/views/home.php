@@ -123,12 +123,23 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
     </div>
   </section>
   <?php endif; ?>
+  <?php // 30.11: «Ваш автомобиль» — в правой колонке под каталогом: рядом с боковой панелью нет пустого места
+  $pickerInMain = !empty($blkOn['picker']); if ($pickerInMain): ?>
+  <section class="band band-soft pick2 pick2-main" aria-labelledby="pick-title">
+    <div class="pick2-head">
+      <span class="pick2-ic" aria-hidden="true"><?= icon3d('car', 56) ?></span>
+      <div><h2 id="pick-title"><?= h($c['picker']['title']) ?></h2><p><?= h($c['picker']['lead']) ?></p></div>
+      <div class="garage-inline" data-garage-inline hidden></div>
+    </div>
+    <?php partial('picker', ['id' => 'hp', 'compact' => true]); ?>
+  </section>
+  <?php endif; ?>
   </div>
 </div>
 
 <?php foreach ($c['blocks'] as $blk): if (empty($blk['on'])) continue; switch ($blk['id']):
 
-case 'picker': ?>
+case 'picker': if (!empty($pickerInMain)) break; ?>
 <section class="wrap band band-soft pick2" aria-labelledby="pick-title">
   <div class="pick2-head">
     <span class="pick2-ic" aria-hidden="true"><?= icon3d('car', 56) ?></span>

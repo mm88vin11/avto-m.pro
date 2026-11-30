@@ -365,3 +365,51 @@ a.a-stat:hover { color: var(--ink); box-shadow: 0 10px 30px -14px rgba(10, 31, 7
 #photos .a-photos { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 #photos .a-ph img { aspect-ratio: 1; object-fit: contain; background: #f4f7fb; }
 #photos .a-ph:first-child { grid-column: auto; }
+
+/* ── 30.11: подсказка раздела и раскрывающаяся инструкция ── */
+.a-help { margin: 0 0 16px; border-radius: 16px; background: #eef4ff; box-shadow: inset 0 0 0 1px rgba(10, 92, 255, .14) }
+.a-help summary { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; font-weight: 600; color: #0f2c6b }
+.a-help summary::-webkit-details-marker, .a-guide-i summary::-webkit-details-marker { display: none }
+.a-help summary .i:last-child, .a-guide-i summary .i { margin-left: auto; transition: transform 320ms cubic-bezier(.16, 1, .3, 1) }
+.a-help[open] summary .i:last-child, .a-guide-i[open] summary .i { transform: rotate(90deg) }
+.a-help .a-prose { padding: 0 18px 16px; font-size: 15px }
+.a-guide { display: grid; gap: 10px }
+.a-guide-i { padding: 0 !important; overflow: hidden }
+.a-guide-i summary { display: flex; align-items: center; gap: 14px; padding: 16px 20px; cursor: pointer; list-style: none; font-size: 17px }
+.a-guide-n { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #0a5cff; color: #fff; font-weight: 700; font-size: 14px }
+.a-guide-i .a-prose { padding: 0 20px 4px 66px }
+.a-guide-go { padding: 4px 20px 18px 66px }
+@media (max-width: 640px) { .a-guide-i .a-prose, .a-guide-go { padding-left: 20px } }
+@media (prefers-reduced-motion: reduce) { .a-help summary .i, .a-guide-i summary .i { transition: none } }
+
+/* ── 30.11: живое обучение — стрелка к элементу, пульсирующая рамка, мягкое появление подсказки ── */
+.a-tour-spot { transition: transform 420ms cubic-bezier(.16, 1, .3, 1), width 420ms cubic-bezier(.16, 1, .3, 1), height 420ms cubic-bezier(.16, 1, .3, 1), opacity .25s }
+.a-tour-ping { position: absolute; inset: -4px; border-radius: inherit; box-shadow: 0 0 0 3px #0a5cff; animation: aTourPing 1.6s cubic-bezier(.16, 1, .3, 1) infinite; pointer-events: none }
+@keyframes aTourPing { 0% { opacity: .9; transform: scale(1) } 100% { opacity: 0; transform: scale(1.08) } }
+.a-tour-card { transition: left 420ms cubic-bezier(.16, 1, .3, 1), top 420ms cubic-bezier(.16, 1, .3, 1) }
+.a-tour-card.is-pop { animation: aTourPop 420ms cubic-bezier(.16, 1, .3, 1) }
+@keyframes aTourPop { from { opacity: 0; transform: translateY(8px) scale(.98) } }
+.a-tour-card.is-center.is-pop { animation: none }
+.a-tour-arrow { position: absolute; width: 18px; height: 18px; background: #fff; transform: rotate(45deg); border-radius: 3px; box-shadow: -2px -2px 6px -3px rgba(8, 20, 48, .25) }
+.a-tour-arrow.is-down { box-shadow: 2px 2px 6px -3px rgba(8, 20, 48, .25) }
+.a-tour-card h2 { font-size: 19px }
+.a-tour-card p { font-size: 15.5px; line-height: 1.5 }
+.a-help-btns { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+@media (prefers-reduced-motion: reduce) { .a-tour-ping, .a-tour-card.is-pop { animation: none } .a-tour-spot, .a-tour-card { transition: none } }
+
+/* ── 30.11: цвет говорит, что делает кнопка — опубликовать зелёная, сохранить синяя, удалить красная, отменить серая ── */
+.adm { --go: #13804b; --go-h: #0f6b3e; --red: #c4291c; --red-s: #fdecea }
+button[name="action"][value="publish"] { background: var(--go) !important; color: #fff !important; box-shadow: 0 6px 16px -8px rgba(19, 128, 75, .7) !important }
+button[name="action"][value="publish"]:hover { background: var(--go-h) !important }
+button[name="action"][value="save"].a-btn-soft, button[name="action"][value="models_save"], button[name="action"][value="make_save"] { background: var(--pri) !important; color: #fff !important }
+button[name="action"][value="preview"] { background: #fff !important; color: var(--ink, #0b1b3a) !important; box-shadow: inset 0 0 0 1.5px #c9d5ea !important }
+/* удалить — красная кнопка с подписью, а не серая ссылка */
+.a-link-btn.a-danger, button[name="action"][value$="delete"]:not(.a-icon-btn) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px !important; border-radius: 10px; background: var(--red-s) !important; color: var(--red) !important; box-shadow: inset 0 0 0 1px rgba(196, 41, 28, .25) }
+.a-link-btn.a-danger:hover { background: var(--red) !important; color: #fff !important }
+.a-icon-btn[value$="delete"] { color: var(--red) }
+.a-icon-btn[value$="delete"]:hover { background: var(--red); color: #fff }
+/* отменить черновик — нейтральная серая кнопка */
+button[name="action"][value="discard"] { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px !important; border-radius: 10px; background: #eef1f6 !important; color: #3b4a66 !important }
+button[name="action"][value="discard"]:hover { background: #e2e7ef !important }
+/* восстановить и вернуть версию — зелёные: это «исправить» */
+button[name="action"][value="restore_product"] { background: #e4f6ec !important; color: var(--go) !important }

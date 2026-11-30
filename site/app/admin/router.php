@@ -84,7 +84,7 @@ switch ($r0) {
   case 'categories': case 'brands': case 'cars': case 'attributes': require __DIR__ . '/refs.php'; break;
   case 'pages': require __DIR__ . '/pages.php'; break;
   case 'leads': require __DIR__ . '/leads.php'; break;
-  case 'tour': if ($isPost && csrf_ok()) a_tour_done(admin_user()); json_out(['ok' => true]);
+  case 'tour': if ($isPost && csrf_ok()) a_tour_done(admin_user(), isset($_POST['sec']) ? (string)$_POST['sec'] : null); json_out(['ok' => true]);
   case 'settings': case 'users': case 'account': case 'backups': case 'history': case 'help': require __DIR__ . '/system.php'; break;
   default: http_response_code(404); a_head('Не найдено'); echo '<div class="a-card"><h1>Раздел не найден</h1><p><a href="/admin">На главную админки</a></p></div>'; a_foot();
 }

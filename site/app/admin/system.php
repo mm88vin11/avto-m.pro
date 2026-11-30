@@ -167,7 +167,14 @@ if ($sec === 'history') {
 /* ================= инструкция ================= */
 if ($sec === 'help') {
   a_head('Инструкция', '/help');
-  $md = is_file(APP_DIR . '/ADMIN_GUIDE.md') ? file_get_contents(APP_DIR . '/ADMIN_GUIDE.md') : 'Инструкция не найдена.';
-  echo '<div class="a-page-head"><div><h1>Инструкция</h1><p class="a-muted">Как пользоваться панелью управления.</p></div><div class="a-head-btns"><a class="a-btn a-btn-soft" href="/admin/help?tour=1">Пройти обучение ещё раз</a></div></div><article class="a-card a-prose">' . md(preg_replace('~^# .*\n~', '', $md)) . '</article>';
+  echo '<div class="a-page-head"><div><h1>Инструкция</h1><p class="a-muted">Нажмите на раздел — он раскроется. «Открыть раздел» ведёт прямо в него.</p></div><div class="a-head-btns"><a class="a-btn a-btn-soft" href="/admin/help?tour=1">Пройти обучение ещё раз</a></div></div>';
+  echo '<div class="a-guide">';
+  foreach (a_guide() as $i => $g) {
+    $id = 'g-' . (trim((string)$g['route'], '/') ?: ($g['route'] === '' ? 'home' : 'x' . $i));
+    $open = ($g['route'] !== null && $g['route'] !== '' && $g['route'][0] === '/' && !in_array($g['route'], ['/start', '/trouble'], true)) ? '<a class="a-btn a-btn-soft a-btn-sm" href="/admin' . h($g['route']) . '">Открыть раздел' . a_icon('chevron-r') . '</a>' : ($g['route'] === '' ? '<a class="a-btn a-btn-soft a-btn-sm" href="/admin">Открыть раздел' . a_icon('chevron-r') . '</a>' : '');
+    echo '<details class="a-card a-guide-i" id="' . h($id) . '"' . ($i === 0 ? ' open' : '') . '><summary><span class="a-guide-n">' . ($i + 1) . '</span><b>' . h($g['title']) . '</b>' . a_icon('chevron-r') . '</summary><div class="a-prose">' . md($g['md']) . '</div>' . ($open ? '<div class="a-guide-go">' . $open . '</div>' : '') . '</details>';
+  }
+  echo '</div>';
+  echo '<script>(function(){var h=location.hash&&document.querySelector(location.hash);if(h&&h.tagName==="DETAILS"){h.open=true;h.scrollIntoView({block:"start"});}})();</script>';
   a_foot(); return;
 }

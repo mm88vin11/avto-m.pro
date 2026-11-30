@@ -34,6 +34,8 @@ if (await page.locator('input[name=code]').count()) {
 }
 // обучение при первом входе: показываем один раз, пропускаем и проверяем, что больше не всплывает
 if (await page.locator('.a-tour').count()) { await shot('tour'); await page.click('[data-tour=skip]'); await page.waitForTimeout(500); step('обучение показано и пропущено'); }
+// туры по разделам (30.11) появляются при первом заходе в раздел — в проверке закрываем их сразу
+await ctx.addInitScript(() => { new MutationObserver(() => { const b = document.querySelector('.a-tour [data-tour=skip]'); if (b) b.click(); }).observe(document, { childList: true, subtree: true }); });
 await page.reload(); if (await page.locator('.a-tour').count()) throw new Error('обучение показалось повторно');
 await page.waitForSelector('.a-stats'); await shot('dashboard');
 await page.goto(base + '/admin/products'); await shot('products');

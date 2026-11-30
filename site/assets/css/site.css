@@ -1584,8 +1584,64 @@ h1, h2, h3 { hyphens: manual; }
 .pc-img { background: #fff; box-shadow: inset 0 0 0 1px #edf1f7 }
 /* товар без фото: вместо серой штриховки — светлая плашка со знаком AVTO-M и подписью */
 .ph-empty { position: relative; background: radial-gradient(120% 120% at 70% 15%, #ffffff 0%, #eef4ff 55%, #e2ebff 100%); color: #6b7a93 }
-.ph-empty::before { content: ""; width: 46%; aspect-ratio: 1; background: url(/assets/img/mark-am.png) center / contain no-repeat; opacity: .16 }
+.ph-empty::before { content: ""; width: 46%; aspect-ratio: 1; background: url(../img/mark-am.webp) center / contain no-repeat; opacity: .16 }
 .ph-empty .i { display: none }
 .ph-empty span { font-size: 12px; font-weight: 500 }
 /* шапка категории: деталь целиком внутри плашки */
 .cat-head-pic.is-art img { height: auto; max-height: 130px }
+
+/* ── 30.11: шапка компьютера — верхняя строка (логотип, адрес, телефон) уезжает со страницей,
+   синяя строка во всю ширину всегда на экране: «Каталог», разделы, поиск, сравнение, корзина. Без скруглений ── */
+@media (min-width: 1000px) {
+  .hd { position: relative; z-index: 41 }
+  .head { top: 0; transition: none; will-change: auto }
+  .head.is-hidden { transform: none }
+  /* 30.11-B: синяя «таблетка» во всю ширину страницы, со скруглением, размытием фона и мягким синим свечением */
+  .hbar { padding: 10px 0 8px; background: none }
+  .hbar-in, .head.is-scrolled .hbar-in { height: 64px; padding: 0 10px; gap: 8px; border-radius: 999px; background: linear-gradient(180deg, rgba(20, 78, 215, .86), rgba(9, 46, 150, .9)) !important; -webkit-backdrop-filter: saturate(1.6) blur(18px) !important; backdrop-filter: saturate(1.6) blur(18px) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), inset 0 0 0 1px rgba(255, 255, 255, .1), 0 14px 34px -14px rgba(10, 92, 255, .7) !important }
+  .hd-cat { border-radius: 999px !important }
+  .hbar .search input, .hd-ic { border-radius: 999px !important }
+  .hbar .search-go { border-radius: 999px !important; right: 4px }
+  .hb-nav { height: 64px }
+  .hd-cat { width: auto; height: 44px; padding: 0 18px 0 14px; border-radius: 12px; background: rgba(255, 255, 255, .16); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22) }
+  .hd-cat:hover { background: rgba(255, 255, 255, .24); filter: none }
+  .hb-nav { display: flex; align-items: stretch; height: 64px; margin: 0 4px }
+  .hb-nav a { display: inline-flex; align-items: center; padding: 0 12px; color: rgba(255, 255, 255, .92); font-weight: 600; font-size: 15px; white-space: nowrap; position: relative; transition: color var(--dur-micro) }
+  .hb-nav a:hover { color: #fff }
+  .hb-nav a::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 10px; height: 3px; border-radius: 3px; background: #8cc0ff; transform: scaleX(0); transition: transform var(--dur-ui) var(--ease) }
+  .hb-nav a:hover::after, .hb-nav a[aria-current]::after { transform: scaleX(1) }
+  .hb-nav a[aria-current] { color: #fff }
+  .hbar .search { min-width: 180px }
+  .hbar .search input { height: 44px; border-radius: 12px; border-color: transparent; background: rgba(255, 255, 255, .95) }
+  .hbar .search-go { height: 36px; border-radius: 9px }
+  .hd-ic { height: 44px; padding: 0 12px; border-radius: 12px; background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2); color: #fff }
+  .hd-ic:hover { background: rgba(255, 255, 255, .24); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .32); color: #fff }
+  .hd-ic .badge { box-shadow: 0 0 0 2px #0e40be }
+  /* на средних экранах лишнее уходит в меню «Каталог»: подписи у значков, затем «Главная» и «Продукция», затем «Как купить» */
+  .hd-ic span { display: none }
+}
+@media (min-width: 1000px) { .hb-nav a[data-k="0"], .hb-nav a[data-k="1"] { display: none } .hbar .search { min-width: 220px } }
+@media (min-width: 1000px) and (max-width: 1239px) { .hb-nav a[data-k="5"], .hb-nav a[data-k="4"] { display: none } }
+/* подписи у сравнения и корзины не помещаются в таблетку — только значки (подпись в aria-label) */
+@media (max-width: 999px) { .hb-nav { display: none } }
+
+/* ── 30.11: подвал во всю ширину — скруглён только сверху, книзу сплошной синий до края экрана ── */
+.ft { margin-top: 56px; background: #0b2a6b; border-radius: var(--r-band) var(--r-band) 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom)) }
+@media (max-width: 999px) { .ft { border-radius: 24px 24px 0 0; padding-bottom: calc(96px + env(safe-area-inset-bottom)) } .ft > .wrap { padding: 0 16px } }
+.ft-card { border-radius: 0; background: none; padding-left: 0; padding-right: 0 }
+@media (min-width: 900px) { .ft-card { padding: 48px 0 24px } }
+.pick2-main { margin-top: 0; padding: 22px 24px }
+@media (max-width: 999px) { .pick2-main { padding: 18px 16px } }
+
+/* ── 30.11: своя полоса прокрутки на компьютере (как на baza.digital): тонкая, синяя, тянется мышью, щелчок по дорожке — прыжок ── */
+@media (hover: hover) and (pointer: fine) {
+  html.sb-on { scrollbar-width: none }
+  html.sb-on::-webkit-scrollbar { display: none }
+}
+.sbar { position: fixed; top: 6px; right: 2px; bottom: 6px; width: 14px; z-index: 60; opacity: 0; transition: opacity 320ms var(--ease); }
+.sbar.on, .sbar:hover, .sbar.drag { opacity: 1 }
+.sbar i { position: absolute; right: 3px; top: 0; width: 6px; min-height: 40px; border-radius: 8px; background: linear-gradient(180deg, #2f7bff, #0a3fc0); box-shadow: 0 0 0 1px rgba(255, 255, 255, .7), 0 4px 12px -4px rgba(10, 64, 200, .6); transition: width 160ms var(--ease), right 160ms var(--ease); will-change: transform; cursor: grab }
+.sbar:hover i, .sbar.drag i { width: 9px; right: 2px }
+.sbar.drag i { cursor: grabbing }
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .sbar { display: none } }
+.ms-card-img:empty { background: radial-gradient(120% 120% at 70% 15%, #fff 0%, #eef4ff 60%, #e2ebff 100%) url(../img/mark-am.webp) center / 56% no-repeat; box-shadow: inset 0 0 0 1px #e6edf8; opacity: 1 }

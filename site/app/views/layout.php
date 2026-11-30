@@ -64,7 +64,8 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <div class="preview-bar" role="status"><?= icon('info') ?> Предпросмотр: показан черновик. Посетители видят опубликованную версию. <a href="/admin">Вернуться в админку</a></div>
 <?php endif; ?>
 
-<div class="head" id="header" data-head>
+<!-- 30.11: верхняя строка (логотип, адрес, часы, телефон) уезжает вместе со страницей; синяя строка с разделами, поиском,
+     сравнением и корзиной всегда на экране -->
 <header class="hd" id="top">
   <div class="wrap hd-top">
     <a class="logo" href="/" aria-label="AVTO-M — на главную"><img class="logo-img" src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M. Качество по доступной цене"></a>
@@ -76,17 +77,16 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       <a class="hd-mail" href="mailto:<?= h($s['email']) ?>"><?= icon('mail') ?><?= h($s['email']) ?></a>
     </div>
   </div>
-  <nav class="hd-nav" aria-label="Основное меню">
-    <div class="wrap hd-nav-in">
-      <?php foreach ($sections as [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?>><?= $t ?></a><?php endforeach; ?>
-    </div>
-  </nav>
 </header>
+<div class="head" id="header" data-head>
 <div class="hbar">
   <div class="wrap">
     <div class="hbar-in">
       <a class="hb-logo" href="/" aria-label="AVTO-M — на главную"><img src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M"></a>
       <button class="hd-cat" type="button" aria-expanded="false" aria-controls="menu" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span>Каталог продукции</span></button>
+      <nav class="hb-nav" aria-label="Основное меню">
+        <?php foreach ($sections as $k => [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?> data-k="<?= $k ?>"><?= $t ?></a><?php endforeach; ?>
+      </nav>
       <form class="search" action="/search" method="get" role="search" data-search>
         <label class="sr" for="q">Поиск по названию, артикулу или номеру</label>
         <?= icon('search', 'search-i') ?>
@@ -94,8 +94,8 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
         <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?></button>
         <div class="suggest" id="suggest" role="listbox" hidden></div>
       </form>
-      <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
-      <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
+      <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение" title="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
+      <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" title="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
       <a class="hb-btn hb-call" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click" aria-label="Позвонить: <?= h($s['phone']) ?>"><?= icon('phone') ?></a>
       <button class="hb-btn hb-menu" type="button" aria-expanded="false" aria-controls="menu" aria-label="Меню" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span></button>
     </div>

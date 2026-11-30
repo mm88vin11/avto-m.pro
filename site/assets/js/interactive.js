@@ -233,12 +233,32 @@
       var scored = list.map(function (p) { var dl = Math.abs(p.len - L), df = F && p.f ? Math.abs(p.f - F) : 0; return { p: p, dl: dl, s: dl + df / 8 }; }).sort(function (a, b) { return a.s - b.s; }).slice(0, 3);
       var key = scored.map(function (x) { return x.p.id + ':' + Math.round(x.dl); }).join(',') + F;
       if (key === lastKey) return; lastKey = key;
-      res.innerHTML = scored.map(function (x, i) {
+      // 30.11: карточки не пересобираются на каждый шаг — переиспользуем те же элементы, меняем подпись,
+      // а при смене порядка плавно переставляем (только transform): картинки не мигают, соседи не прыгают
+      var cache = res.__cards || (res.__cards = {}), first = {};
+      Array.prototype.forEach.call(res.children, function (c) { first[c.getAttribute('data-id')] = c.getBoundingClientRect(); });
+      var html = function (x, i) {
         var p = x.p, d = Math.round(p.len - L);
         var tag = Math.abs(d) <= 3 ? '<span class="fit fit-yes">' + icon('check-circle') + 'Совпадает по длине</span>' : '<span class="fit ' + (Math.abs(d) <= 10 ? 'fit-check' : 'fit-far') + '">' + (d > 0 ? 'длиннее' : 'короче') + ' на ' + Math.abs(d) + ' мм</span>';
         var buy = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">WB</a>' : '') + (p.oz ? '<a class="btn btn-ozon" href="' + p.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
-        return '<article class="ms-card' + (i === 0 ? ' is-best' : '') + '"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" loading="lazy">' : '') + '</a><div class="ms-card-b">' + tag + '<a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : '') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
-      }).join('');
+        return '<article class="ms-card' + (i === 0 ? ' is-best' : '') + '"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" decoding="async">' : '') + '</a><div class="ms-card-b">' + tag + '<a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : '') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
+      };
+      var nodes = scored.map(function (x, i) {
+        var id = String(x.p.id), tmp = d.createElement('div'); tmp.innerHTML = html(x, i);
+        var fresh = tmp.firstChild, el = cache[id];
+        if (!el) { el = fresh; el.setAttribute('data-id', id); cache[id] = el; }
+        else { var f0 = $('.fit', el), f1 = $('.fit', fresh); if (f0 && f1) f0.outerHTML = f1.outerHTML; el.classList.toggle('is-best', i === 0); }
+        return el;
+      });
+      nodes.forEach(function (el) { res.appendChild(el); });
+      Array.prototype.slice.call(res.children).forEach(function (c) { if (nodes.indexOf(c) < 0) res.removeChild(c); });
+      if (reduce) return;
+      nodes.forEach(function (el) {
+        var id = el.getAttribute('data-id'), r0 = first[id], r1 = el.getBoundingClientRect();
+        if (!r0) { el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.16,1,.3,1)' }); return; }
+        var dx = r0.left - r1.left, dy = r0.top - r1.top;
+        if (dx || dy) el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
+      });
     }
     function set(L, from) {
       L = Math.max(min, Math.min(max, Math.round(L))); cur = L;

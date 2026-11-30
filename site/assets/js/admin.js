@@ -16,37 +16,41 @@
   });
 
   // обучение при первом входе: подсвечиваем раздел меню и рассказываем, зачем он нужен
-  var tourData = $('#a-tour');
-  if (tourData) (function () {
-    var steps = []; try { steps = JSON.parse(tourData.textContent); } catch (x) { return; }
+  /* ---------- обучение (30.11): общий тур при первом входе и пошаговые туры по разделам ----------
+     Шаг: [цель, заголовок, текст]. Цель — адрес раздела в меню ('/products'), 'open-site', css-селектор ('css:#photos')
+     или селектор с текстом ('css:a.a-btn|Добавить товар'). Подсказка ставится рядом с элементом и показывает на него стрелкой;
+     шаги, чьих элементов на странице нет, пропускаются */
+  function startTour(all, sec) {
+    var steps = all.filter(function (st) { return !st[0] || resolve(st[0]); });
+    if (!steps.length) return;
     var i = 0, wide = function () { return matchMedia('(min-width: 900px)').matches; };
     var wrap = d.createElement('div'); wrap.className = 'a-tour'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'a-tour-t');
-    wrap.innerHTML = '<div class="a-tour-spot" aria-hidden="true"></div><div class="a-tour-card"><div class="a-tour-top"><span class="a-tour-n"></span><button type="button" class="a-tour-skip" data-tour="skip">Пропустить</button></div><h2 id="a-tour-t"></h2><p></p><div class="a-tour-dots" aria-hidden="true"></div><div class="a-tour-btns"><button type="button" class="a-btn a-btn-ghost" data-tour="back">Назад</button><button type="button" class="a-btn a-btn-primary" data-tour="next">Дальше</button></div></div>';
+    wrap.innerHTML = '<div class="a-tour-spot" aria-hidden="true"><i class="a-tour-ping"></i></div><div class="a-tour-card"><i class="a-tour-arrow" aria-hidden="true"></i><div class="a-tour-top"><span class="a-tour-n"></span><button type="button" class="a-tour-skip" data-tour="skip">Закрыть</button></div><h2 id="a-tour-t"></h2><p></p><div class="a-tour-dots" aria-hidden="true"></div><div class="a-tour-btns"><button type="button" class="a-btn a-btn-ghost" data-tour="back">Назад</button><button type="button" class="a-btn a-btn-primary" data-tour="next">Дальше</button></div></div>';
     d.body.appendChild(wrap);
-    var spot = $('.a-tour-spot', wrap), card = $('.a-tour-card', wrap);
+    var spot = $('.a-tour-spot', wrap), card = $('.a-tour-card', wrap), arrow = $('.a-tour-arrow', wrap);
     $('.a-tour-dots', wrap).innerHTML = steps.map(function () { return '<i></i>'; }).join('');
-    function target(st) {
-      if (!st[0]) return null;
-      if (st[0] === 'open-site') return $('[data-tour-id="open-site"]');
-      return $('.a-side a[href="' + B + st[0] + '"]');
-    }
     function place() {
-      var st = steps[i], t = target(st);
+      var st = steps[i], t = resolve(st[0]);
       var needSide = !!t && !wide() && !!t.closest('.a-side');
-      if (side && needSide !== side.classList.contains('is-open')) { side.classList.toggle('is-open', needSide); if (needSide) { spot.style.opacity = 0; setTimeout(place, 420); } }
+      if (side && needSide !== side.classList.contains('is-open')) { side.classList.toggle('is-open', needSide); if (needSide) { spot.style.opacity = 0; setTimeout(place, 420); return; } }
       wrap.classList.toggle('has-spot', !!t);
-      if (!t) { spot.style.opacity = 0; card.className = 'a-tour-card is-center'; return; }
-      t.scrollIntoView({ block: 'nearest' });
+      if (!t) { spot.style.opacity = 0; arrow.style.display = 'none'; card.className = 'a-tour-card is-center'; card.style.left = card.style.top = ''; return; }
+      var r0 = t.getBoundingClientRect();
+      if (r0.top < 70 || r0.bottom > innerHeight - 40) { t.scrollIntoView({ block: 'center', behavior: 'instant' }); }
       var r = t.getBoundingClientRect(), pad = 6;
       spot.style.opacity = 1;
       spot.style.transform = 'translate(' + (r.left - pad) + 'px,' + (r.top - pad) + 'px)';
       spot.style.width = (r.width + pad * 2) + 'px'; spot.style.height = (r.height + pad * 2) + 'px';
-      if (wide()) {
-        card.className = 'a-tour-card is-side';
-        var left = t.closest('.a-side') ? r.right + 18 : Math.max(16, r.right - 380);
-        var top = t.closest('.a-side') ? Math.min(Math.max(16, r.top - 20), innerHeight - card.offsetHeight - 16) : r.bottom + 16;
-        card.style.left = left + 'px'; card.style.top = top + 'px';
-      } else { card.className = 'a-tour-card is-sheet'; card.style.left = card.style.top = ''; }
+      if (!wide()) { card.className = 'a-tour-card is-sheet'; card.style.left = card.style.top = ''; arrow.style.display = 'none'; return; }
+      card.className = 'a-tour-card is-side'; arrow.style.display = '';
+      var cw = card.offsetWidth, ch = card.offsetHeight, gap = 18, left, top, dir;
+      if (t.closest('.a-side') || (r.right + gap + cw < innerWidth - 16 && r.width < innerWidth * 0.45)) { dir = 'left'; left = r.right + gap; top = Math.min(Math.max(16, r.top + r.height / 2 - 40), innerHeight - ch - 16); }
+      else if (r.bottom + gap + ch < innerHeight - 16) { dir = 'up'; top = r.bottom + gap; left = Math.min(Math.max(16, r.left + Math.min(r.width, 300) / 2 - 60), innerWidth - cw - 16); }
+      else { dir = 'down'; top = Math.max(16, r.top - gap - ch); left = Math.min(Math.max(16, r.left + Math.min(r.width, 300) / 2 - 60), innerWidth - cw - 16); }
+      card.style.left = left + 'px'; card.style.top = top + 'px';
+      arrow.className = 'a-tour-arrow is-' + dir;
+      if (dir === 'left') arrow.style.cssText = 'top:' + Math.min(ch - 30, Math.max(18, r.top + r.height / 2 - top - 9)) + 'px;left:-9px';
+      else arrow.style.cssText = 'left:' + Math.min(cw - 30, Math.max(18, r.left + Math.min(r.width, 300) / 2 - left - 9)) + 'px;' + (dir === 'up' ? 'top:-9px' : 'bottom:-9px');
     }
     function show(k) {
       i = Math.max(0, Math.min(steps.length - 1, k));
@@ -55,29 +59,51 @@
       $('.a-tour-n', card).textContent = (i + 1) + ' из ' + steps.length;
       $$('.a-tour-dots i', wrap).forEach(function (x, n) { x.classList.toggle('is-on', n === i); });
       $('[data-tour="back"]', card).hidden = i === 0;
-      $('[data-tour="next"]', card).textContent = i === steps.length - 1 ? 'Понятно, начнём' : (i === 0 ? 'Показать' : 'Дальше');
+      $('[data-tour="next"]', card).textContent = i === steps.length - 1 ? 'Понятно' : 'Дальше';
+      card.classList.remove('is-pop'); void card.offsetWidth; card.classList.add('is-pop');
       place();
       $('[data-tour="next"]', card).focus({ preventScroll: true });
     }
     function done() {
       wrap.classList.add('is-out'); if (side) side.classList.remove('is-open');
       setTimeout(function () { wrap.remove(); }, 260);
-      post(B + '/admin/tour', {});
+      d.removeEventListener('keydown', keys); window.removeEventListener('resize', place); window.removeEventListener('scroll', onScroll, true);
+      post(B + '/admin/tour', sec ? { sec: sec } : {});
     }
     wrap.addEventListener('click', function (e) {
       var b = e.target.closest('[data-tour]'); if (!b) return;
       var a = b.getAttribute('data-tour');
       if (a === 'skip') done(); else if (a === 'back') show(i - 1); else if (i === steps.length - 1) done(); else show(i + 1);
     });
-    d.addEventListener('keydown', function (e) {
-      if (!wrap.isConnected) return;
+    function keys(e) {
       if (e.key === 'Escape') done();
       if (e.key === 'ArrowRight') show(i + 1);
       if (e.key === 'ArrowLeft') show(i - 1);
-    });
-    window.addEventListener('resize', function () { if (wrap.isConnected) place(); });
+    }
+    var raf = 0; function onScroll() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; place(); }); }
+    d.addEventListener('keydown', keys); window.addEventListener('resize', place); window.addEventListener('scroll', onScroll, true);
     requestAnimationFrame(function () { wrap.classList.add('is-on'); show(0); });
-  })();
+  }
+  function resolve(key) {
+    if (!key) return null;
+    if (key === 'open-site') return $('[data-tour-id="open-site"]');
+    if (key.indexOf('css:') === 0) {
+      var q = key.slice(4), bar = q.indexOf('|'), txt = bar > 0 ? q.slice(bar + 1) : '';
+      if (bar > 0) q = q.slice(0, bar);
+      var list = $$(q).filter(function (e) { return e.offsetParent !== null || e.getClientRects().length; });
+      if (txt) list = list.filter(function (e) { return e.textContent.indexOf(txt) >= 0; });
+      return list[0] || null;
+    }
+    return $('.a-side a[href="' + B + key + '"]');
+  }
+  var tourData = $('#a-tour'), secData = $('#a-stour');
+  if (tourData) { try { startTour(JSON.parse(tourData.textContent), ''); } catch (x) {} }
+  else if (secData && secData.hasAttribute('data-auto')) { try { startTour(JSON.parse(secData.textContent), secData.getAttribute('data-sec')); } catch (x) {} }
+  d.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-stour]'); if (!b || !secData) return;
+    e.preventDefault(); var h = b.closest('details'); if (h) h.open = false;
+    try { startTour(JSON.parse(secData.textContent), secData.getAttribute('data-sec')); } catch (x) {}
+  });
 
   // подтверждение опасных действий
   d.addEventListener('click', function (e) { var b = e.target.closest('[data-confirm]'); if (b && !confirm(b.getAttribute('data-confirm'))) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
