@@ -15,74 +15,98 @@
     else if (side && side.classList.contains('is-open') && !e.target.closest('.a-side') && !e.target.closest('.a-tour')) side.classList.remove('is-open');
   });
 
-  // обучение при первом входе: подсвечиваем раздел меню и рассказываем, зачем он нужен
-  /* ---------- обучение (30.11): общий тур при первом входе и пошаговые туры по разделам ----------
-     Шаг: [цель, заголовок, текст]. Цель — адрес раздела в меню ('/products'), 'open-site', css-селектор ('css:#photos')
-     или селектор с текстом ('css:a.a-btn|Добавить товар'). Подсказка ставится рядом с элементом и показывает на него стрелкой;
-     шаги, чьих элементов на странице нет, пропускаются */
-  function startTour(all, sec) {
-    var steps = all.filter(function (st) { return !st[0] || resolve(st[0]); });
+  /* ---------- обучение (1.12) ----------
+     Сквозное обучение: все разделы подряд, шаг — [адрес страницы, цель, заголовок, текст]. Если шаг на другой странице,
+     она открывается сама, а место в обучении хранится в localStorage (avm-tour) — на новой странице обучение продолжается.
+     Тур одного раздела (кнопка «Показать по шагам»): шаг — [цель, заголовок, текст].
+     Цель — адрес раздела в меню ('/admin/products'), 'open-site', css-селектор ('css:#photos') или селектор с текстом
+     ('css:a.a-btn|Добавить товар'). Шаги, чьих элементов на странице нет, пропускаются */
+  var RUN = 'avm-tour', tourEl = $('#a-tour'), UID = tourEl ? tourEl.getAttribute('data-uid') : '';
+  var store = {
+    get: function () { try { var v = JSON.parse(localStorage.getItem(RUN) || 'null'); return v && v.uid === UID && Date.now() - v.ts < 3 * 3600e3 ? v : null; } catch (x) { return null; } },
+    set: function (v) { try { v.uid = UID; v.ts = Date.now(); localStorage.setItem(RUN, JSON.stringify(v)); } catch (x) {} },
+    clear: function () { try { localStorage.removeItem(RUN); } catch (x) {} }
+  };
+  var here = function () { var p = location.pathname; if (B && p.indexOf(B) === 0) p = p.slice(B.length); return p.replace(/\/+$/, '') || '/admin'; };
+  function runTour(raw, o) {
+    o = o || {};
+    var steps = raw.map(function (st) { return o.full ? { r: st[0], t: st[1], h: st[2], p: st[3] } : { r: null, t: st[0], h: st[1], p: st[2] }; });
+    if (!o.full) steps = steps.filter(function (st) { return !st.t || resolve(st.t); });
     if (!steps.length) return;
-    var i = 0, wide = function () { return matchMedia('(min-width: 900px)').matches; };
+    var i = 0, gone = false, wide = function () { return matchMedia('(min-width: 900px)').matches; };
     var wrap = d.createElement('div'); wrap.className = 'a-tour'; wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true'); wrap.setAttribute('aria-labelledby', 'a-tour-t');
-    wrap.innerHTML = '<div class="a-tour-spot" aria-hidden="true"><i class="a-tour-ping"></i></div><div class="a-tour-card"><i class="a-tour-arrow" aria-hidden="true"></i><div class="a-tour-top"><span class="a-tour-n"></span><button type="button" class="a-tour-skip" data-tour="skip">Закрыть</button></div><h2 id="a-tour-t"></h2><p></p><div class="a-tour-dots" aria-hidden="true"></div><div class="a-tour-btns"><button type="button" class="a-btn a-btn-ghost" data-tour="back">Назад</button><button type="button" class="a-btn a-btn-primary" data-tour="next">Дальше</button></div></div>';
+    wrap.innerHTML = '<div class="a-tour-spot" aria-hidden="true"><i class="a-tour-ping"></i></div><div class="a-tour-card"><i class="a-tour-arrow" aria-hidden="true"></i><div class="a-tour-top"><span class="a-tour-n"></span><button type="button" class="a-tour-skip" data-tour="skip">' + (o.full ? 'Выйти из обучения' : 'Закрыть') + '</button></div><div class="a-tour-bar" aria-hidden="true"><i></i></div><h2 id="a-tour-t"></h2><p></p><div class="a-tour-btns"><button type="button" class="a-btn a-btn-ghost" data-tour="back">Назад</button><button type="button" class="a-btn a-btn-primary" data-tour="next">Дальше</button></div></div>';
     d.body.appendChild(wrap);
-    var spot = $('.a-tour-spot', wrap), card = $('.a-tour-card', wrap), arrow = $('.a-tour-arrow', wrap);
-    $('.a-tour-dots', wrap).innerHTML = steps.map(function () { return '<i></i>'; }).join('');
+    var spot = $('.a-tour-spot', wrap), card = $('.a-tour-card', wrap), arrow = $('.a-tour-arrow', wrap), bar = $('.a-tour-bar i', wrap);
     function place() {
-      var st = steps[i], t = resolve(st[0]);
+      if (gone) return;
+      var st = steps[i], t = resolve(st.t);
       var needSide = !!t && !wide() && !!t.closest('.a-side');
       if (side && needSide !== side.classList.contains('is-open')) { side.classList.toggle('is-open', needSide); if (needSide) { spot.style.opacity = 0; setTimeout(place, 420); return; } }
       wrap.classList.toggle('has-spot', !!t);
       if (!t) { spot.style.opacity = 0; arrow.style.display = 'none'; card.className = 'a-tour-card is-center'; card.style.left = card.style.top = ''; return; }
       var r0 = t.getBoundingClientRect();
-      if (r0.top < 70 || r0.bottom > innerHeight - 40) { t.scrollIntoView({ block: 'center', behavior: 'instant' }); }
+      if (r0.top < 70 || r0.bottom > innerHeight - (wide() ? 40 : 260)) { t.scrollIntoView({ block: wide() ? 'center' : 'start', behavior: 'instant' }); if (!wide()) scrollBy(0, -80); }
       var r = t.getBoundingClientRect(), pad = 6;
       spot.style.opacity = 1;
       spot.style.transform = 'translate(' + (r.left - pad) + 'px,' + (r.top - pad) + 'px)';
-      spot.style.width = (r.width + pad * 2) + 'px'; spot.style.height = (r.height + pad * 2) + 'px';
+      spot.style.width = (r.width + pad * 2) + 'px'; spot.style.height = (Math.min(r.height, innerHeight * 0.7) + pad * 2) + 'px';
       if (!wide()) { card.className = 'a-tour-card is-sheet'; card.style.left = card.style.top = ''; arrow.style.display = 'none'; return; }
       card.className = 'a-tour-card is-side'; arrow.style.display = '';
       var cw = card.offsetWidth, ch = card.offsetHeight, gap = 18, left, top, dir;
       if (t.closest('.a-side') || (r.right + gap + cw < innerWidth - 16 && r.width < innerWidth * 0.45)) { dir = 'left'; left = r.right + gap; top = Math.min(Math.max(16, r.top + r.height / 2 - 40), innerHeight - ch - 16); }
       else if (r.bottom + gap + ch < innerHeight - 16) { dir = 'up'; top = r.bottom + gap; left = Math.min(Math.max(16, r.left + Math.min(r.width, 300) / 2 - 60), innerWidth - cw - 16); }
-      else { dir = 'down'; top = Math.max(16, r.top - gap - ch); left = Math.min(Math.max(16, r.left + Math.min(r.width, 300) / 2 - 60), innerWidth - cw - 16); }
+      else if (r.top - gap - ch > 16) { dir = 'down'; top = r.top - gap - ch; left = Math.min(Math.max(16, r.left + Math.min(r.width, 300) / 2 - 60), innerWidth - cw - 16); }
+      else { dir = 'none'; top = innerHeight - ch - 16; left = innerWidth - cw - 16; }
       card.style.left = left + 'px'; card.style.top = top + 'px';
-      arrow.className = 'a-tour-arrow is-' + dir;
+      arrow.className = 'a-tour-arrow is-' + dir; if (dir === 'none') { arrow.style.display = 'none'; return; }
       if (dir === 'left') arrow.style.cssText = 'top:' + Math.min(ch - 30, Math.max(18, r.top + r.height / 2 - top - 9)) + 'px;left:-9px';
       else arrow.style.cssText = 'left:' + Math.min(cw - 30, Math.max(18, r.left + Math.min(r.width, 300) / 2 - left - 9)) + 'px;' + (dir === 'up' ? 'top:-9px' : 'bottom:-9px');
     }
-    function show(k) {
-      i = Math.max(0, Math.min(steps.length - 1, k));
+    function show(k, dir) {
+      dir = dir || 1;
+      if (k >= steps.length) return done();
+      i = Math.max(0, k);
       var st = steps[i];
-      $('h2', card).textContent = st[1]; $('p', card).textContent = st[2];
-      $('.a-tour-n', card).textContent = (i + 1) + ' из ' + steps.length;
-      $$('.a-tour-dots i', wrap).forEach(function (x, n) { x.classList.toggle('is-on', n === i); });
+      // шаг на другой странице: запоминаем место и открываем её — обучение продолжится там
+      if (o.full && st.r !== here()) {
+        store.set({ i: i, dir: dir }); gone = true;
+        card.className = 'a-tour-card is-center is-go'; spot.style.opacity = 0; wrap.classList.remove('has-spot'); arrow.style.display = 'none';
+        $('h2', card).textContent = 'Открываем раздел…'; $('p', card).textContent = st.h;
+        location.href = B + st.r; return;
+      }
+      if (st.t && !resolve(st.t)) { if (dir < 0 && i > 0) return show(i - 1, -1); return show(i + 1, 1); }
+      if (o.full) store.set({ i: i, dir: dir });
+      $('h2', card).textContent = st.h; $('p', card).textContent = st.p;
+      $('.a-tour-n', card).textContent = 'Шаг ' + (i + 1) + ' из ' + steps.length;
+      bar.style.transform = 'scaleX(' + ((i + 1) / steps.length) + ')';
       $('[data-tour="back"]', card).hidden = i === 0;
-      $('[data-tour="next"]', card).textContent = i === steps.length - 1 ? 'Понятно' : 'Дальше';
+      $('[data-tour="next"]', card).textContent = i === steps.length - 1 ? (o.full ? 'Завершить' : 'Понятно') : 'Дальше';
       card.classList.remove('is-pop'); void card.offsetWidth; card.classList.add('is-pop');
       place();
       $('[data-tour="next"]', card).focus({ preventScroll: true });
     }
     function done() {
-      wrap.classList.add('is-out'); if (side) side.classList.remove('is-open');
+      gone = true; wrap.classList.add('is-out'); if (side) side.classList.remove('is-open');
       setTimeout(function () { wrap.remove(); }, 260);
       d.removeEventListener('keydown', keys); window.removeEventListener('resize', place); window.removeEventListener('scroll', onScroll, true);
-      post(B + '/admin/tour', sec ? { sec: sec } : {});
+      if (o.full) { store.clear(); post(B + '/admin/tour', { act: 'done' }); if (i === steps.length - 1) toast('Обучение пройдено. Подсказки остаются в каждом разделе.'); }
+      else post(B + '/admin/tour', { sec: o.sec || '' });
     }
     wrap.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-tour]'); if (!b) return;
+      var b = e.target.closest('[data-tour]'); if (!b || gone) return;
       var a = b.getAttribute('data-tour');
-      if (a === 'skip') done(); else if (a === 'back') show(i - 1); else if (i === steps.length - 1) done(); else show(i + 1);
+      if (a === 'skip') done(); else if (a === 'back') show(i - 1, -1); else show(i + 1, 1);
     });
     function keys(e) {
+      if (gone) return;
       if (e.key === 'Escape') done();
-      if (e.key === 'ArrowRight') show(i + 1);
-      if (e.key === 'ArrowLeft') show(i - 1);
+      if (e.key === 'ArrowRight') show(i + 1, 1);
+      if (e.key === 'ArrowLeft' && i > 0) show(i - 1, -1);
     }
     var raf = 0; function onScroll() { if (!raf) raf = requestAnimationFrame(function () { raf = 0; place(); }); }
     d.addEventListener('keydown', keys); window.addEventListener('resize', place); window.addEventListener('scroll', onScroll, true);
-    requestAnimationFrame(function () { wrap.classList.add('is-on'); show(0); });
+    requestAnimationFrame(function () { wrap.classList.add('is-on'); show(o.at || 0, o.dir || 1); });
   }
   function resolve(key) {
     if (!key) return null;
@@ -96,13 +120,30 @@
     }
     return $('.a-side a[href="' + B + key + '"]');
   }
-  var tourData = $('#a-tour'), secData = $('#a-stour');
-  if (tourData) { try { startTour(JSON.parse(tourData.textContent), ''); } catch (x) {} }
-  else if (secData && secData.hasAttribute('data-auto')) { try { startTour(JSON.parse(secData.textContent), secData.getAttribute('data-sec')); } catch (x) {} }
+  var FULL = []; try { FULL = tourEl ? JSON.parse(tourEl.textContent) : []; } catch (x) {}
+  var onb = $('#a-onb'), run = store.get();
+  if (tourEl && tourEl.hasAttribute('data-start')) { store.clear(); post(B + '/admin/tour', { act: 'start' }); runTour(FULL, { full: true }); }
+  else if (run && FULL.length) runTour(FULL, { full: true, at: run.i, dir: run.dir });
+  else if (onb) {
+    // плашка: новый сотрудник или новое устройство — пройти обучение или пропустить полностью
+    onb.hidden = false; requestAnimationFrame(function () { onb.classList.add('is-on'); $('[data-onb="start"]', onb).focus({ preventScroll: true }); });
+    var closeOnb = function () { onb.classList.remove('is-on'); setTimeout(function () { onb.remove(); }, 320); d.removeEventListener('keydown', onbKey); };
+    var onbKey = function (e) { if (e.key === 'Escape') closeOnb(); if (e.key === 'Tab') { var b = $$('button', onb), a = b[0], z = b[b.length - 1]; if (e.shiftKey && d.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && d.activeElement === z) { e.preventDefault(); a.focus(); } } };
+    d.addEventListener('keydown', onbKey);
+    onb.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-onb]'); if (!b) return;
+      var a = b.getAttribute('data-onb');
+      post(B + '/admin/tour', { act: a });
+      closeOnb();
+      if (a === 'start') setTimeout(function () { runTour(FULL, { full: true }); }, 200);
+      else toast('Обучение пропущено. Пройти его можно в разделе «Инструкция».');
+    });
+  }
+  var secData = $('#a-stour');
   d.addEventListener('click', function (e) {
     var b = e.target.closest('[data-stour]'); if (!b || !secData) return;
     e.preventDefault(); var h = b.closest('details'); if (h) h.open = false;
-    try { startTour(JSON.parse(secData.textContent), secData.getAttribute('data-sec')); } catch (x) {}
+    try { runTour(JSON.parse(secData.textContent), { sec: secData.getAttribute('data-sec') }); } catch (x) {}
   });
 
   // подтверждение опасных действий

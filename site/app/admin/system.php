@@ -91,7 +91,7 @@ if ($sec === 'account') {
   }
   a_head('Профиль', '/account');
   ?>
-  <div class="a-page-head"><div><h1>Профиль</h1><p class="a-muted">Логин: <?= h($u['login']) ?> · <?= $u['role'] === 'owner' ? 'владелец' : 'сотрудник' ?></p></div></div>
+  <div class="a-page-head"><div><h1>Профиль</h1><p class="a-muted">Логин: <?= h($u['login']) ?> · <?= $u['role'] === 'owner' ? 'владелец' : 'менеджер' ?></p></div></div>
   <form class="a-card a-narrow" method="post"><?= csrf_field() ?>
     <?= a_field('name', 'Имя', $u['name']) ?>
     <?= a_field('current', 'Текущий пароль', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="current-password"']) ?>
@@ -102,37 +102,68 @@ if ($sec === 'account') {
   a_foot(); return;
 }
 
-/* ================= сотрудники ================= */
+/* ================= менеджеры (сотрудники) =================
+   Владелец добавляет менеджеров: имя, логин, роль, пароль (свой или придуманный нами — показывается один раз).
+   Менеджер работает с товарами, страницами, картинками, заявками и настройками сайта; владелец — ещё с сотрудниками,
+   почтой и удалением заявок. Последнего владельца нельзя отключить, удалить или сделать менеджером. */
 if ($sec === 'users') {
   if (!is_owner()) { flash('Раздел доступен только владельцу.', 'err'); redirect('/admin'); }
-  $shown = null;
+  $ROLES = ['manager' => 'Менеджер', 'owner' => 'Владелец'];
+  $owners = function ($except = 0) { return (int)q_val("SELECT COUNT(*) FROM users WHERE role = 'owner' AND active = 1 AND id <> ?", [$except]); };
+  $genpw = function () { return substr(strtr(base64_encode(random_bytes(12)), '+/=', 'xyz'), 0, 14); };
   if (a_require_post()) {
     $act = $_POST['action'] ?? '';
+    $role = ($_POST['role'] ?? '') === 'owner' ? 'owner' : 'manager';
     if ($act === 'add') {
-      $login = trim($_POST['login'] ?? ''); $name = trim($_POST['name'] ?? '');
+      $login = trim($_POST['login'] ?? ''); $name = trim($_POST['name'] ?? ''); $pw = (string)($_POST['password'] ?? '');
       if ($login === '' || $name === '') flash('Укажите имя и логин.', 'err');
+      elseif (!preg_match('~^[\p{L}\p{N}._@-]{3,40}$~u', $login)) flash('Логин — от 3 до 40 букв и цифр, без пробелов.', 'err');
       elseif (q_val('SELECT id FROM users WHERE login = ?', [$login])) flash('Такой логин уже есть.', 'err');
-      else { $pw = substr(strtr(base64_encode(random_bytes(12)), '+/=', 'xyz'), 0, 14); q_ins('users', ['login' => $login, 'name' => $name, 'pass_hash' => password_hash($pw, PASSWORD_DEFAULT), 'role' => ($_POST['role'] ?? '') === 'owner' ? 'owner' : 'manager', 'active' => 1, 'created_at' => now()]); $_SESSION['shown_pw'] = [$login, $pw]; }
+      elseif ($pw !== '' && ($e = password_problem($pw))) flash(h($e), 'err');
+      else {
+        $own = $pw !== ''; if (!$own) $pw = $genpw();
+        q_ins('users', ['login' => $login, 'name' => $name, 'pass_hash' => password_hash($pw, PASSWORD_DEFAULT), 'role' => $role, 'active' => 1, 'created_at' => now()]);
+        if ($own) flash(($role === 'owner' ? 'Владелец' : 'Менеджер') . ' ' . h($name) . ' добавлен. Логин: ' . h($login) . ', пароль — тот, что вы задали.');
+        else $_SESSION['shown_pw'] = [$login, $pw];
+      }
+      redirect('/admin/users');
     }
     $uid = (int)($_POST['id'] ?? 0);
-    if ($uid && $uid !== (int)$u['id']) {
-      if ($act === 'toggle') q('UPDATE users SET active = 1 - active WHERE id = ?', [$uid]);
-      if ($act === 'reset') { $pw = substr(strtr(base64_encode(random_bytes(12)), '+/=', 'xyz'), 0, 14); q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($pw, PASSWORD_DEFAULT), $uid]); $_SESSION['shown_pw'] = [q_val('SELECT login FROM users WHERE id = ?', [$uid]), $pw]; }
+    $x = $uid ? q_one('SELECT * FROM users WHERE id = ?', [$uid]) : null;
+    if ($x && $uid !== (int)$u['id']) {
+      $lastOwner = $x['role'] === 'owner' && $x['active'] && !$owners($uid);
+      if ($act === 'toggle') { if ($lastOwner) flash('Это единственный владелец — его нельзя отключить.', 'err'); else q('UPDATE users SET active = 1 - active WHERE id = ?', [$uid]); }
+      if ($act === 'reset') { $pw = $genpw(); q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($pw, PASSWORD_DEFAULT), $uid]); $_SESSION['shown_pw'] = [$x['login'], $pw]; }
+      if ($act === 'edit') {
+        $name = trim($_POST['name'] ?? '') ?: $x['name'];
+        if ($lastOwner && $role !== 'owner') flash('Это единственный владелец — роль не изменена.', 'err');
+        else { q('UPDATE users SET name = ?, role = ? WHERE id = ?', [$name, $role, $uid]); flash('Сохранено: ' . h($name) . ' — ' . mb_strtolower($ROLES[$role]) . '.'); }
+      }
+      if ($act === 'delete') {
+        if ($lastOwner) flash('Это единственный владелец — его нельзя удалить.', 'err');
+        else { q('DELETE FROM users WHERE id = ?', [$uid]); flash('Доступ ' . h($x['name']) . ' удалён. Правки в истории остаются с его именем.'); }
+      }
     }
     redirect('/admin/users');
   }
   $shown = $_SESSION['shown_pw'] ?? null; unset($_SESSION['shown_pw']);
-  a_head('Сотрудники', '/users');
+  a_head('Менеджеры', '/users');
   ?>
-  <div class="a-page-head"><div><h1>Сотрудники</h1><p class="a-muted">Сотрудник видит товары, страницы и заявки. Владелец — ещё сотрудников и удаление заявок.</p></div></div>
-  <?php if ($shown): ?><div class="a-card a-ok-card"><h2>Пароль для <?= h($shown[0]) ?></h2><p class="a-big-code" data-copy="<?= h($shown[1]) ?>"><?= h($shown[1]) ?></p><p class="a-hint">Показываем один раз. Передайте сотруднику лично или в защищённом мессенджере — не по почте. Сотрудник сменит пароль в профиле.</p></div><?php endif; ?>
-  <div class="a-card a-card-flush"><ul class="a-plist"><?php foreach (q_all('SELECT * FROM users ORDER BY id') as $x): ?>
-    <li class="a-prow"><span class="a-prow-img a-avatar"><?= h(mb_substr($x['name'], 0, 1)) ?></span><span class="a-prow-main"><b><?= h($x['name']) ?></b><small><?= h($x['login']) ?> · <?= $x['role'] === 'owner' ? 'владелец' : 'сотрудник' ?> · вход: <?= $x['last_login'] ? h(ru_date($x['last_login'])) : 'ещё не входил' ?></small></span>
-      <?php if ($x['id'] != $u['id']): ?><form method="post" class="a-btns"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$x['id'] ?>"><button class="a-btn a-btn-ghost a-btn-sm" name="action" value="reset" data-confirm="Сбросить пароль для <?= h($x['login']) ?>?">Новый пароль</button><button class="a-btn a-btn-<?= $x['active'] ? 'ghost' : 'soft' ?> a-btn-sm" name="action" value="toggle"><?= $x['active'] ? 'Отключить' : 'Включить' ?></button></form><?php else: ?><span class="a-pill a-pill-ok">Это вы</span><?php endif; ?></li>
+  <div class="a-page-head"><div><h1>Менеджеры и сотрудники</h1><p class="a-muted">Менеджер работает с товарами, страницами, картинками, заявками и настройками сайта. Владелец — ещё с сотрудниками, почтой и удалением заявок.</p></div><div class="a-head-btns"><a class="a-btn a-btn-primary" href="#a-add-user"><?= a_icon('plus') ?><span>Добавить менеджера</span></a></div></div>
+  <?php if ($shown): ?><div class="a-card a-ok-card"><h2>Пароль для <?= h($shown[0]) ?></h2><p class="a-big-code" data-copy="<?= h($shown[1]) ?>"><?= h($shown[1]) ?></p><p class="a-hint">Показываем один раз. Передайте лично или в защищённом мессенджере — не по почте. При первом входе менеджер увидит обучение по всему интерфейсу и сможет сменить пароль в профиле.</p></div><?php endif; ?>
+  <div class="a-card a-card-flush"><ul class="a-plist"><?php foreach (q_all('SELECT * FROM users ORDER BY role = \'owner\' DESC, id') as $x): $me = $x['id'] == $u['id']; ?>
+    <li class="a-prow a-urow<?= $x['active'] ? '' : ' is-off' ?>"><span class="a-prow-img a-avatar"><?= h(mb_substr($x['name'], 0, 1)) ?></span><span class="a-prow-main"><b><?= h($x['name']) ?></b><small><?= h($x['login']) ?> · <?= h(mb_strtolower($ROLES[$x['role']] ?? 'Менеджер')) ?><?= $x['active'] ? '' : ' · отключён' ?> · вход: <?= $x['last_login'] ? h(ru_date($x['last_login'])) : 'ещё не входил' ?></small></span>
+      <?php if (!$me): ?><details class="a-uedit"><summary class="a-btn a-btn-ghost a-btn-sm">Изменить</summary>
+        <form method="post" class="a-uedit-f"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$x['id'] ?>">
+          <div class="a-row3"><?= a_field('name', 'Имя', $x['name'], ['attrs' => ' id="f_name_' . (int)$x['id'] . '"']) ?><?= a_field('role', 'Роль', $x['role'], ['type' => 'select', 'options' => $ROLES]) ?></div>
+          <div class="a-btns"><button class="a-btn a-btn-primary a-btn-sm" name="action" value="edit">Сохранить</button><button class="a-btn a-btn-ghost a-btn-sm" name="action" value="reset" data-confirm="Выдать новый пароль для <?= h($x['login']) ?>? Старый перестанет работать.">Новый пароль</button><button class="a-btn a-btn-<?= $x['active'] ? 'ghost' : 'soft' ?> a-btn-sm" name="action" value="toggle"><?= $x['active'] ? 'Отключить доступ' : 'Включить доступ' ?></button><button class="a-link-btn a-danger" name="action" value="delete" data-confirm="Удалить доступ <?= h($x['name']) ?>? Войти с этим логином больше нельзя.">Удалить</button></div>
+        </form></details>
+      <?php else: ?><span class="a-pill a-pill-ok">Это вы</span><?php endif; ?></li>
   <?php endforeach; ?></ul></div>
-  <form class="a-card" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="add"><h2>Добавить сотрудника</h2>
-    <div class="a-row3"><?= a_field('name', 'Имя', '') ?><?= a_field('login', 'Логин', '', ['attrs' => ' autocomplete="off"']) ?><?= a_field('role', 'Роль', 'manager', ['type' => 'select', 'options' => ['manager' => 'Сотрудник', 'owner' => 'Владелец']]) ?></div>
-    <button class="a-btn a-btn-primary" type="submit">Добавить — пароль покажем один раз</button></form>
+  <form class="a-card" method="post" id="a-add-user" autocomplete="off"><?= csrf_field() ?><input type="hidden" name="action" value="add"><h2>Добавить менеджера</h2>
+    <div class="a-row3"><?= a_field('name', 'Имя', '', ['required' => true, 'placeholder' => 'Например, Ольга']) ?><?= a_field('login', 'Логин для входа', '', ['required' => true, 'attrs' => ' autocomplete="off" autocapitalize="off" spellcheck="false"', 'placeholder' => 'olga']) ?><?= a_field('role', 'Роль', 'manager', ['type' => 'select', 'options' => $ROLES]) ?></div>
+    <?= a_field('password', 'Пароль', '', ['type' => 'password', 'optional' => true, 'attrs' => ' autocomplete="new-password" minlength="10"', 'hint' => 'От 10 символов. Оставьте пустым — придумаем надёжный и покажем один раз.']) ?>
+    <button class="a-btn a-btn-primary" type="submit"><?= a_icon('plus') ?><span>Добавить менеджера</span></button></form>
   <?php
   a_foot(); return;
 }
@@ -196,7 +227,7 @@ if ($sec === 'history') {
 /* ================= инструкция ================= */
 if ($sec === 'help') {
   a_head('Инструкция', '/help');
-  echo '<div class="a-page-head"><div><h1>Инструкция</h1><p class="a-muted">Нажмите на раздел — он раскроется. «Открыть раздел» ведёт прямо в него.</p></div><div class="a-head-btns"><a class="a-btn a-btn-soft" href="/admin/help?tour=1">Пройти обучение ещё раз</a></div></div>';
+  echo '<div class="a-page-head"><div><h1>Инструкция</h1><p class="a-muted">Нажмите на раздел — он раскроется. «Открыть раздел» ведёт прямо в него.</p></div><div class="a-head-btns"><a class="a-btn a-btn-soft" href="/admin?tour=1">Пройти обучение заново · ≈5 минут</a></div></div>';
   echo '<div class="a-guide">';
   foreach (a_guide() as $i => $g) {
     $id = 'g-' . (trim((string)$g['route'], '/') ?: ($g['route'] === '' ? 'home' : 'x' . $i));

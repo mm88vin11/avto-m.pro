@@ -48,13 +48,13 @@ function a_head($title, $active = '') {
   <div class="a-side-sep"></div>
   <a href="/admin/history"<?= $active === '/history' ? ' aria-current="page"' : '' ?>><?= a_icon('clock') ?><span>История правок</span></a>
   <a href="/admin/backups"<?= $active === '/backups' ? ' aria-current="page"' : '' ?>><?= a_icon('lock') ?><span>Резервные копии</span></a>
-  <?php if (is_owner()): ?><a href="/admin/users"<?= $active === '/users' ? ' aria-current="page"' : '' ?>><?= a_icon('building') ?><span>Сотрудники</span></a><?php endif; ?>
+  <?php if (is_owner()): ?><a href="/admin/users"<?= $active === '/users' ? ' aria-current="page"' : '' ?>><?= a_icon('building') ?><span>Менеджеры</span></a><?php endif; ?>
   <a href="/admin/help"<?= $active === '/help' ? ' aria-current="page"' : '' ?>><?= a_icon('info') ?><span>Инструкция</span></a>
   <form method="post" action="/admin/logout"><?= csrf_field() ?><button type="submit"><?= a_icon('arrow-left') ?><span>Выйти</span></button></form>
 </nav>
 <main class="a-main" id="main">
-<?php $stour = a_section_tour($active); if ($stour && !a_tour_due($u)): $sk = 'tour.' . (int)$u['id'] . '.' . ($active === '' ? 'home' : preg_replace('~[^a-z/]~', '', $active)); ?><script type="application/json" id="a-stour" data-sec="<?= h($active === '' ? 'home' : $active) ?>"<?= !setting_raw($sk) || !empty($_GET['stour']) ? ' data-auto' : '' ?>><?= json_encode($stour, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script><?php endif; ?>
-<?php if (a_tour_due($u)): ?><script type="application/json" id="a-tour"><?= json_encode(a_tour_steps(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script><?php endif; ?>
+<?php $stour = a_section_tour($active); if ($stour): ?><script type="application/json" id="a-stour" data-sec="<?= h($active === '' ? 'home' : $active) ?>"><?= json_encode($stour, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script><?php endif; ?>
+<?= a_onboard_html($u) ?>
 <?= a_section_help($active) ?>
 <?php foreach (flash() as [$k, $m]): ?><div class="a-flash a-flash-<?= h($k) ?>" role="status"><?= a_icon($k === 'ok' ? 'check-circle' : 'alert') ?><span><?= $m ?></span></div><?php endforeach; ?>
 <?php else: ?>
@@ -216,33 +216,85 @@ function a_section_tours() {
       ['css:a.a-btn|Скачать', 'Скачать', 'Раз в неделю скачивайте последнюю копию и храните у себя.'],
     ],
     '/users' => [
-      ['css:form.a-card h2|Добавить сотрудника', 'Сотрудники', 'Имя, логин и роль. Пароль покажется один раз — передайте его лично.'],
+      ['css:#a-add-user', 'Добавить менеджера', 'Имя, логин, роль и пароль. Пароль можно задать самому или оставить пустым — тогда придумаем надёжный и покажем один раз.'],
+      ['css:.a-plist', 'Список менеджеров', 'У каждого — роль и дата последнего входа. «Изменить» — имя и роль, «Новый пароль» — сброс, «Отключить» — закрыть доступ, не удаляя.'],
     ],
   ];
 }
 function a_section_tour($active) { $t = a_section_tours(); return $t[$active] ?? null; }
 
-/* ---------- обучение при первом входе ----------
-   Показывается каждому сотруднику один раз: после «Понятно» или «Пропустить» отметка пишется в базу
-   (настройка tour.<id пользователя>), поэтому обучение не всплывает снова ни на этом, ни на другом устройстве.
-   Пройти заново можно из «Инструкции» (ссылка с ?tour=1). */
-function a_tour_due($u) {
-  if (!$u) return false;
-  if (!empty($_GET['tour'])) return true;
-  return !setting_raw('tour.' . (int)$u['id']);
+/* ---------- обучение (1.12): одно сквозное обучение по всему интерфейсу ----------
+   При входе нового сотрудника или входе с нового устройства — плашка «Пройти обучение (≈5 минут) / Пропустить полностью».
+   Устройство узнаём по cookie avm_dev_<id пользователя> (2 года): любой ответ на плашке её ставит, и на этом устройстве
+   плашка больше не появляется. Пройденное или пропущенное обучение — отметка tour.<id> в базе.
+   Само обучение идёт залпом по всем разделам подряд: шаги с адресами, при смене адреса страница открывается сама,
+   место в обучении хранится в браузере (localStorage), «Назад» возвращает и на прошлую страницу. */
+function a_dev_cookie($u) { return 'avm_dev_' . (int)$u['id']; }
+function a_dev_known($u) { return $u && !empty($_COOKIE[a_dev_cookie($u)]); }
+function a_dev_mark($u) {
+  if (!$u) return;
+  setcookie(a_dev_cookie($u), '1', ['expires' => time() + 86400 * 730, 'path' => BASE . '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+}
+/** 'new' — сотрудник ещё не проходил и не пропускал обучение; 'device' — проходил, но зашёл с нового устройства; '' — ничего не показываем */
+function a_onboard_state($u) {
+  if (!$u) return '';
+  if (!setting_raw('tour.' . (int)$u['id'])) return 'new';
+  return a_dev_known($u) ? '' : 'device';
 }
 function a_tour_done($u, $sec = null) { if ($u) setting_save('tour.' . (int)$u['id'] . ($sec !== null && $sec !== '' ? '.' . preg_replace('~[^a-z/]~', '', $sec) : ''), now()); }
-function a_tour_steps() {
-  return [
-    ['', 'Добро пожаловать в управление сайтом', 'За минуту покажем, где что находится. Всё, что вы меняете здесь, сначала сохраняется черновиком — на сайт попадает только после кнопки «Опубликовать».'],
-    ['/admin', 'Сводка', 'Главная страница админки: новые заявки, черновики и подсказки, что ещё заполнить.'],
-    ['/admin/leads', 'Заявки', 'Сюда приходят заявки с сайта. Открывайте, звоните клиенту и меняйте статус: «Новая» → «В работе» → «Выполнена».'],
-    ['/admin/products', 'Товары', 'Фото, цены, ссылки на Wildberries и Ozon, характеристики и автомобили, к которым подходит деталь. Найти товар можно по артикулу.'],
-    ['/admin/pages', 'Страницы', 'Тексты всех страниц, баннеры главной и скорость их смены, порядок блоков. Кнопка «Предпросмотр» покажет страницу до публикации.'],
-    ['/admin/images', 'Картинки сайта', 'Логотип, значок во вкладке браузера, здание в «О компании», 3D-значки и картинки пустых страниц. Загрузите новую — сайт сам её уменьшит и сожмёт.'],
-    ['/admin/settings', 'Настройки', 'Телефон, адрес, часы работы, почта для заявок и номер Яндекс Метрики.'],
-    ['/admin/history', 'История правок', 'Любую правку видно здесь, и её можно вернуть. Ошибиться не страшно.'],
-    ['open-site', 'Открыть сайт', 'Проверьте, как всё выглядит для покупателей. Обучение можно пройти ещё раз в разделе «Инструкция».'],
-  ];
+/** Плашка выбора и данные обучения — в каждой странице админки */
+function a_onboard_html($u) {
+  $state = a_onboard_state($u);
+  $auto = !empty($_GET['tour']);
+  $out = '<script type="application/json" id="a-tour" data-uid="' . (int)$u['id'] . '"' . ($auto ? ' data-start' : '') . '>' . json_encode(a_tour_steps(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . '</script>';
+  if ($state === '' || $auto) return $out;
+  $first = h(explode(' ', trim((string)$u['name']))[0] ?? '');
+  $title = $state === 'new' ? 'Добро пожаловать' . ($first !== '' ? ', ' . $first : '') . '!' : 'Вы зашли с нового устройства';
+  $text = $state === 'new'
+    ? 'Покажем весь интерфейс за один проход: все разделы по порядку — заявки, товары, карточка товара, справочники, страницы, картинки, настройки, история и резервные копии.'
+    : 'На этом устройстве обучение ещё не открывали. Можно пройти его заново — все разделы по порядку — или сразу перейти к работе.';
+  return $out . '<div class="a-onb" id="a-onb" role="dialog" aria-modal="true" aria-labelledby="a-onb-t" hidden><div class="a-onb-card">'
+    . '<span class="a-onb-ic">' . a_icon($state === 'new' ? 'info' : 'lock') . '</span>'
+    . '<h2 id="a-onb-t">' . $title . '</h2><p>' . $text . '</p>'
+    . '<ul class="a-onb-facts"><li>' . a_icon('clock') . '<span>Около 5 минут</span></li><li>' . a_icon('check-circle') . '<span>Весь интерфейс, от начала до конца</span></li><li>' . a_icon('arrow-left') . '<span>Можно вернуться на шаг назад или выйти в любой момент</span></li></ul>'
+    . '<div class="a-onb-btns"><button type="button" class="a-btn a-btn-primary" data-onb="start">Пройти обучение</button><button type="button" class="a-btn a-btn-ghost" data-onb="skip">Пропустить полностью</button></div>'
+    . '<p class="a-onb-note">Пройти обучение позже можно в разделе «Инструкция».</p></div></div>';
 }
-
+/** Все шаги по порядку: [адрес страницы, цель, заголовок, текст]. Шаги, чьих элементов на странице нет, пропускаются */
+function a_tour_steps() {
+  $pid = (int)q_val('SELECT id FROM products ORDER BY id LIMIT 1');
+  $card = '/admin/products/' . ($pid ?: 'new');
+  $t = a_section_tours();
+  // шаги раздела; шаг «заголовок страницы» не повторяем — его текст уже в шаге раздела из меню (см. $join)
+  $sec = function ($route, $key, $only = null) use ($t) { $o = []; foreach ($t[$key] ?? [] as $i => $st) if (($only === null || in_array($i, $only, true)) && ($st[0] !== 'css:.a-main h1' || $key === '')) $o[] = [$route, $st[0], $st[1], $st[2]]; return $o; };
+  $h1 = function ($key) use ($t) { foreach ($t[$key] ?? [] as $st) if ($st[0] === 'css:.a-main h1') return ' ' . $st[2]; return ''; };
+  $steps = [
+    ['/admin', '', 'Обучение: весь интерфейс за 5 минут', 'Пройдём все разделы по порядку. Нажимайте «Дальше» или стрелку вправо на клавиатуре. Нужные страницы откроются сами.'],
+    ['/admin', 'css:.a-side', 'Меню разделов', 'Все разделы админки. На телефоне меню открывается кнопкой в левом верхнем углу.'],
+    ['/admin', 'open-site', 'Открыть сайт', 'Сайт глазами покупателя — откроется в новой вкладке.'],
+    ['/admin', 'css:.a-user', 'Ваш профиль', 'Имя и пароль. Здесь же можно сменить пароль.'],
+  ];
+  $steps = array_merge($steps, $sec('/admin', ''),
+    [['/admin', 'css:.a-help', 'Подсказка в каждом разделе', 'Сверху каждого раздела — «Как работает раздел». Раскройте, если что-то забыли.']],
+    [['/admin/leads', '/admin/leads', 'Заявки', 'Сюда приходят заявки с сайта: звонок, подбор, вопрос по товару.' . $h1('/leads')]], $sec('/admin/leads', '/leads'),
+    [['/admin/products', '/admin/products', 'Товары', 'Каталог: фото, цены, ссылки на Wildberries и Ozon, совместимость с машинами.' . $h1('/products')]], $sec('/admin/products', '/products', [0, 1, 2]),
+    [[$card, 'css:.a-main h1', 'Карточка товара', $pid ? 'Так выглядит карточка товара изнутри. Пройдём её по шагам — ничего не сохранится, пока вы не нажмёте кнопку.' : 'Так выглядит новая карточка товара. Пройдём её по шагам — ничего не сохранится, пока вы не нажмёте кнопку.']], $sec($card, '/products', [3, 4, 5, 6, 7, 8, 9]),
+    [['/admin/categories', '/admin/categories', 'Категории', 'Разделы каталога на сайте.' . $h1('/categories')]], $sec('/admin/categories', '/categories'),
+    [['/admin/cars', '/admin/cars', 'Автомобили', 'Марки и модели для подбора по машине.' . $h1('/cars')]], $sec('/admin/cars', '/cars'),
+    [['/admin/attributes', '/admin/attributes', 'Фильтры', 'Характеристики товаров и фильтры каталога.' . $h1('/attributes')]], $sec('/admin/attributes', '/attributes'),
+    [['/admin/brands', '/admin/brands', 'Марки деталей', 'Производители, которых вы продаёте.' . $h1('/brands')]], $sec('/admin/brands', '/brands'),
+    [['/admin/pages', '/admin/pages', 'Страницы', 'Все тексты сайта.' . $h1('/pages')]], $sec('/admin/pages', '/pages'),
+    [['/admin/pages/home', 'css:.a-main h1', 'Главная страница', 'Баннеры, тексты и порядок блоков главной. Правки тоже идут через черновик.'],
+     ['/admin/pages/home', 'css:button.a-btn|Предпросмотр', 'Предпросмотр страницы', 'Покажет страницу с правками до публикации.'],
+     ['/admin/pages/home', 'css:button.a-btn|Опубликовать', 'Публикация', 'Только после этой кнопки правки появятся на сайте.']],
+    [['/admin/images', '/admin/images', 'Картинки сайта', 'Логотип, значок вкладки и оформление.' . $h1('/images')]], $sec('/admin/images', '/images'),
+    [['/admin/settings', '/admin/settings', 'Настройки', 'Контакты, почта для заявок, Яндекс Метрика.' . $h1('/settings')]], $sec('/admin/settings', '/settings'),
+    [['/admin/history', '/admin/history', 'История правок', 'Каждая публикация записывается. Любую можно открыть и вернуть прошлую версию — ошибиться не страшно.']],
+    [['/admin/backups', '/admin/backups', 'Резервные копии', 'Копия базы и фото — раз в сутки сама.' . $h1('/backups')]], $sec('/admin/backups', '/backups'),
+  );
+  if (is_owner()) $steps = array_merge($steps, [['/admin/users', '/admin/users', 'Менеджеры', 'Здесь владелец добавляет менеджеров, выдаёт и сбрасывает пароли, отключает доступ.' . $h1('/users')]], $sec('/admin/users', '/users'));
+  $steps[] = ['/admin/account', 'css:.a-main h1', 'Профиль', 'Смените выданный пароль на свой — от 10 символов.'];
+  $steps[] = ['/admin/help', '/admin/help', 'Инструкция', 'Подробное описание каждого раздела. Здесь же — кнопка «Пройти обучение заново».'];
+  $steps[] = ['/admin', '', 'Готово!', 'Вы прошли весь интерфейс. Если что-то забудется — подсказка «Как работает раздел» есть наверху каждой страницы.'];
+  return $steps;
+}

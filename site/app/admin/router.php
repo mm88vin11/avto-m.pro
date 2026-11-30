@@ -66,7 +66,7 @@ if (!admin_user()) {
     <?= a_field('login', 'Логин', $_POST['login'] ?? '', ['required' => true, 'attrs' => ' autocomplete="username" autofocus']) ?>
     <?= a_field('password', 'Пароль', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="current-password"']) ?>
     <button class="a-btn a-btn-primary a-btn-block" type="submit">Войти</button>
-    <p class="a-muted a-center">Забыли пароль — попросите владельца сбросить его в разделе «Сотрудники».</p>
+    <p class="a-muted a-center">Забыли пароль — попросите владельца сбросить его в разделе «Менеджеры».</p>
   </form>
   <?php
   a_foot();
@@ -84,7 +84,14 @@ switch ($r0) {
   case 'categories': case 'brands': case 'cars': case 'attributes': require __DIR__ . '/refs.php'; break;
   case 'pages': require __DIR__ . '/pages.php'; break;
   case 'leads': require __DIR__ . '/leads.php'; break;
-  case 'tour': if ($isPost && csrf_ok()) a_tour_done(admin_user(), isset($_POST['sec']) ? (string)$_POST['sec'] : null); json_out(['ok' => true]);
+  case 'tour':
+    // start — устройство запомнили, обучение начинается; skip / done — обучение отмечено пройденным; sec — тур одного раздела
+    if ($isPost && csrf_ok()) {
+      $act = (string)($_POST['act'] ?? 'done'); $u = admin_user();
+      if (isset($_POST['sec'])) a_tour_done($u, (string)$_POST['sec']);
+      else { a_dev_mark($u); if ($act !== 'start') a_tour_done($u); }
+    }
+    json_out(['ok' => true]);
   case 'settings': case 'users': case 'account': case 'backups': case 'history': case 'help': require __DIR__ . '/system.php'; break;
   default: http_response_code(404); a_head('Не найдено'); echo '<div class="a-card"><h1>Раздел не найден</h1><p><a href="/admin">На главную админки</a></p></div>'; a_foot();
 }
