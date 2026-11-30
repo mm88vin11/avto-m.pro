@@ -10,7 +10,7 @@ function session_start_admin() {
   ini_set('session.use_only_cookies', '1');
   ini_set('session.gc_maxlifetime', '43200');
   session_name('avtom_admin');
-  session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+  session_set_cookie_params(['lifetime' => 0, 'path' => BASE . '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
   session_start();
   if (isset($_SESSION['seen']) && time() - $_SESSION['seen'] > 12 * 3600) { $_SESSION = []; session_regenerate_id(true); }
   $_SESSION['seen'] = time();
@@ -60,12 +60,32 @@ function csrf_token() { session_start_admin(); if (empty($_SESSION['csrf'])) $_S
 function csrf_field() { return '<input type="hidden" name="_csrf" value="' . h(csrf_token()) . '">'; }
 function csrf_ok() { $t = (string)($_POST['_csrf'] ?? $_SERVER['HTTP_X_CSRF'] ?? ''); return $t !== '' && hash_equals(csrf_token(), $t); }
 
-/** Код первичной настройки — лежит в data/setup-code.txt, пока не создан первый пользователь */
-function setup_code() {
-  $f = cfg('data_dir') . '/setup-code.txt';
-  if (!is_file($f)) @file_put_contents($f, strtoupper(bin2hex(random_bytes(4))));
-  return trim((string)@file_get_contents($f));
+/**
+ * Код первичной настройки. Где ищем (первое найденное):
+ * 1) 'setup_code' в app/config.php — можно вписать свой;
+ * 2) файл setup-code.txt в папке данных (кладёт сборка, tools/build.sh);
+ * 3) файл app/data/setup-code.txt, если папка данных перенесена в настройках.
+ * Нет нигде — сайт создаёт файл сам. Не удалось записать — setup_code_error() объясняет почему.
+ */
+function setup_code_files() {
+  $a = [rtrim((string)cfg('data_dir'), '/') . '/setup-code.txt', APP_DIR . '/data/setup-code.txt'];
+  return array_values(array_unique($a));
 }
+function setup_code() {
+  $c = strtoupper(trim((string)cfg('setup_code', '')));
+  if ($c !== '') return $c;
+  foreach (setup_code_files() as $f) if (is_file($f)) { $c = strtoupper(trim((string)@file_get_contents($f))); if ($c !== '') return $c; }
+  $f = setup_code_files()[0];
+  $c = strtoupper(bin2hex(random_bytes(4)));
+  return @file_put_contents($f, $c . "\n", LOCK_EX) ? $c : '';
+}
+function setup_code_error() {
+  $d = rtrim((string)cfg('data_dir'), '/');
+  if (!is_dir($d)) return 'Папки для данных нет и создать её не удалось. Создайте папку app/data и дайте ей права на запись (755).';
+  if (!is_writable($d)) return 'Сайт не может записать файл в папку app/data. Дайте ей права на запись (755) или впишите свой код в app/config.php: \'setup_code\' => \'ВАШКОД\'.';
+  return '';
+}
+function setup_code_clear() { foreach (setup_code_files() as $f) @unlink($f); }
 function users_exist() { return (int)q_val('SELECT COUNT(*) FROM users') > 0; }
 function password_problem($p) {
   if (mb_strlen($p) < 10) return 'Пароль — не короче 10 символов.';

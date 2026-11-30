@@ -5,13 +5,15 @@ $M = $GLOBALS['META'];
 $title = $M['title'] ?? ($s['name'] . ' — ' . $s['tagline']);
 $desc = $M['desc'] ?? content('home')['seo_desc'];
 $canon = $M['canonical'] ?? null;
-$og = $M['og_image'] ?? site_url('/assets/img/og-default.jpg');
-$robots = preview_mode() ? 'noindex, nofollow' : ($M['robots'] ?? 'index, follow, max-image-preview:large');
+$og = $M['og_image'] ?? site_url(site_img('og'));
+$robots = (preview_mode() || subfolder_noindex()) ? 'noindex, nofollow' : ($M['robots'] ?? 'index, follow, max-image-preview:large');
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $cats = categories_visible();
 $navActive = fn($p) => ($path === $p || ($p !== '/' && strpos($path, $p . '/') === 0)) ? ' aria-current="page"' : '';
+$logo = site_img('logo');
+$sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/podbor', 'Подбор по авто'], ['/about', 'О компании'], ['/partners', 'Автосервисам'], ['/how-to-buy', 'Как купить'], ['/contacts', 'Контакты']];
 ?><!doctype html>
-<html lang="ru">
+<html lang="ru" data-base="<?= h(BASE) ?>">
 <head>
 <meta charset="utf-8">
 <script><?= JS_BOOT ?></script>
@@ -23,9 +25,10 @@ $navActive = fn($p) => ($path === $p || ($p !== '/' && strpos($path, $p . '/') =
 <?php endif; ?>
 <meta name="theme-color" content="#0a1f4d">
 <meta name="format-detection" content="telephone=no">
-<link rel="icon" href="/favicon.ico" sizes="48x48">
-<link rel="icon" type="image/png" sizes="32x32" href="/assets/icons/favicon-32.png">
-<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png">
+<link rel="icon" href="<?= h(site_icon('ico')) ?>" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="<?= h(site_icon(32)) ?>">
+<link rel="icon" type="image/png" sizes="192x192" href="<?= h(site_icon(192)) ?>">
+<link rel="apple-touch-icon" href="<?= h(site_icon(180)) ?>">
 <link rel="manifest" href="/site.webmanifest">
 <meta property="og:type" content="<?= h($M['og_type'] ?? 'website') ?>">
 <meta property="og:site_name" content="AVTO-M">
@@ -37,7 +40,12 @@ $navActive = fn($p) => ($path === $p || ($p !== '/' && strpos($path, $p . '/') =
 <meta property="og:image" content="<?= h($og) ?>">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="AVTO-M — автозапчасти с подбором по автомобилю">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="<?= h($M['og_title'] ?? $title) ?>">
+<meta name="twitter:description" content="<?= h($desc) ?>">
+<meta name="application-name" content="AVTO-M">
+<meta name="apple-mobile-web-app-title" content="AVTO-M">
 <?php if ($s['yandex_verification']): ?><meta name="yandex-verification" content="<?= h($s['yandex_verification']) ?>">
 <?php endif; ?>
 <link rel="preload" href="/assets/fonts/onest-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -56,9 +64,10 @@ $navActive = fn($p) => ($path === $p || ($p !== '/' && strpos($path, $p . '/') =
 <div class="preview-bar" role="status"><?= icon('info') ?> Предпросмотр: показан черновик. Посетители видят опубликованную версию. <a href="/admin">Вернуться в админку</a></div>
 <?php endif; ?>
 
+<div class="head" id="header" data-head>
 <header class="hd" id="top">
   <div class="wrap hd-top">
-    <a class="logo" href="/" aria-label="AVTO-M — на главную"><img class="logo-img" src="/assets/img/logo.webp" srcset="/assets/img/logo.webp 1x, /assets/img/logo@2x.webp 2x" width="220" height="68" alt="AVTO-M. Качество по доступной цене" fetchpriority="high"></a>
+    <a class="logo" href="/" aria-label="AVTO-M — на главную"><img class="logo-img" src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M. Качество по доступной цене"></a>
     <p class="hd-slogan"><?= h($s['header_note']) ?></p>
     <span class="hd-info"><?= icon('pin') ?><span><?= h($s['address_short']) ?><small><?= h($s['region']) ?></small></span></span>
     <span class="hd-info"><?= icon('clock') ?><span><?= h($s['hours']) ?><small>Перед визитом позвоните</small></span></span>
@@ -66,56 +75,32 @@ $navActive = fn($p) => ($path === $p || ($p !== '/' && strpos($path, $p . '/') =
       <a class="hd-phone" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= icon('phone') ?><b><?= h($s['phone']) ?></b></a>
       <a class="hd-mail" href="mailto:<?= h($s['email']) ?>"><?= icon('mail') ?><?= h($s['email']) ?></a>
     </div>
-    <a class="hd-ic hd-ic-call" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click" aria-label="Позвонить"><?= icon('phone') ?></a>
   </div>
   <nav class="hd-nav" aria-label="Основное меню">
     <div class="wrap hd-nav-in">
-      <a href="/"<?= $navActive('/') ?>>Главная</a>
-      <a href="/catalog"<?= $navActive('/catalog') ?>>Продукция</a>
-      <a href="/podbor"<?= $navActive('/podbor') ?>>Подбор по авто</a>
-      <a href="/about"<?= $navActive('/about') ?>>О компании</a>
-      <a href="/partners"<?= $navActive('/partners') ?>>Автосервисам</a>
-      <a href="/how-to-buy"<?= $navActive('/how-to-buy') ?>>Как купить</a>
-      <a href="/contacts"<?= $navActive('/contacts') ?>>Контакты</a>
+      <?php foreach ($sections as [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?>><?= $t ?></a><?php endforeach; ?>
     </div>
   </nav>
 </header>
-<div class="hbar" id="header">
-  <div class="wrap hbar-in">
-    <button class="hd-cat" type="button" aria-expanded="false" aria-controls="mega" data-mega><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span>Каталог продукции</span></button>
-    <form class="search" action="/search" method="get" role="search" data-search>
-      <label class="sr" for="q">Поиск по названию, артикулу или номеру</label>
-      <?= icon('search', 'search-i') ?>
-      <input id="q" name="q" type="search" placeholder="Поиск по названию, артикулу или номеру детали" autocomplete="off" value="<?= h($_GET['q'] ?? '') ?>" aria-autocomplete="list" aria-controls="suggest" enterkeyhint="search">
-      <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?></button>
-      <div class="suggest" id="suggest" role="listbox" hidden></div>
-    </form>
-    <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
-    <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
-    <span class="garage" data-garage hidden></span>
-  </div>
-  <div class="mega" id="mega" hidden>
-    <div class="wrap mega-in">
-      <div class="mega-cats">
-        <p class="mega-h">Каталог продукции</p>
-        <?php foreach ($cats as $c): $ph = photo_row($c['photo_id']); ?>
-          <a class="mega-cat" href="/catalog/<?= h($c['slug']) ?>"><span class="mega-img"><?php if ($ph): ?><img src="<?= h(img_url($ph, 400)) ?>" alt="" loading="lazy"><?php endif; ?></span><span><?= h($c['name']) ?><small><?= (int)$c['cnt'] ?> <?= plural($c['cnt'], 'товар', 'товара', 'товаров') ?></small></span><?= icon('chevron-r') ?></a>
-        <?php endforeach; ?>
-        <a class="mega-cat mega-all" href="/catalog"><span>Весь каталог</span><?= icon('arrow') ?></a>
-      </div>
-      <div class="mega-side">
-        <p class="mega-h">Подбор по автомобилю</p>
-        <div class="mega-makes">
-          <?php foreach (car_tree() as $mk): ?><a href="/avto/<?= h($mk['slug']) ?>"><?= h($mk['name']) ?></a><?php endforeach; ?>
-        </div>
-        <a class="btn btn-primary" href="/podbor"><?= icon('car') ?>Подобрать по марке и модели</a>
-        <p class="mega-h">Производители</p>
-        <div class="mega-makes">
-          <?php foreach (brands_all() as $b): if (!$b['cnt']) continue; ?><a href="/brand/<?= h($b['slug']) ?>"><?= h($b['name']) ?></a><?php endforeach; ?>
-        </div>
-      </div>
+<div class="hbar">
+  <div class="wrap">
+    <div class="hbar-in">
+      <a class="hb-logo" href="/" aria-label="AVTO-M — на главную"><img src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M"></a>
+      <button class="hd-cat" type="button" aria-expanded="false" aria-controls="menu" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span>Каталог продукции</span></button>
+      <form class="search" action="/search" method="get" role="search" data-search>
+        <label class="sr" for="q">Поиск по названию, артикулу или номеру</label>
+        <?= icon('search', 'search-i') ?>
+        <input id="q" name="q" type="search" placeholder="Поиск детали" data-ph-long="Название, артикул или номер детали" autocomplete="off" value="<?= h($_GET['q'] ?? '') ?>" aria-autocomplete="list" aria-controls="suggest" enterkeyhint="search">
+        <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?></button>
+        <div class="suggest" id="suggest" role="listbox" hidden></div>
+      </form>
+      <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
+      <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
+      <a class="hb-btn hb-call" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click" aria-label="Позвонить: <?= h($s['phone']) ?>"><?= icon('phone') ?></a>
+      <button class="hb-btn hb-menu" type="button" aria-expanded="false" aria-controls="menu" aria-label="Меню" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span></button>
     </div>
   </div>
+</div>
 </div>
 
 <main id="main" tabindex="-1">
@@ -123,71 +108,94 @@ $navActive = fn($p) => ($path === $p || ($p !== '/' && strpos($path, $p . '/') =
 </main>
 
 <footer class="ft">
-  <div class="wrap ft-in">
-    <div class="ft-brand">
-      <img src="/assets/img/logo@2x.webp" width="220" height="68" alt="AVTO-M — Качество по доступной цене" decoding="async" loading="lazy">
-      <p>Газовые упоры, расширительные бачки и другие автозапчасти с подбором по автомобилю. Покупка на Wildberries и Ozon или по заявке.</p>
-    </div>
-    <nav class="ft-col" aria-label="Разделы">
-      <a href="/">Главная</a>
-      <a href="/catalog">Продукция</a>
-      <?php foreach ($cats as $c): ?><a href="/catalog/<?= h($c['slug']) ?>"><?= h($c['name']) ?></a><?php endforeach; ?>
-      <a href="/podbor">Подбор по автомобилю</a>
-    </nav>
-    <nav class="ft-col" aria-label="Покупателям">
-      <a href="/about">О компании</a>
-      <a href="/partners">Преимущества</a>
-      <a href="/how-to-buy">Доставка и покупка</a>
-      <a href="/compare">Сравнение</a>
-      <a href="/cart">Корзина</a>
-      <a href="/karta-sajta">Карта сайта</a>
-    </nav>
-    <div class="ft-col ft-contacts">
-      <a class="ft-phone" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= icon('phone') ?><?= h($s['phone']) ?></a>
-      <a href="mailto:<?= h($s['email']) ?>"><?= icon('mail') ?><?= h($s['email']) ?></a>
-      <span><?= icon('pin') ?><?= h($s['address']) ?></span>
-      <span><?= icon('clock') ?><?= h($s['hours']) ?></span>
-    </div>
-  </div>
-  <div class="ft-bottom">
-    <div class="wrap ft-bottom-in">
-      <p>© <?= date('Y') ?> AVTO-M · <?= h($s['org_name']) ?> · ИНН <?= h($s['inn']) ?> · ОГРНИП <?= h($s['ogrnip']) ?>. Информация на сайте не является публичной офертой. Wildberries и Ozon — товарные знаки их правообладателей.</p>
-      <nav aria-label="Документы">
-        <a href="/legal/privacy">Политика обработки данных</a>
-        <a href="/legal/consent">Согласие на обработку</a>
-        <a href="/legal/cookies">Cookie</a>
-        <a href="/legal/terms">Правовая информация</a>
-        <button type="button" class="linklike" data-cookie-settings>Настройки cookie</button>
-      </nav>
+  <div class="wrap">
+    <div class="ft-card">
+      <div class="ft-in">
+        <div class="ft-brand">
+          <img src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M — Качество по доступной цене" decoding="async" loading="lazy">
+          <p><?= h($s['footer_text']) ?></p>
+        </div>
+        <nav class="ft-col" aria-label="Каталог">
+          <p class="ft-h">Каталог</p>
+          <?php foreach ($cats as $c): ?><a href="/catalog/<?= h($c['slug']) ?>"><?= h($c['name']) ?></a><?php endforeach; ?>
+          <a href="/podbor">Подбор по автомобилю</a>
+          <a href="/catalog">Весь каталог</a>
+        </nav>
+        <nav class="ft-col" aria-label="Покупателям">
+          <p class="ft-h">Покупателям</p>
+          <a href="/about">О компании</a>
+          <a href="/partners">Автосервисам</a>
+          <a href="/how-to-buy">Как купить</a>
+          <a href="/contacts">Контакты</a>
+          <a href="/karta-sajta">Карта сайта</a>
+        </nav>
+        <div class="ft-col ft-contacts">
+          <p class="ft-h">Связаться</p>
+          <a class="ft-phone" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= h($s['phone']) ?></a>
+          <a href="mailto:<?= h($s['email']) ?>"><?= h($s['email']) ?></a>
+          <span><?= h($s['address']) ?></span>
+          <span><?= h($s['hours']) ?></span>
+        </div>
+      </div>
+      <div class="ft-bottom">
+        <p>© <?= date('Y') ?> AVTO-M · <?= h($s['org_name']) ?> · ИНН <?= h($s['inn']) ?> · ОГРНИП <?= h($s['ogrnip']) ?>. Информация на сайте не является публичной офертой. Wildberries и Ozon — товарные знаки их правообладателей.</p>
+        <nav aria-label="Документы">
+          <a href="/legal/privacy">Политика обработки данных</a>
+          <a href="/legal/consent">Согласие на обработку</a>
+          <a href="/legal/cookies">Cookie</a>
+          <a href="/legal/terms">Правовая информация</a>
+          <button type="button" class="linklike" data-cookie-settings>Настройки cookie</button>
+        </nav>
+      </div>
     </div>
   </div>
 </footer>
 
-<nav class="tabbar" aria-label="Быстрое меню">
-  <a href="/"<?= $navActive('/') ?>><?= icon('home') ?><span>Главная</span></a>
-  <a href="/catalog"<?= $navActive('/catalog') ?>><?= icon('catalog') ?><span>Каталог</span></a>
-  <a href="/podbor"<?= $navActive('/podbor') ?>><?= icon('car') ?><span>Подбор</span></a>
-  <a href="/cart"<?= $navActive('/cart') ?>><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
-  <button type="button" data-drawer aria-controls="drawer" aria-expanded="false"><?= icon('menu') ?><span>Ещё</span></button>
-</nav>
+<div class="dock">
+  <div class="cookie" id="cookie" hidden role="region" aria-label="Файлы cookie">
+    <p>Сайт использует cookie. Метрику включим только с вашего согласия. <a href="/legal/cookies">Подробнее</a> · <button type="button" class="linklike" data-cookie="necessary">Только нужные</button></p>
+    <button class="cookie-ok" type="button" data-cookie="all">Принять</button>
+  </div>
+  <nav class="tabbar" aria-label="Быстрые разделы">
+    <?php foreach ([['/', 'home', 'Главная', ['/']], ['/catalog', 'catalog', 'Каталог', ['/catalog', '/product', '/brand', '/search']], ['/podbor', 'car', 'Подбор', ['/podbor', '/avto']], ['/compare', 'compare', 'Сравнение', ['/compare']], ['/cart', 'bag', 'Корзина', ['/cart']]] as [$u, $ic, $t, $match]):
+      $on = false; foreach ($match as $m) if ($path === $m || ($m !== '/' && strpos($path, $m . '/') === 0)) $on = true; ?>
+      <a href="<?= $u ?>"<?= $on ? ' aria-current="page"' : '' ?><?= $u === '/cart' ? ' data-cart-target' : '' ?>><span class="tab-ic"><?= icon($ic) ?><?php if ($u === '/cart' || $u === '/compare'): ?><b class="badge" data-count="<?= $u === '/cart' ? 'cart' : 'compare' ?>" hidden>0</b><?php endif; ?></span><span><?= $t ?></span></a>
+    <?php endforeach; ?>
+  </nav>
+</div>
 
-<div class="drawer" id="drawer" hidden>
-  <div class="drawer-panel" role="dialog" aria-modal="true" aria-label="Меню">
-    <div class="drawer-head"><img class="logo-img" src="/assets/img/logo@2x.webp" width="220" height="68" alt="" loading="lazy"><button class="icon-btn" type="button" data-drawer-close aria-label="Закрыть меню"><?= icon('close') ?></button></div>
-    <nav class="drawer-nav">
-      <a href="/catalog"><?= icon('catalog') ?>Каталог</a>
-      <?php foreach ($cats as $c): ?><a class="sub" href="/catalog/<?= h($c['slug']) ?>"><?= h($c['name']) ?></a><?php endforeach; ?>
-      <a href="/podbor"><?= icon('car') ?>Подбор по автомобилю</a>
-      <a href="/cart"><?= icon('bag') ?>Корзина <b class="badge" data-count="cart" hidden>0</b></a>
-      <a href="/compare"><?= icon('compare') ?>Сравнение <b class="badge" data-count="compare" hidden>0</b></a>
-      <a href="/how-to-buy"><?= icon('bag') ?>Как купить</a>
-      <a href="/about"><?= icon('building') ?>О компании</a>
-      <a href="/partners"><?= icon('wrench') ?>Сотрудничество</a>
-      <a href="/contacts"><?= icon('pin') ?>Контакты</a>
-    </nav>
-    <div class="drawer-contacts">
-      <a class="btn btn-primary btn-block" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= icon('phone') ?><?= h($s['phone']) ?></a>
-      <p><?= h($s['hours']) ?><br><?= h($s['address_short']) ?></p>
+<div class="drawer" id="menu" hidden>
+  <div class="drawer-scrim" data-menu-close></div>
+  <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+    <div class="drawer-head">
+      <a class="drawer-logo" href="/"><img src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M — на главную" loading="lazy"></a>
+      <h2 class="sr" id="menu-title">Меню</h2>
+      <button class="drawer-close" type="button" aria-label="Закрыть меню" data-menu-close><?= icon('close') ?></button>
+    </div>
+    <div class="drawer-body">
+      <p class="drawer-h">Каталог</p>
+      <div class="drawer-cats">
+        <?php foreach ($cats as $c): $ph = photo_row($c['photo_id']); ?>
+          <a class="drawer-cat" href="/catalog/<?= h($c['slug']) ?>"><span class="drawer-cat-img"><?php if ($ph): ?><img src="<?= h(img_url($ph, 400)) ?>" alt="" loading="lazy" decoding="async"><?php endif; ?></span><span class="drawer-cat-t"><?= h($c['name']) ?><small><?= (int)$c['cnt'] ?> <?= plural($c['cnt'], 'товар', 'товара', 'товаров') ?></small></span></a>
+        <?php endforeach; ?>
+      </div>
+      <a class="drawer-wide" href="/catalog"><?= icon('catalog') ?><span>Весь каталог</span><?= icon('chevron-r') ?></a>
+      <a class="drawer-wide" href="/podbor"><?= icon('car') ?><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a>
+      <?php $tree = car_tree(); if ($tree): ?>
+      <div class="drawer-makes"><?php foreach ($tree as $mk): ?><a href="/avto/<?= h($mk['slug']) ?>"><?= h($mk['name']) ?></a><?php endforeach; ?></div>
+      <?php endif; ?>
+
+      <p class="drawer-h">Покупателям</p>
+      <nav class="drawer-nav" aria-label="Разделы сайта">
+        <?php foreach ($sections as [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?>><?= $t ?><?= icon('chevron-r') ?></a><?php endforeach; ?>
+      </nav>
+
+      <div class="drawer-contacts">
+        <a class="btn btn-primary btn-lg btn-block" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= icon('phone') ?><?= h($s['phone']) ?></a>
+        <p><?= icon('clock') ?><span><?= h($s['hours']) ?></span></p>
+        <p><?= icon('pin') ?><span><?= h($s['address_short']) ?>, <?= h($s['region']) ?></span></p>
+        <a class="drawer-mail" href="mailto:<?= h($s['email']) ?>"><?= icon('mail') ?><?= h($s['email']) ?></a>
+      </div>
     </div>
   </div>
 </div>
@@ -216,13 +224,6 @@ if (($pp['on'] ?? '0') === '1' && trim($pp['title'] ?? '') !== '' && ($force || 
 </dialog>
 <?php endif; ?>
 
-<div class="cookie" id="cookie" hidden role="dialog" aria-live="polite" aria-label="Файлы cookie">
-  <p>Мы используем cookie, чтобы сайт работал. Аналитику «Яндекс Метрики» включим только с вашего согласия. <a href="/legal/cookies">Подробнее</a></p>
-  <div class="cookie-btns">
-    <button class="btn btn-primary" type="button" data-cookie="all">Разрешить</button>
-    <button class="btn btn-soft" type="button" data-cookie="necessary">Только необходимые</button>
-  </div>
-</div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script type="application/json" id="car-tree"><?= car_tree_json() ?></script>
 </body>

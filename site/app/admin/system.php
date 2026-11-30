@@ -8,6 +8,7 @@ $u = admin_user();
 if ($sec === 'settings') {
   $s = site();
   $fields = [
+    'Тексты шапки и подвала' => [['tagline', 'Девиз', 'Качество по доступной цене'], ['header_note', 'Подпись рядом с логотипом в шапке'], ['footer_text', 'Текст под логотипом в подвале']],
     'Контакты на сайте' => [['phone', 'Телефон'], ['email', 'Почта на сайте'], ['hours', 'Часы работы — полностью', 'Ежедневно с 9:00 до 18:00'], ['hours_short', 'Часы работы — коротко', 'Пн–Вс 9:00–18:00'], ['hours_open', 'Открываемся (для поисковиков)', '09:00'], ['hours_close', 'Закрываемся', '18:00']],
     'Адрес' => [['address', 'Адрес полностью'], ['address_short', 'Адрес коротко (в шапке)'], ['region', 'Регион'], ['city', 'Город'], ['street', 'Улица и дом'], ['map_query', 'Адрес для Яндекс Карт', 'Как найти точку в поиске Яндекс Карт']],
     'Реквизиты и документы' => [['org_name', 'Продавец полностью'], ['org_short', 'Коротко'], ['inn', 'ИНН'], ['ogrnip', 'ОГРНИП'], ['legal_address', 'Адрес для документов', 'Пусто — берётся адрес выше'], ['privacy_email', 'Почта для вопросов о персональных данных', 'Пусто — почта на сайте'], ['consent_version', 'Дата редакции документов', 'Меняйте, когда правите политику: дата попадёт в документы и в согласия заявок']],
@@ -113,7 +114,7 @@ if ($sec === 'backups') {
     $f = basename((string)($_GET['f'] ?? ''));
     $path = backups_dir() . '/' . $f;
     if (!preg_match('~^avtom-[\d-]+(-db)?\.zip$~', $f) || !is_file($path)) redirect('/admin/backups');
-    header('Content-Type: application/zip'); header('Content-Disposition: attachment; filename="' . $f . '"'); header('Content-Length: ' . filesize($path)); readfile($path); exit;
+    while (ob_get_level()) ob_end_clean(); header('Content-Type: application/zip'); header('Content-Disposition: attachment; filename="' . $f . '"'); header('Content-Length: ' . filesize($path)); readfile($path); exit;
   }
   if (a_require_post()) {
     try { $n = backup_create(($_POST['what'] ?? '') !== 'db'); flash('Копия создана: ' . h($n)); } catch (Throwable $e) { flash('Не получилось: ' . h($e->getMessage()), 'err'); }
@@ -132,7 +133,7 @@ if ($sec === 'backups') {
 
 /* ================= история правок ================= */
 if ($sec === 'history') {
-  $names = ['product' => 'Товар', 'content' => 'Страница', 'category' => 'Категория', 'brand' => 'Марка', 'site' => 'Настройки', 'cars' => 'Автомобили', 'attributes' => 'Характеристики'];
+  $names = ['product' => 'Товар', 'content' => 'Страница', 'category' => 'Категория', 'brand' => 'Марка', 'site' => 'Настройки', 'cars' => 'Автомобили', 'attributes' => 'Характеристики', 'site_image' => 'Картинка сайта'];
   $rows = q_all('SELECT v.id, v.entity, v.entity_id, v.action, v.user_name, v.note, v.created_at, p.name AS pname FROM versions v LEFT JOIN products p ON v.entity = \'product\' AND p.id = CAST(v.entity_id AS INTEGER) ORDER BY v.id DESC LIMIT 200');
   $ck = content_keys();
   if (a_require_post() && ($_POST['action'] ?? '') === 'restore_product') {
@@ -154,7 +155,7 @@ if ($sec === 'history') {
     <?php foreach ($rows as $r):
       $what = $names[$r['entity']] ?? $r['entity'];
       $label = $r['entity'] === 'product' ? ($r['pname'] ?: json_decode(q_val('SELECT data FROM versions WHERE id = ?', [$r['id']]), true)['name'] ?? '') : ($r['entity'] === 'content' ? ($ck[$r['entity_id']] ?? $r['entity_id']) : '');
-      $link = $r['entity'] === 'product' && $r['pname'] ? '/admin/products/' . (int)$r['entity_id'] : ($r['entity'] === 'content' ? '/admin/pages/' . $r['entity_id'] : null); ?>
+      $link = $r['entity'] === 'product' && $r['pname'] ? '/admin/products/' . (int)$r['entity_id'] : ($r['entity'] === 'content' ? '/admin/pages/' . $r['entity_id'] : null); if ($r['entity'] === 'site_image') { $label = site_image_slot($r['entity_id'])[0] ?? $r['entity_id']; $link = '/admin/images'; } ?>
       <li><div><b><?= h($what) ?><?= $label ? ' «' . ($link ? '<a href="' . h($link) . '">' . h($label) . '</a>' : h($label)) . '»' : '' ?> — <?= h(mb_strtolower($r['note'] ?: $r['action'])) ?></b><small><?= h(ru_date($r['created_at'])) ?> · <?= h($r['user_name']) ?></small></div>
         <?php if ($r['entity'] === 'product' && $r['action'] === 'delete'): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="restore_product"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>"><button class="a-btn a-btn-soft a-btn-sm">Восстановить</button></form><?php endif; ?></li>
     <?php endforeach; ?>
@@ -167,6 +168,6 @@ if ($sec === 'history') {
 if ($sec === 'help') {
   a_head('Инструкция', '/help');
   $md = is_file(APP_DIR . '/ADMIN_GUIDE.md') ? file_get_contents(APP_DIR . '/ADMIN_GUIDE.md') : 'Инструкция не найдена.';
-  echo '<div class="a-page-head"><div><h1>Инструкция</h1><p class="a-muted">Как пользоваться панелью управления.</p></div></div><article class="a-card a-prose">' . md(preg_replace('~^# .*\n~', '', $md)) . '</article>';
+  echo '<div class="a-page-head"><div><h1>Инструкция</h1><p class="a-muted">Как пользоваться панелью управления.</p></div><div class="a-head-btns"><a class="a-btn a-btn-soft" href="/admin/help?tour=1">Пройти обучение ещё раз</a></div></div><article class="a-card a-prose">' . md(preg_replace('~^# .*\n~', '', $md)) . '</article>';
   a_foot(); return;
 }

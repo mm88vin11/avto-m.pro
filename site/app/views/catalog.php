@@ -35,10 +35,11 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
 ?>
 <div class="wrap" id="catalog-root" data-catalog>
   <?= breadcrumbs($crumbs) ?>
-  <?php $cover = $cat && !empty($cat['cover_id']) ? photo_row($cat['cover_id']) : null; ?>
-  <div class="cat-head<?= $cover ? ' has-pic' : '' ?>">
+  <?php $cover = $cat && !empty($cat['cover_id']) ? photo_row($cat['cover_id']) : null; $art = !$cover && $cat && !empty($cat['photo_id']) ? photo_row($cat['photo_id']) : null; ?>
+  <div class="cat-head<?= $cover || $art ? ' has-pic' : '' ?>">
     <div><h1><?= h($h1) ?></h1><?php if ($cat && $cat['intro']): ?><p class="lead"><?= h($cat['intro']) ?></p><?php endif; ?></div>
-    <?php if ($cover): ?><div class="cat-head-pic"><img src="<?= h(img_url($cover, 800)) ?>" srcset="<?= h(img_srcset($cover)) ?>" sizes="380px" alt="" fetchpriority="high"></div><?php endif; ?>
+    <?php if ($cover): ?><div class="cat-head-pic"><img src="<?= h(img_url($cover, 800)) ?>" srcset="<?= h(img_srcset($cover)) ?>" sizes="380px" alt="" fetchpriority="high"></div>
+    <?php elseif ($art): ?><div class="cat-head-pic is-art"><img src="<?= h(img_url($art, 800)) ?>" srcset="<?= h(img_srcset($art)) ?>" sizes="380px" alt="" fetchpriority="high"></div><?php endif; ?>
   </div>
 
   <?php if (!$cat && ($cats = categories_visible())): ?>

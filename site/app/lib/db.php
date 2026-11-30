@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 3;
+const DB_SCHEMA_VERSION = 6;
 
 function db() {
   static $pdo = null;
@@ -16,11 +16,14 @@ function db() {
   $v = (int)$pdo->query('PRAGMA user_version')->fetchColumn();
   if ($v < DB_SCHEMA_VERSION) {
     db_migrate($pdo, $v);
+    require_once APP_DIR . '/seed/seed.php';
     if ($v === 0) {
-      require_once APP_DIR . '/seed/seed.php';
       $pdo->beginTransaction();
       seed_all($pdo);
       $pdo->commit();
+    } else {
+      if ($v < 4) seed_upgrade_2611(); // графика заказчика от 26.11: баннеры, чистые картинки плиток
+      if ($v < 5) seed_upgrade_2811(); // короче тексты главной, баннер раз в 3 секунды
     }
   }
   return $pdo;
@@ -98,6 +101,11 @@ SQL);
     // v3: обложка категории (фото-сцена над списком товаров)
     $cols = array_column($pdo->query('PRAGMA table_info(categories)')->fetchAll(), 'name');
     if (!in_array('cover_id', $cols, true)) $pdo->exec('ALTER TABLE categories ADD COLUMN cover_id INTEGER');
+  }
+  if ($from < 6 && $from > 0) {
+    // v6: у категорий нет обложек-фото с открытым багажником и капотом — в шапке категории теперь сама деталь на прозрачном фоне.
+    // Снимаем только обложки из первоначального наполнения; свою обложку из админки владелец может поставить снова
+    $pdo->exec("UPDATE categories SET cover_id = NULL WHERE cover_id IN (SELECT id FROM photos WHERE orig_name IN ('cover-tailgate.jpg', 'cover-hood.jpg', 'cover-tanks.jpg', 'cover-brackets.jpg', 'photo-hood.jpg', 'photo-side-hood.jpg'))");
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

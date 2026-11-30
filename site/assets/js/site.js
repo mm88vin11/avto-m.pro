@@ -3,6 +3,7 @@
   'use strict';
   window.__avtom = true;
   var d = document, html = d.documentElement, body = d.body;
+  var B = html.getAttribute('data-base') || ''; // подпапка сайта ('' — корень домена)
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function (s, r) { return (r || d).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || d).querySelectorAll(s)); };
@@ -26,13 +27,16 @@
   function goal(name, params) { try { if (window.ym && mid) window.ym(+mid, 'reachGoal', name, params || {}); } catch (e) {} }
   window.avtomGoal = goal;
   function setConsent(v) { d.cookie = 'avtom_consent=' + v + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''); consent = v; }
-  var cookieBox = $('#cookie');
-  if (!consent && cookieBox) setTimeout(function () { cookieBox.hidden = false; }, 900);
+  // плашка cookie встроена в нижнюю панель: появляется снизу, после выбора уезжает обратно под панель
+  var cookieBox = $('#cookie'), cookieT;
+  function cookieShow() { if (!cookieBox) return; clearTimeout(cookieT); cookieBox.classList.remove('is-out'); cookieBox.hidden = false; cookieBox.classList.add('is-in'); }
+  function cookieHide() { if (!cookieBox || cookieBox.hidden) return; cookieBox.classList.remove('is-in'); cookieBox.classList.add('is-out'); cookieT = setTimeout(function () { cookieBox.hidden = true; }, reduce ? 0 : 520); }
+  if (!consent && cookieBox) setTimeout(cookieShow, 1200);
   if (consent === 'all') metrika();
   d.addEventListener('click', function (e) {
     var b = e.target.closest('[data-cookie]');
-    if (b) { setConsent(b.getAttribute('data-cookie')); cookieBox.hidden = true; if (consent === 'all') metrika(); }
-    if (e.target.closest('[data-cookie-settings]')) { cookieBox.hidden = false; }
+    if (b) { setConsent(b.getAttribute('data-cookie')); cookieHide(); if (consent === 'all') metrika(); }
+    if (e.target.closest('[data-cookie-settings]')) cookieShow();
     var g = e.target.closest('[data-goal]');
     if (g) goal(g.getAttribute('data-goal'), g.getAttribute('data-mp') ? { mp: g.getAttribute('data-mp') } : null);
   });
@@ -45,27 +49,83 @@
   } catch (e) {}
 
   /* ---------- тост ---------- */
-  var toastEl = $('#toast'), toastT;
+  var toastEl = $('#toast'), toastT, toastT2;
   function toast(msg, link) {
     if (!toastEl) return;
-    toastEl.innerHTML = icon('check-circle') + '<span>' + esc(msg) + '</span>' + (link ? ' <a href="' + link[1] + '">' + esc(link[0]) + '</a>' : '');
-    toastEl.hidden = false; toastEl.style.animation = 'none'; void toastEl.offsetWidth; toastEl.style.animation = '';
-    clearTimeout(toastT); toastT = setTimeout(function () { toastEl.hidden = true; }, 3200);
+    clearTimeout(toastT); clearTimeout(toastT2);
+    toastEl.innerHTML = icon('check-circle') + '<span>' + esc(msg) + '</span>' + (link ? '<a href="' + link[1] + '">' + esc(link[0]) + '</a>' : '');
+    toastEl.classList.remove('is-out'); toastEl.hidden = false; toastEl.style.animation = 'none'; void toastEl.offsetWidth; toastEl.style.animation = '';
+    toastT = setTimeout(function () { toastEl.classList.add('is-out'); toastT2 = setTimeout(function () { toastEl.hidden = true; }, 320); }, 3000);
   }
 
-  /* ---------- шапка ---------- */
-  var header = $('#header');
-  var onScroll = function () { if (header) header.classList.toggle('is-scrolled', window.scrollY > 8); };
-  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
-  var megaBtn = $('[data-mega]'), mega = $('#mega');
-  function megaToggle(open) { if (!mega) return; mega.hidden = !open; megaBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); }
-  if (megaBtn) megaBtn.addEventListener('click', function (e) { e.stopPropagation(); megaToggle(mega.hidden); });
-  d.addEventListener('click', function (e) { if (mega && !mega.hidden && !e.target.closest('#mega')) megaToggle(false); });
-  var drawer = $('#drawer'), drawerBtn = $('[data-drawer]');
-  function drawerToggle(open) { if (!drawer) return; drawer.hidden = !open; if (drawerBtn) drawerBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); body.style.overflow = open ? 'hidden' : ''; if (open) { var f = $('a, button', drawer); if (f) f.focus(); } }
-  if (drawerBtn) drawerBtn.addEventListener('click', function () { drawerToggle(true); });
-  if (drawer) drawer.addEventListener('click', function (e) { if (e.target === drawer || e.target.closest('[data-drawer-close]')) drawerToggle(false); });
-  d.addEventListener('keydown', function (e) { if (e.key === 'Escape') { megaToggle(false); drawerToggle(false); closeFilters(); closeLightbox(); } });
+  /* ---------- шапка ----------
+     Прокрутили вниз — шапка уезжает (на компьютере остаётся строка «Каталог продукции» с поиском, на телефоне
+     прячется целиком). Чтобы вернуть её, достаточно немного прокрутить вверх — на 48 px, а не на любой случайный
+     сдвиг пальца. Пока открыто меню, подсказки поиска или фокус в поиске, шапка не прячется. */
+  var head = $('[data-head]'), headTop = head && $('.hd', head);
+  // Решение «спрятать/показать» — с запасом хода (как на baza.digital): мелкие подёргивания пальца, «оттяжка» Safari
+  // у краёв страницы и подгрузка картинок (страница меняет высоту) шапку не трогают. Высоты читаем один раз — не на каждом кадре.
+  var lastY = Math.max(0, window.scrollY), acc = 0, headHidden = false, headTick = false, headH = 0, freezeTill = 0;
+  function measureHead() { headH = head.offsetHeight; head.style.setProperty('--head-shift', (headTop && headTop.offsetHeight ? headTop.offsetHeight : 0) + 'px'); }
+  function setHead(hide) {
+    if (hide === headHidden) return;
+    headHidden = hide;
+    head.classList.toggle('is-hidden', hide);
+  }
+  function onScroll() {
+    headTick = false;
+    var raw = window.scrollY, max = d.documentElement.scrollHeight - window.innerHeight;
+    if (raw < 0 || raw > max + 1) return; // «оттяжка» у верха и низа страницы на телефоне
+    var y = raw, dy = y - lastY; lastY = y;
+    head.classList.toggle('is-scrolled', y > 4);
+    var busy = html.classList.contains('menu-on') || (d.activeElement && d.activeElement.closest && d.activeElement.closest('[data-search]'));
+    if (busy || y < headH + 40) { acc = 0; setHead(false); return; }
+    if (performance.now() < freezeTill) { acc = 0; return; } // высота страницы меняется — это не жест человека
+    acc = (dy > 0) === (acc > 0) ? acc + dy : dy;
+    if (acc > 36) setHead(true);
+    else if (acc < -14) setHead(false);
+  }
+  if (head) {
+    measureHead();
+    window.addEventListener('scroll', function () { if (!headTick) { headTick = true; requestAnimationFrame(onScroll); } }, { passive: true });
+    window.addEventListener('resize', function () { measureHead(); }, { passive: true });
+    if ('ResizeObserver' in window) { var lastH = 0; new ResizeObserver(function () { var h = d.documentElement.scrollHeight; if (lastH && h !== lastH) freezeTill = performance.now() + 250; lastH = h; }).observe(body); }
+    head.addEventListener('focusin', function () { setHead(false); });
+    onScroll();
+  }
+
+  /* ---------- боковое меню: на компьютере выезжает слева («Каталог продукции»), на телефоне справа (кнопка меню) ---------- */
+  var menu = $('#menu'), menuPanel = menu && $('.drawer-panel', menu), menuFrom = null, menuT;
+  function menuOpen() { return menu && !menu.hidden && menu.classList.contains('is-open'); }
+  function setMenu(open, from) {
+    if (!menu || open === menuOpen()) return;
+    clearTimeout(menuT);
+    if (open) {
+      menuFrom = from || null;
+      menu.hidden = false;
+      void menu.offsetWidth;
+      menu.classList.add('is-open');
+      html.classList.add('menu-on');
+      setTimeout(function () { var c = $('.drawer-close', menu); if (c) c.focus({ preventScroll: true }); }, 60);
+    } else {
+      menu.classList.remove('is-open');
+      html.classList.remove('menu-on');
+      menuT = setTimeout(function () { menu.hidden = true; }, reduce ? 0 : 420);
+      if (menuFrom) menuFrom.focus({ preventScroll: true });
+    }
+    $$('[data-menu-open]').forEach(function (b) { b.setAttribute('aria-expanded', open ? 'true' : 'false'); });
+  }
+  $$('[data-menu-open]').forEach(function (b) { b.addEventListener('click', function () { setMenu(!menuOpen(), b); }); });
+  if (menu) {
+    menu.addEventListener('click', function (e) { if (e.target.closest('[data-menu-close]') || e.target.closest('a')) setMenu(false); });
+    menu.addEventListener('keydown', function (e) { // фокус остаётся внутри открытого меню
+      if (e.key !== 'Tab') return;
+      var f = $$('a[href], button', menuPanel), i = f.indexOf(d.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    });
+  }
+  d.addEventListener('keydown', function (e) { if (e.key === 'Escape') { if (menuOpen()) setMenu(false); closeFilters(); closeLightbox(); } });
 
   /* ---------- поиск с подсказками ---------- */
   $$('[data-search]').forEach(function (form) {
@@ -73,11 +133,11 @@
     function hide() { box.hidden = true; idx = -1; input.setAttribute('aria-expanded', 'false'); }
     function mark(t, q) { var w = q.trim().split(/\s+/)[0]; if (!w || w.length < 2) return esc(t); var i = t.toLowerCase().indexOf(w.toLowerCase()); return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + w.length)) + '</mark>' + esc(t.slice(i + w.length)); }
     function render(r, q) {
-      var h = '';
+      var h = r.fixed ? '<p class="sg-fix">Искали «' + esc(r.fixed) + '»</p>' : (r.fuzzy && r.items.length ? '<p class="sg-fix">Похожие результаты</p>' : '');
       if (r.models && r.models.length) { h += '<p class="sg-h">Автомобили</p>'; r.models.forEach(function (m) { h += '<a class="sg-item" role="option" href="' + m.url + '"><span class="sg-ph" style="display:grid;place-items:center;color:#0a5cff">' + icon('car') + '</span><span><b>' + mark(m.name, q) + '</b><small>Все детали для модели</small></span></a>'; }); }
       if (r.items.length) { h += '<p class="sg-h">Товары</p>'; r.items.forEach(function (p) { h += '<a class="sg-item" role="option" href="' + p.url + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="48" height="48">' : '<span class="sg-ph"></span>') + '<span><b>' + mark(p.name, q) + '</b><small>' + esc(p.sku) + ' · ' + esc(p.compat) + '</small></span></a>'; }); }
       if (!r.items.length && !(r.models || []).length) h = '<p class="sg-empty">Ничего не нашли. Попробуйте артикул, номер детали или модель автомобиля.</p>';
-      else if (r.total > r.items.length) h += '<a class="sg-all" href="/search?q=' + encodeURIComponent(q) + '">Показать все — ' + r.total + icon('arrow') + '</a>';
+      else if (r.total > r.items.length) h += '<a class="sg-all" href="' + B + '/search?q=' + encodeURIComponent(q) + '">Показать все — ' + r.total + icon('arrow') + '</a>';
       box.innerHTML = h; box.hidden = false; input.setAttribute('aria-expanded', 'true');
     }
     input.addEventListener('input', function () {
@@ -85,7 +145,7 @@
       if (q.length < 2) { hide(); return; }
       timer = setTimeout(function () {
         if (ctrl) ctrl.abort(); ctrl = window.AbortController ? new AbortController() : null;
-        fetch('/api/search?q=' + encodeURIComponent(q), ctrl ? { signal: ctrl.signal } : {}).then(function (r) { return r.json(); }).then(function (r) { render(r, q); }).catch(function () {});
+        fetch(B + '/api/search?q=' + encodeURIComponent(q), ctrl ? { signal: ctrl.signal } : {}).then(function (r) { return r.json(); }).then(function (r) { render(r, q); }).catch(function () {});
       }, 180);
     });
     input.addEventListener('keydown', function (e) {
@@ -153,7 +213,7 @@
       if (!c || !c.label) { g.hidden = true; return; }
       g.hidden = false;
       g.className = 'garage';
-      g.innerHTML = '<a href="/catalog?' + carQuery(c) + '" title="Показать детали для моей машины">' + icon('car') + '<span>' + esc(c.label) + '</span></a><button type="button" aria-label="Забыть автомобиль" data-garage-clear>' + icon('close') + '</button>';
+      g.innerHTML = '<a href="' + B + '/catalog?' + carQuery(c) + '" title="Показать детали для моей машины">' + icon('car') + '<span>' + esc(c.label) + '</span></a><button type="button" aria-label="Забыть автомобиль" data-garage-clear>' + icon('close') + '</button>';
     });
   }
   renderGarage();
@@ -179,14 +239,14 @@
     if (b) {
       var id = +b.getAttribute('data-cart');
       if (inCart(id)) { cart = cart.filter(function (x) { return x.id !== id; }); toast('Убрали из корзины'); }
-      else { cart.push({ id: id, qty: 1 }); toast('Добавили в корзину', ['Открыть', '/cart']); }
+      else { cart.push({ id: id, qty: 1 }); toast('Добавили в корзину', ['Открыть', B + '/cart']); }
       store.set('avtom-cart', cart); counts('cart'); return;
     }
     var c = e.target.closest('[data-compare]');
     if (c) {
       var cid = +c.getAttribute('data-compare'), i = cmp.indexOf(cid);
       if (i >= 0) { cmp.splice(i, 1); toast('Убрали из сравнения'); }
-      else { if (cmp.length >= 6) cmp.shift(); cmp.push(cid); toast('Добавили к сравнению', ['Сравнить', '/compare']); }
+      else { if (cmp.length >= 6) cmp.shift(); cmp.push(cid); toast('Добавили к сравнению', ['Сравнить', B + '/compare']); }
       store.set('avtom-cmp', cmp); counts('cmp');
     }
   });
@@ -239,7 +299,7 @@
       if (car && car.make) { data.car_make = car.make; data.car_model = car.model; data.car_year = car.year; data.car_body = car.body; data.car_engine = car.engine; }
       try { var u = JSON.parse(sessionStorage.getItem('avtom-utm') || '{}'); for (var k in u) data[k] = u[k]; } catch (x) {}
       btn.classList.add('is-loading'); btn.disabled = true;
-      fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(data) })
+      fetch(B + '/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(data) })
         .then(function (r) { return r.json(); })
         .then(function (r) {
           btn.classList.remove('is-loading'); btn.disabled = false;
@@ -283,7 +343,7 @@
     var itemsBox = $('[data-items]', form);
     form.elements.items.value = JSON.stringify(ids.map(function (i) { return { id: i, qty: 1 }; }));
     itemsBox.hidden = !ids.length; itemsBox.innerHTML = '';
-    if (ids.length) fetch('/api/products?ids=' + ids.join(',')).then(function (r) { return r.json(); }).then(function (r) { itemsBox.innerHTML = itemsHtml(r.items); });
+    if (ids.length) fetch(B + '/api/products?ids=' + ids.join(',')).then(function (r) { return r.json(); }).then(function (r) { itemsBox.innerHTML = itemsHtml(r.items); });
     var car = store.get('avtom-car', null), ct = $('[data-car-text]', form);
     if (ct && car && car.label && !ct.value) ct.value = car.label;
     if (modal.showModal) modal.showModal(); else modal.setAttribute('open', '');
@@ -341,8 +401,8 @@
     $$('[data-picker]', form).forEach(pickerInit);
     var applyBtn = $('[data-apply] span', form), t;
     function liveCount() {
-      var q = cleanQuery(form), cat = location.pathname.split('/')[2] || '';
-      fetch('/api/count?' + q + (cat ? '&cat=' + encodeURIComponent(cat) : '')).then(function (r) { return r.json(); }).then(function (r) { applyBtn.textContent = 'Показать ' + r.n + ' ' + plural(r.n, 'товар', 'товара', 'товаров'); });
+      var q = cleanQuery(form), cat = location.pathname.slice(B.length).split('/')[2] || '';
+      fetch(B + '/api/count?' + q + (cat ? '&cat=' + encodeURIComponent(cat) : '')).then(function (r) { return r.json(); }).then(function (r) { applyBtn.textContent = 'Показать ' + r.n + ' ' + plural(r.n, 'товар', 'товара', 'товаров'); });
     }
     function load(url, push) {
       var res = $('[data-results]', root); if (res) res.setAttribute('aria-busy', 'true');
@@ -369,7 +429,7 @@
     form.addEventListener('submit', function (e) { e.preventDefault(); closeFilters(); load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); });
     root.addEventListener('click', function (e) {
       var a = e.target.closest('.active-chips a, .viewsw a, .carbar a, .empty a');
-      if (a && a.href.indexOf(location.origin + '/catalog') === 0) { e.preventDefault(); if (a.closest('.carbar')) { store.set('avtom-car', null); renderGarage(); } load(a.href, true); }
+      if (a && a.href.indexOf(location.origin + B + '/catalog') === 0) { e.preventDefault(); if (a.closest('.carbar')) { store.set('avtom-car', null); renderGarage(); } load(a.href, true); }
     });
     var sort = $('[data-sort]', root); if (sort) sort.addEventListener('change', function () { load(sort.value, true); });
   }
@@ -432,7 +492,7 @@
       var r = match(car), label = car.label || '';
       fit.setAttribute('data-state', r);
       var txt = { yes: ['Подходит к вашему автомобилю', label], check: ['Модель подходит — уточните кузов или двигатель', label + '. Напишите менеджеру, проверим по VIN-номеру.'], no: ['Не подходит к вашему автомобилю', label + '. Посмотрите подбор для своей машины.'] }[r];
-      fState.innerHTML = '<span class="fitbox-ic">' + icon(r === 'yes' ? 'check-circle' : (r === 'check' ? 'alert' : 'close')) + '</span><div><b>' + esc(txt[0]) + '</b><small>' + esc(txt[1]) + (r === 'no' && car.make ? ' <a href="/catalog?' + carQuery(car) + '">Подобрать</a>' : '') + '</small></div>';
+      fState.innerHTML = '<span class="fitbox-ic">' + icon(r === 'yes' ? 'check-circle' : (r === 'check' ? 'alert' : 'close')) + '</span><div><b>' + esc(txt[0]) + '</b><small>' + esc(txt[1]) + (r === 'no' && car.make ? ' <a href="' + B + '/catalog?' + carQuery(car) + '">Подобрать</a>' : '') + '</small></div>';
       fOpen.innerHTML = icon('car') + 'Другой автомобиль'; fOpen.hidden = false; fForm.hidden = true;
     }
     fOpen.addEventListener('click', function () { fForm.hidden = false; fOpen.hidden = true; var m = $('[data-pk="make"]', fForm); if (m) m.focus(); });
@@ -456,16 +516,21 @@
     var box = $('[data-cart-items]'); if (!box) return;
     var empty = $('[data-cart-empty]'), formBox = $('[data-cart-form]');
     if (!cart.length) { box.innerHTML = ''; empty.hidden = false; formBox.hidden = true; return; }
-    fetch('/api/products?ids=' + cart.map(function (x) { return x.id; }).join(',')).then(function (r) { return r.json(); }).then(function (r) {
+    fetch(B + '/api/products?ids=' + cart.map(function (x) { return x.id; }).join(',')).then(function (r) { return r.json(); }).then(function (r) {
       var byId = {}; r.items.forEach(function (p) { byId[p.id] = p; });
       cart = cart.filter(function (x) { return byId[x.id]; }); store.set('avtom-cart', cart); counts();
       if (!cart.length) { renderCart(); return; }
       box.innerHTML = cart.map(function (x) {
         var p = byId[x.id];
-        return '<article class="ci" data-ci="' + p.id + '"><a class="ci-img" href="' + p.url + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="110" height="110" loading="lazy">' : '') + '</a>'
-          + '<div class="ci-body"><small>' + esc(p.brand) + ' · ' + esc(p.sku) + '</small><a href="' + p.url + '">' + esc(p.name) + '</a><span class="ci-compat">' + esc(p.compat) + '</span>'
-          + (p.wb || p.ozon ? '<div class="mp-row" style="margin-top:8px;max-width:340px">' + (p.wb ? '<a class="btn btn-wb" style="--h:40px;font-size:14px" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">Wildberries</a>' : '') + (p.ozon ? '<a class="btn btn-ozon" style="--h:40px;font-size:14px" href="' + p.ozon + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '') + '</div>' : '') + '</div>'
-          + '<div class="ci-side"><div class="qty" role="group" aria-label="Количество"><button type="button" data-qty="-1" aria-label="Меньше">' + icon('minus') + '</button><output>' + x.qty + '</output><button type="button" data-qty="1" aria-label="Больше">' + icon('plus') + '</button></div><button class="icon-btn ci-del" type="button" data-del aria-label="Убрать из корзины">' + icon('trash') + '</button></div></article>';
+        var mp = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">Wildberries</a>' : '')
+          + (p.ozon ? '<a class="btn btn-ozon" href="' + p.ozon + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
+        return '<article class="ci" data-ci="' + p.id + '">'
+          + '<a class="ci-img" href="' + p.url + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="96" height="96">' : '') + '</a>'
+          + '<div class="ci-body"><small>' + esc(p.brand) + ' · ' + esc(p.sku) + '</small><a class="ci-name" href="' + p.url + '">' + esc(p.name) + '</a>'
+          + (p.price ? '<b class="ci-price">от ' + esc(p.price) + '</b>' : '') + '<span class="ci-compat">' + esc(p.compat) + '</span></div>'
+          + '<div class="ci-foot">' + (mp ? '<div class="ci-mp">' + mp + '</div>' : '<span class="ci-note">Наличие уточнит менеджер</span>')
+          + '<div class="ci-side"><div class="qty" role="group" aria-label="Количество"><button type="button" data-qty="-1" aria-label="Меньше">' + icon('minus') + '</button><output>' + x.qty + '</output><button type="button" data-qty="1" aria-label="Больше">' + icon('plus') + '</button></div>'
+          + '<button class="icon-btn ci-del" type="button" data-del aria-label="Убрать из корзины">' + icon('trash') + '</button></div></div></article>';
       }).join('');
       empty.hidden = true; formBox.hidden = false; syncCartForm();
     });
@@ -492,7 +557,7 @@
   var cmpBox = $('[data-compare-page]');
   function renderCompare() {
     if (!cmp.length) { cmpBox.innerHTML = ''; $('[data-compare-empty]').hidden = false; $('[data-diff-toggle]').hidden = true; return; }
-    fetch('/api/products?ids=' + cmp.join(',')).then(function (r) { return r.json(); }).then(function (r) {
+    fetch(B + '/api/products?ids=' + cmp.join(',')).then(function (r) { return r.json(); }).then(function (r) {
       var items = r.items; if (!items.length) { cmp = []; store.set('avtom-cmp', cmp); counts(); renderCompare(); return; }
       var rows = [['Производитель', function (p) { return p.brand; }], ['Категория', function (p) { return p.category; }], ['Артикул', function (p) { return p.sku; }], ['Совместимость', function (p) { return p.compat; }]];
       r.attrs.forEach(function (a) { rows.push([a, function (p) { var v = ''; p.attrs.forEach(function (x) { if (x[0] === a) v = x[1]; }); return v || '—'; }]); });
@@ -516,9 +581,24 @@
     var od = $('[data-only-diff]'); if (od) od.addEventListener('change', function () { cmpBox.classList.toggle('cmp-only-diff', od.checked); });
   }
 
-  /* ---------- карта по кнопке ---------- */
-  var map = $('[data-map]');
-  if (map) $('[data-map-load]', map).addEventListener('click', function () { var f = d.createElement('iframe'); f.src = map.getAttribute('data-map'); f.title = 'Карта: как нас найти'; f.loading = 'lazy'; f.setAttribute('allowfullscreen', ''); map.innerHTML = ''; map.appendChild(f); goal('map_open'); });
+  /* ---------- картинки заранее ----------
+     Браузер (особенно Safari) начинает грузить «ленивые» картинки, только когда они почти в кадре, — при быстрой
+     прокрутке на мобильной сети карточки успевали проехать пустыми. Берём картинки за 1,5–2 экрана до появления,
+     а после загрузки страницы спокойно догружаем ещё несколько десятков. */
+  var preIO = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) {
+    es.forEach(function (en) { if (!en.isIntersecting) return; preIO.unobserve(en.target); en.target.loading = 'eager'; });
+  }, { rootMargin: '1600px 0px 1600px 0px' }) : null;
+  function preWatch(root) {
+    $$('img[loading="lazy"]', root).forEach(function (im) { if (im.complete && im.naturalWidth) im.classList.add('is-loaded'); else if (preIO) preIO.observe(im); });
+  }
+  preWatch(d);
+  d.addEventListener('avtom:swap', function (e) { preWatch(e.detail || d); });
+  window.addEventListener('load', function () {
+    var c = navigator.connection; if (c && (c.saveData || /2g$/.test(c.effectiveType || ''))) return;
+    var rest = $$('img[loading="lazy"]').filter(function (im) { return !im.complete; }).slice(0, 48), k = 0;
+    var idle = window.requestIdleCallback || function (f) { return setTimeout(f, 200); };
+    (function next() { var b = rest.slice(k, k + 6); k += 6; if (!b.length) return; b.forEach(function (im) { if (preIO) preIO.unobserve(im); im.loading = 'eager'; }); idle(next, { timeout: 900 }); })();
+  });
 
   /* ---------- появление, маска заголовков, счётчики ---------- */
   function splitWords(el) {
@@ -535,62 +615,125 @@
   }
   var io = 'IntersectionObserver' in window && !reduce ? new IntersectionObserver(function (es) {
     es.forEach(function (en) { if (!en.isIntersecting) return; en.target.classList.add('is-in'); io.unobserve(en.target); $$('[data-count-to]', en.target).forEach(countUp); });
-  }, { rootMargin: '0px 0px -8% 0px', threshold: .08 }) : null;
+  }, { rootMargin: '0px 0px 8% 0px', threshold: 0 }) : null;
+  // Появление при прокрутке. То, что видно сразу после загрузки, не прячем и не анимируем — первый экран не мигает.
   function reveal(root, instant) {
-    $$('[data-reveal], [data-split]', root).forEach(function (el) {
-      if (!io || instant) { el.classList.add('is-in'); return; }
+    var vh = window.innerHeight;
+    $$('[data-reveal]', root).forEach(function (el) {
+      if (!io || instant || el.getBoundingClientRect().top < vh) return;
+      el.classList.add('rv-wait');
       io.observe(el);
     });
   }
   reveal(d);
-  setTimeout(function () { $$('[data-reveal]:not(.is-in), [data-split]:not(.is-in)').forEach(function (el) { var r = el.getBoundingClientRect(); if (r.top < innerHeight) el.classList.add('is-in'); }); }, 1500);
 
 
-  /* ---------- баннер-слайдер на главной ---------- */
-  var slider = $('[data-slider]');
-  if (slider) {
-    var slides = $$('.slide', slider), dotsB = $$('[data-slide]', slider), cur = 0, timer = null, MS = 6500;
-    var show = function (n) {
-      n = (n + slides.length) % slides.length; if (n === cur) return;
-      slides[cur].classList.remove('is-on'); slides[cur].setAttribute('aria-hidden', 'true');
-      $$('a', slides[cur]).forEach(function (a) { a.tabIndex = -1; });
-      cur = n;
-      slides[cur].classList.add('is-on'); slides[cur].removeAttribute('aria-hidden');
-      $$('a', slides[cur]).forEach(function (a) { a.removeAttribute('tabindex'); });
-      dotsB.forEach(function (b, i) { b.setAttribute('aria-selected', i === cur ? 'true' : 'false'); });
-      // перезапуск полоски прогресса
-      var i = $('[aria-selected="true"] i', slider); if (i) { i.style.animation = 'none'; void i.offsetWidth; i.style.animation = ''; }
-    };
-    var play = function () { stop(); if (reduce || slides.length < 2) return; slider.classList.add('is-auto'); slider.style.setProperty('--slide-ms', MS + 'ms'); timer = setInterval(function () { show(cur + 1); }, MS); };
-    var stop = function () { clearInterval(timer); timer = null; slider.classList.remove('is-auto'); };
-    dotsB.forEach(function (b) { b.addEventListener('click', function () { show(+b.getAttribute('data-slide')); play(); }); });
-    $$('[data-slide-step]', slider).forEach(function (b) { b.addEventListener('click', function () { show(cur + +b.getAttribute('data-slide-step')); play(); }); });
-    slider.addEventListener('mouseenter', stop); slider.addEventListener('mouseleave', play);
-    slider.addEventListener('focusin', stop); slider.addEventListener('focusout', play);
-    var sx = null;
-    slider.addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; }, { passive: true });
-    slider.addEventListener('touchend', function (e) { if (sx === null) return; var dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) { show(cur + (dx < 0 ? 1 : -1)); play(); } sx = null; }, { passive: true });
-    d.addEventListener('visibilitychange', function () { if (d.hidden) stop(); else play(); });
-    play();
-  }
-
-  /* ---------- первый экран: лёгкий наклон и магнит ---------- */
-  var stage = $('[data-tilt]');
-  if (stage && !reduce && window.matchMedia('(hover: hover)').matches) {
-    var panel = stage.closest('.hero-panel'), raf;
-    panel.addEventListener('pointermove', function (e) {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(function () {
-        var r = panel.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-        stage.classList.add('is-tilting');
-        stage.style.transform = 'rotateY(' + (x * 6).toFixed(2) + 'deg) rotateX(' + (-y * 5).toFixed(2) + 'deg)';
+  /* ---------- вопросы и ответы ----------
+     Открыт один ответ: открываем новый — предыдущий закрывается. Высота меняется плавно, а вопрос, на который нажали,
+     остаётся на месте экрана: пока соседний ответ сворачивается выше, страница докручивается на ту же величину. */
+  $$('[data-faq]').forEach(function (faq) {
+    var items = $$('details', faq);
+    function animate(det, open) {
+      var a = $('.faq-a', det);
+      if (reduce || !a.animate) { det.open = open; return; }
+      if (open) det.open = true;
+      var h = a.scrollHeight;
+      a.style.overflow = 'hidden';
+      var an = a.animate(open ? [{ height: '0px', opacity: 0 }, { height: h + 'px', opacity: 1 }] : [{ height: h + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 360, easing: 'cubic-bezier(.16,1,.3,1)' });
+      an.onfinish = function () { a.style.overflow = ''; if (!open) det.open = false; };
+    }
+    items.forEach(function (det) {
+      $('summary', det).addEventListener('click', function (e) {
+        e.preventDefault();
+        var opening = !det.open, sum = this, top0 = sum.getBoundingClientRect().top, t0 = performance.now();
+        if (opening) items.forEach(function (o) { if (o !== det && o.open) animate(o, false); });
+        animate(det, opening);
+        (function keep() {
+          var dy = sum.getBoundingClientRect().top - top0;
+          if (Math.abs(dy) > .5) window.scrollBy(0, dy);
+          if (performance.now() - t0 < 420) requestAnimationFrame(keep);
+        })();
       });
     });
-    panel.addEventListener('pointerleave', function () { stage.classList.remove('is-tilting'); stage.style.transform = ''; });
-    stage.style.transition = 'transform 600ms cubic-bezier(.16,1,.3,1)';
-  }
-  if (!reduce && window.matchMedia('(hover: hover)').matches) $$('[data-magnet]').forEach(function (b) {
-    b.addEventListener('pointermove', function (e) { var r = b.getBoundingClientRect(); var x = (e.clientX - r.left - r.width / 2) / r.width, y = (e.clientY - r.top - r.height / 2) / r.height; b.style.transform = 'translate(' + (x * 6).toFixed(1) + 'px,' + (y * 6).toFixed(1) + 'px)'; });
-    b.addEventListener('pointerleave', function () { b.style.transform = ''; });
   });
+
+  /* ---------- карусель баннеров на главной ----------
+     Лента слайдов двигается transform'ом. Полоски под баннером показывают, сколько слайдов и сколько осталось до следующего:
+     заполнение — CSS-анимация, по её окончании листаем дальше. Наведение, фокус, палец на баннере и скрытая вкладка ставят паузу. */
+  var slider = $('[data-slider]');
+  if (slider) (function () {
+    var track = $('[data-slider-track]', slider), view = track.parentNode;
+    var slides = $$('.slide', track), bars = $$('[data-slide]', slider), n = slides.length, cur = 0;
+    if (n < 2) return;
+    var holds = {};
+    function hold(why, on) {
+      if (on) holds[why] = 1; else delete holds[why];
+      slider.classList.toggle('is-paused', Object.keys(holds).length > 0);
+    }
+    function show(i, instant) {
+      cur = (i + n) % n;
+      track.classList.toggle('is-instant', !!instant);
+      track.style.transform = 'translate3d(' + (-cur * 100) + '%, 0, 0)';
+      slides.forEach(function (s, k) {
+        var on = k === cur;
+        s.classList.toggle('is-on', on);
+        if (on) s.removeAttribute('aria-hidden'); else s.setAttribute('aria-hidden', 'true');
+        (s.matches('a') ? [s] : $$('a', s)).forEach(function (a) { if (on) a.removeAttribute('tabindex'); else a.tabIndex = -1; });
+      });
+      bars.forEach(function (b, k) {
+        b.setAttribute('aria-selected', k === cur ? 'true' : 'false');
+        b.classList.toggle('is-done', k < cur);
+        if (k === cur) { var f = b.firstChild; f.style.animation = 'none'; void f.offsetWidth; f.style.animation = ''; }
+      });
+    }
+    bars.forEach(function (b) { b.addEventListener('click', function () { show(+b.getAttribute('data-slide')); }); });
+    $$('[data-slide-step]', slider).forEach(function (b) { b.addEventListener('click', function () { show(cur + +b.getAttribute('data-slide-step')); }); });
+    slider.addEventListener('animationend', function (e) { if (e.target.parentNode === bars[cur] && !reduce) show(cur + 1); });
+    slider.addEventListener('mouseenter', function () { hold('hover', true); });
+    slider.addEventListener('mouseleave', function () { hold('hover', false); });
+    slider.addEventListener('focusin', function () { hold('focus', true); });
+    slider.addEventListener('focusout', function () { hold('focus', false); });
+    d.addEventListener('visibilitychange', function () { hold('tab', d.hidden); });
+    // баннер за пределами экрана не листается
+    if ('IntersectionObserver' in window) new IntersectionObserver(function (es) { hold('away', !es[0].isIntersecting); }).observe(slider);
+
+    // свайп пальцем и перетаскивание мышью
+    var x0 = 0, y0 = 0, dx = 0, t0 = 0, drag = false, axis = '';
+    view.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 || e.target.closest('.bnr-arrow')) return;
+      x0 = e.clientX; y0 = e.clientY; dx = 0; t0 = Date.now(); drag = true; axis = '';
+      hold('drag', true);
+    });
+    view.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var mx = e.clientX - x0, my = e.clientY - y0;
+      if (!axis && Math.abs(mx) + Math.abs(my) > 8) {
+        axis = Math.abs(mx) > Math.abs(my) ? 'x' : 'y';
+        if (axis === 'x') { try { view.setPointerCapture(e.pointerId); } catch (err) {} track.classList.add('is-instant'); }
+      }
+      if (axis !== 'x') return;
+      dx = mx;
+      var edge = (cur === 0 && dx > 0) || (cur === n - 1 && dx < 0);
+      track.style.transform = 'translate3d(calc(' + (-cur * 100) + '% + ' + (edge ? dx / 3 : dx) + 'px), 0, 0)';
+    });
+    function release() {
+      if (!drag) return;
+      drag = false; hold('drag', false);
+      if (axis !== 'x') return;
+      var w = view.offsetWidth, fast = Math.abs(dx) / Math.max(1, Date.now() - t0) > 0.45;
+      var step = (Math.abs(dx) > w * 0.18 || (fast && Math.abs(dx) > 24)) ? (dx < 0 ? 1 : -1) : 0;
+      var to = Math.min(n - 1, Math.max(0, cur + step));
+      show(to);
+    }
+    view.addEventListener('pointerup', release);
+    view.addEventListener('pointercancel', release);
+    // после перетаскивания баннер не открывается как ссылка
+    view.addEventListener('click', function (e) { if (axis === 'x' && Math.abs(dx) > 8) { e.preventDefault(); e.stopPropagation(); } axis = ''; }, true);
+    view.addEventListener('dragstart', function (e) { e.preventDefault(); });
+    slider.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); show(cur + (e.key === 'ArrowRight' ? 1 : -1)); var b = bars[cur]; if (b && e.target.closest('[role=tablist]')) b.focus(); }
+    });
+    show(0, true);
+    slider.classList.add('is-ready');
+  })();
 })();

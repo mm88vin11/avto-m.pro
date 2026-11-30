@@ -1,7 +1,7 @@
 /* AVTO-M · интерактивы: квиз «Подбор за 30 секунд» и «Подберите упор по старому». Без библиотек. */
 (function () {
   'use strict';
-  var d = document;
+  var d = document, B = d.documentElement.getAttribute('data-base') || '';
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function (s, r) { return (r || d).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || d).querySelectorAll(s)); };
@@ -148,7 +148,7 @@
         var h = back(hasBodies() ? 'body' : 'model') + '<div class="q-done"><span class="q-check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 7 7 15-16"/></svg></span><div><p class="q-step">Готово</p><h3 class="q-h">' + (list.length === 1 ? 'Подходит 1 деталь' : 'Подходят ' + list.length + ' ' + plural(list.length, 'деталь', 'детали', 'деталей')) + '</h3><p class="q-sub">для ' + esc(car) + '. Машину запомнили — в каталоге отметим совместимость.</p></div></div>';
         if (bodiesDiffer) h += '<p class="q-note q-note-warn">' + icon('alert') + 'Упоры для разных кузовов отличаются. Выберите свой в карточке или сверьте длину.</p>';
         h += '<div class="q-results">' + list.map(miniCard).join('') + '</div>';
-        h += '<div class="q-actions"><a class="btn btn-soft" href="/catalog/' + esc(st.cat) + '?' + q + '">Открыть в каталоге' + icon('arrow') + '</a><button type="button" class="linklike" data-q-go="start">Подобрать другую деталь</button></div>';
+        h += '<div class="q-actions"><a class="btn btn-soft" href="' + B + '/catalog/' + esc(st.cat) + '?' + q + '">Открыть в каталоге' + icon('arrow') + '</a><button type="button" class="linklike" data-q-go="start">Подобрать другую деталь</button></div>';
         return h;
       }
     };
@@ -297,44 +297,22 @@
     if (b.getAttribute('aria-pressed') !== 'true') return; // убрали из корзины — без анимации
     var card = b.closest('[data-product]');
     var src = (card && $('img', card)) || $('.gal-slide.is-on img') || $('.q-card img');
-    var target = [$('.hd-ic-cart'), $('.tabbar a[href="/cart"]')].filter(visible)[0];
+    var target = [$('.hd-ic-cart'), $('.tabbar [data-cart-target]')].filter(visible)[0];
     if (!src || !target || !src.animate) return;
     var r1 = src.getBoundingClientRect(), r2 = target.getBoundingClientRect();
     var fly = d.createElement('img'); fly.className = 'fly'; fly.src = src.currentSrc || src.src; fly.alt = '';
-    var size = 80; fly.style.left = (r1.left + r1.width / 2 - size / 2) + 'px'; fly.style.top = (r1.top + r1.height / 2 - size / 2) + 'px';
+    var size = 72; fly.style.left = (r1.left + r1.width / 2 - size / 2) + 'px'; fly.style.top = (r1.top + r1.height / 2 - size / 2) + 'px';
     d.body.appendChild(fly);
     var dx = r2.left + r2.width / 2 - (r1.left + r1.width / 2), dy = r2.top + r2.height / 2 - (r1.top + r1.height / 2);
-    var anim = fly.animate([
-      { transform: 'translate(0,0) scale(1)', opacity: 1 },
-      { transform: 'translate(' + dx * .5 + 'px,' + (dy * .5 - 80) + 'px) scale(.7)', opacity: 1, offset: .55 },
-      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.18)', opacity: .2 }
-    ], { duration: 720, easing: 'cubic-bezier(.5,0,.3,1)' });
+    // дуга: сначала чуть вверх, потом к корзине; по пути картинка уменьшается
+    var lift = Math.min(120, Math.abs(dy) * .35 + 40), frames = [];
+    for (var i = 0; i <= 12; i++) {
+      var t = i / 12, x = dx * t, y = dy * t - lift * 4 * t * (1 - t), k = 1 - .78 * t * t;
+      frames.push({ transform: 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + k.toFixed(3) + ')', opacity: t < .85 ? 1 : 1 - (t - .85) / .15 * .8 });
+    }
+    var anim = fly.animate(frames, { duration: 760, easing: 'cubic-bezier(.45,0,.25,1)' });
     anim.onfinish = function () { if (fly.parentNode) fly.parentNode.removeChild(fly); target.classList.remove('is-bump'); void target.offsetWidth; target.classList.add('is-bump'); };
   });
-
-  // плавный переход фото из карточки на страницу товара
-  d.addEventListener('click', function (e) {
-    var a = e.target.closest('.pc a[href^="/product/"], .rc[href^="/product/"]'); if (!a) return;
-    var card = a.closest('.pc') || a, img = $('img', card);
-    $$('img').forEach(function (x) { if (x.style.viewTransitionName) x.style.viewTransitionName = ''; });
-    if (img) img.style.viewTransitionName = 'prod-photo';
-  });
-  var main = $('.gal-slide.is-on img'); if (main) main.style.viewTransitionName = 'prod-photo';
-  window.addEventListener('pageshow', function () { $$('.pc img, .rc img').forEach(function (x) { x.style.viewTransitionName = ''; }); });
-
-  // деталь в баннере чуть следует за курсором
-  var bnr = $('.bnr2');
-  if (bnr && !reduce && window.matchMedia('(hover: hover)').matches) {
-    var raf;
-    bnr.addEventListener('pointermove', function (e) {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(function () {
-        var r = bnr.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-        $$('[data-parallax]', bnr).forEach(function (im) { im.style.translate = (x * -16).toFixed(1) + 'px ' + (y * -12).toFixed(1) + 'px'; });
-      });
-    });
-    bnr.addEventListener('pointerleave', function () { $$('[data-parallax]', bnr).forEach(function (im) { im.style.translate = ''; }); });
-  }
 
   // «Вы смотрели»: запоминаем товар на его странице, показываем на главной и в карточке
   var KEY = 'avtom-recent', list = [];

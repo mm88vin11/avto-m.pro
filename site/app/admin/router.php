@@ -14,13 +14,14 @@ if (!users_exist()) {
   $err = '';
   if ($isPost && csrf_ok()) {
     $p = (string)($_POST['password'] ?? '');
-    if (!hash_equals($code, strtoupper(trim((string)($_POST['code'] ?? ''))))) $err = 'Неверный код настройки.';
+    if ($code === '') $err = setup_code_error() ?: 'Код настройки не найден.';
+    elseif (!hash_equals($code, strtoupper(trim((string)($_POST['code'] ?? ''))))) { usleep(300000); $err = 'Неверный код настройки.'; }
     elseif (trim($_POST['login'] ?? '') === '' || trim($_POST['name'] ?? '') === '') $err = 'Заполните логин и имя.';
     elseif ($e = password_problem($p)) $err = $e;
     elseif ($p !== ($_POST['password2'] ?? '')) $err = 'Пароли не совпадают.';
     else {
       q_ins('users', ['login' => trim($_POST['login']), 'name' => trim($_POST['name']), 'pass_hash' => password_hash($p, PASSWORD_DEFAULT), 'role' => 'owner', 'active' => 1, 'created_at' => now()]);
-      @unlink(cfg('data_dir') . '/setup-code.txt');
+      setup_code_clear();
       admin_login(trim($_POST['login']), $p);
       flash('Готово! Вы вошли как владелец. Начните с раздела «Настройки» — проверьте контакты.');
       redirect('/admin');
@@ -29,9 +30,10 @@ if (!users_exist()) {
   a_head('Первый запуск');
   ?>
   <form class="a-auth-box" method="post" action="/admin">
-    <span class="logo-img" aria-hidden="true"></span>
+    <img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68">
     <h1>Первый запуск</h1>
-    <p class="a-muted">Создайте учётную запись владельца. Код настройки лежит на хостинге в файле <code>app/data/setup-code.txt</code>.</p>
+    <p class="a-muted">Создайте учётную запись владельца. Код настройки лежит на хостинге в файле <code>app/data/setup-code.txt</code> — он приходит вместе с архивом сайта.</p>
+    <?php if ($code === '' && !$err) $err = setup_code_error(); ?>
     <?php if ($err): ?><div class="a-flash a-flash-err"><?= a_icon('alert') ?><span><?= h($err) ?></span></div><?php endif; ?>
     <?= csrf_field() ?>
     <?= a_field('code', 'Код настройки', '', ['required' => true, 'attrs' => ' autocomplete="off"']) ?>
@@ -57,7 +59,7 @@ if (!admin_user()) {
   a_head('Вход');
   ?>
   <form class="a-auth-box" method="post" action="/admin/login">
-    <span class="logo-img" aria-hidden="true"></span>
+    <img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68">
     <h1>Вход в панель управления</h1>
     <?php if ($err): ?><div class="a-flash a-flash-err"><?= a_icon('alert') ?><span><?= h($err) ?></span></div><?php endif; ?>
     <?= csrf_field() ?>
@@ -78,9 +80,11 @@ switch ($r0) {
   case '': case 'login': require __DIR__ . '/dashboard.php'; break;
   case 'products': require __DIR__ . '/products.php'; break;
   case 'upload': require __DIR__ . '/upload.php'; break;
+  case 'images': require __DIR__ . '/images.php'; break;
   case 'categories': case 'brands': case 'cars': case 'attributes': require __DIR__ . '/refs.php'; break;
   case 'pages': require __DIR__ . '/pages.php'; break;
   case 'leads': require __DIR__ . '/leads.php'; break;
+  case 'tour': if ($isPost && csrf_ok()) a_tour_done(admin_user()); json_out(['ok' => true]);
   case 'settings': case 'users': case 'account': case 'backups': case 'history': case 'help': require __DIR__ . '/system.php'; break;
   default: http_response_code(404); a_head('Не найдено'); echo '<div class="a-card"><h1>Раздел не найден</h1><p><a href="/admin">На главную админки</a></p></div>'; a_foot();
 }
