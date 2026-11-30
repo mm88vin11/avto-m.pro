@@ -68,13 +68,17 @@ function lead_create(array $in) {
   foreach (['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'yclid'] as $k) if (!empty($in[$k])) $utm[$k] = mb_substr((string)$in[$k], 0, 100);
   if ($company !== '') $comment = 'Компания: ' . $company . ($comment !== '' ? "\n" . $comment : '');
 
+  // спам по содержимому — сохраняем отменённой с пометкой, письмо не шлём (заявка видна в админке)
+  $spam = spam_score([$comment, $carText], $name) >= 3;
+  if ($spam) $comment = '[Похоже на спам — проверено автоматически] ' . $comment;
   $id = q_ins('leads', [
-    'kind' => $kind, 'status' => 'new', 'name' => $name, 'phone' => $phone, 'email' => $email, 'car' => $carText, 'comment' => $comment,
+    'kind' => $kind, 'status' => $spam ? 'cancel' : 'new', 'name' => $name, 'phone' => $phone, 'email' => $email, 'car' => $carText, 'comment' => $comment,
     'items' => json_encode(array_values($items), JSON_UNESCAPED_UNICODE), 'page' => mb_substr((string)($in['page'] ?? ''), 0, 300),
     'utm' => $utm ? json_encode($utm, JSON_UNESCAPED_UNICODE) : null, 'ip_hash' => ip_hash(), 'ua' => mb_substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 250),
     'consent_at' => now(), 'consent_version' => site('consent_version'), 'created_at' => now(), 'updated_at' => now(),
   ]);
-  q_ins('lead_events', ['lead_id' => $id, 'at' => now(), 'user_name' => 'Сайт', 'text' => 'Заявка создана']);
+  q_ins('lead_events', ['lead_id' => $id, 'at' => now(), 'user_name' => 'Сайт', 'text' => $spam ? 'Заявка создана, похожа на спам — письмо не отправлялось' : 'Заявка создана']);
+  if ($spam) return ['ok' => true, 'id' => $id];
   $err = lead_notify($id);
   q('UPDATE leads SET mail_status = ? WHERE id = ?', [$err ? 'Ошибка: ' . mb_substr($err, 0, 200) : 'Отправлено ' . date('d.m H:i'), $id]);
   if ($err) log_err("lead #$id mail: $err");

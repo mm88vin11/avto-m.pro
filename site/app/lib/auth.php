@@ -52,7 +52,21 @@ function admin_login($login, $pass) {
   $_SESSION['ph'] = substr(q_val('SELECT pass_hash FROM users WHERE id = ?', [$u['id']]), -12);
   q('UPDATE users SET last_login = ? WHERE id = ?', [now(), $u['id']]);
   q('DELETE FROM login_attempts WHERE ip = ?', [$ip]);
+  admin_login_alert($u);
   return null;
+}
+/** Письмо о входе в админку на почту для заявок: кто вошёл, с какого устройства, когда.
+    Отправляется после ответа браузеру — вход не ждёт почту. */
+function admin_login_alert(array $u) {
+  $ua = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200);
+  $name = (string)$u['name']; $login = (string)$u['login']; $when = date('d.m.Y H:i');
+  register_shutdown_function(function () use ($ua, $name, $login, $when) {
+    if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    try {
+      $to = site('notify_emails'); if (!$to) return;
+      mail_send($to, 'Вход в админку AVTO-M', '<p>Выполнен вход в админку сайта.</p><p><b>' . h($name) . '</b> (' . h($login) . ')<br>' . h($when) . '<br>' . h($ua) . '</p><p>Если это были не вы — смените пароль в «Профиле» и отключите доступ в «Менеджерах».</p>');
+    } catch (Throwable $e) { if (function_exists('log_err')) log_err('login alert: ' . $e->getMessage()); }
+  });
 }
 function admin_logout() { session_start_admin(); $_SESSION = []; session_regenerate_id(true); session_destroy(); }
 

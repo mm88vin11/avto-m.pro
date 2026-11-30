@@ -55,7 +55,35 @@ function base_json($s) {
     return $m[1] . ($m[2] === '/' ? $b : $eb) . $m[2];
   }, $s);
 }
-function client_ip() { return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'; }
+/** Адрес посетителя. За прокси хостинга (nginx перед Apache) REMOTE_ADDR — локальный адрес прокси, один на всех:
+    тогда берём адрес, который проставил прокси (X-Real-IP или последний в X-Forwarded-For — первые подделываются). */
+function client_ip() {
+  $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+  if ($ra !== '' && filter_var($ra, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return $ra;
+  $xr = trim((string)($_SERVER['HTTP_X_REAL_IP'] ?? ''));
+  if ($xr !== '' && filter_var($xr, FILTER_VALIDATE_IP)) return $xr;
+  $xf = array_map('trim', explode(',', (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '')));
+  $last = end($xf);
+  if ($last !== false && $last !== '' && filter_var($last, FILTER_VALIDATE_IP)) return $last;
+  return $ra !== '' ? $ra : '0.0.0.0';
+}
+/** Оценка заявки на спам по содержимому: много ссылок, ссылка/почта вместо имени, явные спам-предложения,
+    текст сплошь на чужой письменности. ≥ 3 — заявка сохраняется отменённой с пометкой и без письма. */
+function spam_score(array $texts, $name = '') {
+  $all = mb_strtolower(implode("\n", array_map('strval', $texts)) . "\n" . $name);
+  $score = 0;
+  $links = preg_match_all('~(https?://|www\.|\b[a-z0-9-]+\.(ru|com|net|org|info|xyz|top|site|online|shop|io|biz|pro|club)\b(/|\s|$))~iu', $all);
+  if ($links >= 3) $score += 3; elseif ($links >= 2) $score += 1;
+  if ($name !== '' && preg_match('~https?://|www\.|@|\.(ru|com|net|xyz|top)\b|\d{5,}~iu', $name)) $score += 2;
+  $strong = ['casino', 'казино', 'viagra', 'виагр', 'porn', 'порно', 'xxx', 'escort', 'эскорт', 'вебкам', 'webcam', 'backlink', 'обратные ссылки', 'прогон по базам', 'базы данных email', 'email рассылк', 'рассылку по базе', 'рассылка по базе'];
+  $weak = ['ставк', 'букмекер', 'bitcoin', 'биткоин', 'криптовал', 'crypto', 'forex', 'форекс', 'заработок в интернете', 'пассивный доход', 'loan', 'seo', 'продвижение сайт'];
+  foreach ($strong as $w) if (mb_strpos($all, $w) !== false) $score += 2;
+  foreach ($weak as $w) if (mb_strpos($all, $w) !== false) $score += 1;
+  $letters = preg_match_all('/\p{L}/u', $all); $known = preg_match_all('/[a-zа-яё]/u', $all);
+  if ($letters >= 12 && $known / max(1, $letters) < 0.5) $score += 3;
+  if (preg_match('/(.)\1{9,}/u', $all)) $score += 1;
+  return $score;
+}
 function ip_hash() { return substr(hash('sha256', client_ip() . '|' . secret_salt()), 0, 16); }
 function secret_salt() {
   $f = cfg('data_dir') . '/salt.txt';
