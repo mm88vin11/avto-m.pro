@@ -16,9 +16,24 @@ if ($sec === 'settings') {
     'Ссылки' => [['wb_store_url', 'Магазин на Wildberries', 'Необязательно'], ['ozon_store_url', 'Магазин на Ozon', 'Необязательно'], ['vk_url', 'ВКонтакте', 'Необязательно'], ['tg_url', 'Телеграм-канал', 'Необязательно'], ['max_url', 'MAX', 'Необязательно'], ['mp_tags', 'Метки переходов на Wildberries и Ozon', 'Например: utm_source=avto-m.pro&utm_medium=referral&utm_campaign=site. Добавляются к ссылке, если в ней нет своих меток. По ним в кабинетах WB и Ozon видно продажи с сайта. Пусто — без меток']],
   ];
   if (a_require_post()) {
+    if (($_POST['action'] ?? '') === 'mail_save' && is_owner()) {
+      $m = setting_raw('mail') ?: [];
+      $user = strtolower(trim((string)($_POST['mail_user'] ?? '')));
+      if ($user !== '' && !filter_var($user, FILTER_VALIDATE_EMAIL)) { flash('Проверьте адрес ящика: например, info@avto-m.pro.', 'err'); redirect('/admin/settings#mail'); }
+      $m['user'] = $user; $m['from'] = $user;
+      $m['host'] = trim((string)($_POST['mail_host'] ?? '')) ?: 'mail.hosting.reg.ru';
+      $m['port'] = in_array((int)($_POST['mail_port'] ?? 0), [465, 587], true) ? (int)$_POST['mail_port'] : 0;
+      $m['name'] = trim((string)($_POST['mail_name'] ?? '')) ?: 'Сайт AVTO-M';
+      $pw = (string)($_POST['mail_pass'] ?? '');
+      if ($pw !== '') $m['pass'] = mail_secret_enc($pw);
+      if ($user === '') $m = [];
+      setting_save('mail', $m);
+      flash($user === '' ? 'Почта на домене выключена: письма уходят через хостинг.' : 'Почта сохранена. Нажмите «Проверить почту» — придёт тестовое письмо.');
+      redirect('/admin/settings#mail');
+    }
     if (($_POST['action'] ?? '') === 'test_mail') {
       $e = mail_send(site('notify_emails'), 'Проверка почты сайта AVTO-M', '<p>Если вы читаете это письмо, уведомления о заявках настроены правильно.</p><p>' . h(ru_date(now())) . '</p>');
-      flash($e ? 'Письмо не ушло: ' . h($e) . '. Проверьте SMTP в app/config.php.' : 'Тестовое письмо отправлено на ' . h(site('notify_emails')) . '.', $e ? 'err' : 'ok');
+      flash($e ? 'Письмо не ушло: ' . h($e) . '. Проверьте «Почта на домене» ниже.' : 'Тестовое письмо отправлено на ' . h(site('notify_emails')) . ' — проверьте входящие (и «Спам»).', $e ? 'err' : 'ok');
       redirect('/admin/settings');
     }
     $new = setting_raw('site') ?: [];
@@ -43,8 +58,22 @@ if ($sec === 'settings') {
       </div></section>
     <?php endforeach; ?>
     <section class="a-card"><h2>Кузова для подбора</h2><?= a_field('bodies', 'Список', implode("\n", $s['bodies']), ['type' => 'textarea', 'rows' => 5, 'hint' => 'По одному на строку. Порядок — как в выпадающем списке.']) ?></section>
-    <section class="a-card"><h2>Почта (SMTP)</h2><p>Сервер, логин и пароль почты хранятся в файле <code>app/config.php</code> на хостинге — их не видно из админки. Сейчас: <b><?= cfg('smtp_host') ? h(cfg('smtp_host')) . ', ' . h(cfg('smtp_user')) : 'не настроено — письма уходят через почтовую функцию хостинга' ?></b>.</p></section>
     <div class="a-bar"><button class="a-btn a-btn-primary" type="submit" name="action" value="save">Сохранить</button></div>
+  </form>
+  <?php $mc = mail_conf(); $mm = setting_raw('mail') ?: []; ?>
+  <form method="post" class="a-card" id="mail"><?= csrf_field() ?>
+    <h2>Почта на домене</h2>
+    <p class="a-muted">С этого ящика сайт отправляет заявки. Создайте ящик в панели рег.ру («Почта» → ящик, например <b>info@avto-m.pro</b>) и впишите его адрес и пароль. Сервер рег.ру подставится сам.</p>
+    <p class="a-mail-st a-mail-<?= $mc['host'] ? 'on' : 'off' ?>"><?= a_icon($mc['host'] ? 'check-circle' : 'alert') ?><span><?= $mc['host'] ? 'Работает через ' . h($mc['user'] ?: $mc['host']) . ($mc['src'] === 'config' ? ' (задано в app/config.php — оно главнее этих полей)' : '') : 'Не настроено: письма уходят через хостинг и могут попадать в «Спам»' ?></span></p>
+    <?php if (is_owner()): ?>
+    <div class="a-row2">
+      <?= a_field('mail_user', 'Адрес ящика', $mm['user'] ?? '', ['hint' => 'Например, info@avto-m.pro. Пусто — выключить', 'attrs' => ' type="email" autocomplete="off"']) ?>
+      <?= a_field('mail_pass', 'Пароль ящика', '', ['type' => 'password', 'hint' => !empty($mm['pass']) ? 'Сохранён. Оставьте пустым, чтобы не менять' : 'Пароль от этого ящика', 'attrs' => ' autocomplete="new-password"']) ?>
+      <?= a_field('mail_name', 'Имя отправителя', $mm['name'] ?? 'Сайт AVTO-M') ?>
+      <?= a_field('mail_host', 'Почтовый сервер', $mm['host'] ?? 'mail.hosting.reg.ru', ['hint' => 'Для почты рег.ру — mail.hosting.reg.ru, менять не нужно']) ?>
+    </div>
+    <div class="a-help-btns" style="margin-top:14px"><button class="a-btn a-btn-primary" type="submit" name="action" value="mail_save">Сохранить почту</button><button class="a-btn a-btn-ghost" type="submit" name="action" value="test_mail" formnovalidate><?= a_icon('mail') ?><span>Проверить почту</span></button></div>
+    <?php else: ?><p class="a-muted">Менять почту может владелец.</p><?php endif; ?>
   </form>
   <?php
   a_foot(); return;

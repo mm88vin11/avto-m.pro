@@ -1,15 +1,44 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
+/* ---------- почта на домене (30.11) ----------
+   Адрес ящика и пароль вводятся в админке: «Настройки» → «Почта на домене». Пароль хранится в базе зашифрованным
+   (ключ — файл в папке данных), в форму обратно не выводится. Значения из app/config.php, если заполнены, важнее админки.
+   Сервер по умолчанию — почта рег.ру (mail.hosting.reg.ru): сначала порт 465 с SSL, если не вышло — 587 со STARTTLS */
+function mail_key() { return hash('sha256', 'avtom-mail|' . secret_salt(), true); }
+function mail_secret_enc($plain) {
+  if ($plain === '') return '';
+  if (function_exists('openssl_encrypt')) { $iv = random_bytes(12); $tag = ''; $c = openssl_encrypt($plain, 'aes-256-gcm', mail_key(), OPENSSL_RAW_DATA, $iv, $tag); if ($c !== false) return 'g1:' . base64_encode($iv . $tag . $c); }
+  return 'b0:' . base64_encode($plain);
+}
+function mail_secret_dec($v) {
+  $v = (string)$v;
+  if (strpos($v, 'g1:') === 0 && function_exists('openssl_decrypt')) { $r = base64_decode(substr($v, 3)); $p = openssl_decrypt(substr($r, 28), 'aes-256-gcm', mail_key(), OPENSSL_RAW_DATA, substr($r, 0, 12), substr($r, 12, 16)); return $p === false ? '' : $p; }
+  if (strpos($v, 'b0:') === 0) return (string)base64_decode(substr($v, 3));
+  return '';
+}
+/** Действующие настройки почты: config.php → админка → по умолчанию */
+function mail_conf() {
+  static $c = null; if ($c !== null) return $c;
+  $m = setting_raw('mail') ?: [];
+  $user = cfg('smtp_user') ?: ($m['user'] ?? '');
+  $pass = cfg('smtp_pass') ?: mail_secret_dec($m['pass'] ?? '');
+  $host = cfg('smtp_host') ?: ($m['host'] ?? '') ?: ($user && $pass ? 'mail.hosting.reg.ru' : '');
+  $port = cfg('smtp_host') ? (int)cfg('smtp_port', 465) : (int)($m['port'] ?? 0);
+  $secure = cfg('smtp_host') ? cfg('smtp_secure', 'ssl') : ($port === 587 ? 'tls' : ($port === 465 ? 'ssl' : 'auto'));
+  return $c = ['host' => $host, 'port' => $port, 'secure' => $secure, 'user' => $user, 'pass' => $pass, 'from' => cfg('mail_from') ?: ($m['from'] ?? '') ?: $user, 'name' => cfg('mail_from_name') ?: ($m['name'] ?? '') ?: 'Сайт AVTO-M', 'src' => cfg('smtp_host') ? 'config' : (($m['user'] ?? '') ? 'admin' : '')];
+}
+
 /**
- * Отправка письма через SMTP (настройки в config.php). Без SMTP — через mail() хостинга.
+ * Отправка письма через SMTP (почта на домене). Без SMTP — через mail() хостинга.
  * Возвращает null при успехе или текст ошибки.
  */
 function mail_send($to, $subject, $html, $text = '', $replyTo = '') {
   $to = array_values(array_filter(array_map('trim', is_array($to) ? $to : preg_split('~[,;\s]+~', (string)$to)), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL)));
   if (!$to) return 'Не указан адрес получателя.';
-  $from = cfg('mail_from') ?: (cfg('smtp_user') ?: 'noreply@' . (parse_url(cfg('site_url'), PHP_URL_HOST) ?: 'localhost'));
-  $fromName = cfg('mail_from_name', 'Сайт AVTO-M');
+  $mc = mail_conf();
+  $from = $mc['from'] ?: 'noreply@' . (parse_url(cfg('site_url'), PHP_URL_HOST) ?: 'localhost');
+  $fromName = $mc['name'];
   $text = $text ?: trim(html_entity_decode(strip_tags(str_replace(['<br>', '</p>', '</tr>', '</h2>'], "\n", $html)), ENT_QUOTES, 'UTF-8'));
   $b = 'b' . bin2hex(random_bytes(8));
   $enc = fn($s) => '=?UTF-8?B?' . base64_encode($s) . '?=';
@@ -26,19 +55,32 @@ function mail_send($to, $subject, $html, $text = '', $replyTo = '') {
   $body = "--$b\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($text))
     . "--$b\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($html)) . "--$b--\r\n";
 
-  if (!cfg('smtp_host')) {
+  if (!$mc['host']) {
     $hdr = array_values(array_filter($headers, fn($x) => !preg_match('~^(To|Subject):~', $x)));
     $ok = @mail(implode(', ', $to), $enc($subject), $body, implode("\r\n", $hdr), '-f' . $from);
-    return $ok ? null : 'mail() не отправил письмо — настройте SMTP в config.php.';
+    return $ok ? null : 'хостинг не отправил письмо — укажите ящик и пароль в «Настройки» → «Почта на домене».';
   }
   return smtp_send($from, $to, implode("\r\n", $headers) . "\r\n\r\n" . $body);
 }
 
 function smtp_send($from, array $to, $data) {
-  $host = cfg('smtp_host'); $port = (int)cfg('smtp_port', 465); $secure = cfg('smtp_secure', 'ssl');
+  $mc = mail_conf();
+  // «авто»: сначала 465 с SSL, при неудаче соединения — 587 со STARTTLS (у рег.ру работают оба)
+  $tries = $mc['secure'] === 'auto' ? [[465, 'ssl'], [587, 'tls']] : [[$mc['port'] ?: 465, $mc['secure']]];
+  $last = 'не удалось подключиться';
+  foreach ($tries as [$port, $secure]) {
+    $r = smtp_try($mc, $port, $secure, $from, $to, $data);
+    if ($r === null) return null;
+    $last = $r;
+    if (strpos($r, 'Нет соединения') !== 0) return $r; // соединились, но сервер отказал — другой порт не поможет
+  }
+  return $last;
+}
+function smtp_try($mc, $port, $secure, $from, array $to, $data) {
+  $host = $mc['host'];
   $ctx = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'SNI_enabled' => true]]);
-  $fp = @stream_socket_client(($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $ctx);
-  if (!$fp) return "Нет соединения с SMTP $host:$port ($errstr)";
+  $fp = @stream_socket_client(($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $errno, $errstr, 12, STREAM_CLIENT_CONNECT, $ctx);
+  if (!$fp) return "Нет соединения с почтовым сервером $host:$port ($errstr)";
   stream_set_timeout($fp, 20);
   $read = function () use ($fp) { $r = ''; while (($l = fgets($fp, 1024)) !== false) { $r .= $l; if (isset($l[3]) && $l[3] === ' ') break; } return $r; };
   $cmd = function ($c, $expect) use ($fp, $read) { if ($c !== null) fwrite($fp, $c . "\r\n"); $r = $read(); return in_array((int)substr($r, 0, 3), (array)$expect, true) ? null : trim($r); };
@@ -50,10 +92,10 @@ function smtp_send($from, array $to, $data) {
     if (!stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) return 'SMTP: не удалось включить шифрование';
     if ($e = $cmd($ehlo, 250)) return "SMTP EHLO: $e";
   }
-  if (cfg('smtp_user')) {
+  if ($mc['user']) {
     if ($e = $cmd('AUTH LOGIN', 334)) return "SMTP AUTH: $e";
-    if ($e = $cmd(base64_encode(cfg('smtp_user')), 334)) return "SMTP AUTH: $e";
-    if ($e = $cmd(base64_encode(cfg('smtp_pass')), 235)) return 'SMTP: неверный логин или пароль почты';
+    if ($e = $cmd(base64_encode($mc['user']), 334)) return "SMTP AUTH: $e";
+    if ($e = $cmd(base64_encode($mc['pass']), 235)) return 'неверный адрес ящика или пароль почты';
   }
   if ($e = $cmd("MAIL FROM:<$from>", 250)) return "SMTP MAIL FROM: $e";
   foreach ($to as $rcpt) if ($e = $cmd("RCPT TO:<$rcpt>", [250, 251])) return "SMTP RCPT: $e";

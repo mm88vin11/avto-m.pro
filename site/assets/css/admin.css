@@ -413,3 +413,6 @@ button[name="action"][value="discard"] { display: inline-flex; align-items: cent
 button[name="action"][value="discard"]:hover { background: #e2e7ef !important }
 /* восстановить и вернуть версию — зелёные: это «исправить» */
 button[name="action"][value="restore_product"] { background: #e4f6ec !important; color: var(--go) !important }
+.a-mail-st { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 12px; font-weight: 600 }
+.a-mail-on { background: var(--ok-s); color: #0d5c36 }
+.a-mail-off { background: var(--warn-s); color: var(--warn) }
