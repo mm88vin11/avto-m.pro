@@ -21,7 +21,11 @@ jsonld(['@context' => 'https://schema.org', '@type' => 'Brand', 'name' => $b['na
   <?php if ($items): ?>
   <section class="section">
     <div class="section-head"><h2>Товары <?= h($b['name']) ?></h2></div>
-    <div class="grid"><?php foreach ($items as $p) partial('card', ['p' => $p]); ?></div>
+    <?php $pageSize = 24; $n = count($items); ?>
+    <div class="grid"><?php foreach ($items as $i => $p) partial('card', ['p' => $p, 'more' => $i >= $pageSize]); ?></div>
+    <?php if ($n > $pageSize): ?>
+    <div class="more-row"><button class="btn btn-soft" type="button" data-more="<?= $pageSize ?>">Показать ещё <span data-more-n><?= min($pageSize, $n - $pageSize) ?></span> <small>из <?= $n - $pageSize ?></small></button></div>
+    <?php endif; ?>
   </section>
   <?php endif; ?>
 </div>

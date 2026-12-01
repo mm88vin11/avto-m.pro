@@ -10,4 +10,4 @@
 | **PHP 8**, **SQLite**, расширение **GD** | хостинг | лицензии PHP и SQLite (public domain) |
 | **Яндекс Метрика** (подключается после согласия), **Яндекс Карты** (по кнопке) | внешние сервисы ООО «Яндекс» | условия использования Яндекса |
 
-Инструменты разработки, не входящие в сайт: Python + Pillow (`tools/prepare-assets.py`), Playwright (`tools/qa*.mjs`).
+Инструменты разработки, не входящие в сайт: Python + Pillow (`tools/prepare-assets.py`), Playwright (`tools/qa*.mjs`), openpyxl (`tools/import-ozon.py`), OpenCV (`tools/ozon-photos.py`, `tools/clean-photos.py`), Tesseract OCR (`tools/ozon-ocr.py`, лицензия Apache 2.0).

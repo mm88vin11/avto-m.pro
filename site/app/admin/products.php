@@ -68,13 +68,13 @@ if ($sub === 'export') {
   header('Content-Disposition: attachment; filename="avto-m-tovary-' . date('Y-m-d') . '.csv"');
   $out = fopen('php://output', 'w');
   fwrite($out, "\xEF\xBB\xBF");
-  $head = ['Артикул', 'Название', 'Категория', 'Производитель', 'Оригинальные номера', 'В комплекте', 'Ссылка Wildberries', 'Ссылка Ozon', 'Цена от', 'Наличие', 'На сайте'];
+  $head = ['Артикул', 'Название', 'Категория', 'Производитель', 'Оригинальные номера', 'Аналоги', 'В комплекте', 'Ссылка Wildberries', 'Ссылка Ozon', 'Цена от', 'Наличие', 'На сайте'];
   foreach ($attrs as $at) $head[] = $at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '');
   $head[] = 'Совместимость';
   fputcsv($out, $head, ';');
   $cats = categories_all(false); $brands = brands_all(false);
   foreach (products_all(true) as $p) {
-    $row = [$p['sku'], $p['name'], $cats[$p['category_id']]['name'] ?? '', $brands[$p['brand_id']]['name'] ?? '', $p['oem'], $p['kit'], $p['wb_url'], $p['ozon_url'], $p['price_from'], stock_label($p['stock']), $p['published'] ? 'да' : 'нет'];
+    $row = [$p['sku'], $p['name'], $cats[$p['category_id']]['name'] ?? '', $brands[$p['brand_id']]['name'] ?? '', $p['oem'], $p['analogs'] ?? '', $p['kit'], $p['wb_url'], $p['ozon_url'], $p['price_from'], stock_label($p['stock']), $p['published'] ? 'да' : 'нет'];
     foreach ($attrs as $at) $row[] = isset($p['attrs'][$at['code']]) ? (is_numeric($p['attrs'][$at['code']]) ? fmt_num($p['attrs'][$at['code']]) : $p['attrs'][$at['code']]) : '';
     $row[] = implode('; ', array_map(fn($c) => trim($c['make_name'] . ' ' . $c['model_name'] . ' ' . years_label($c['year_from'], $c['year_to']) . ' ' . implode('/', $c['bodies']) . ' ' . implode('/', $c['engines'])), $p['compat']));
     fputcsv($out, $row, ';');
@@ -102,7 +102,7 @@ if ($sub === 'import') {
         if (!$sku) { $errs[] = 'Строка ' . ($n + 2) . ': нет артикула'; continue; }
         $id = q_val('SELECT id FROM products WHERE sku = ?', [$sku]);
         $d = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['sku' => $sku, 'name' => '', 'category_id' => null, 'attrs' => [], 'photos' => [], 'compat' => [], 'published' => 0, 'stock' => 'request'];
-        $map = ['name' => ['название', 'наименование'], 'oem' => ['оригинальные номера', 'оем', 'oem'], 'kit' => ['в комплекте'], 'wb_url' => ['ссылка wildberries', 'ссылка wb', 'cсылка wb', 'wb'], 'ozon_url' => ['ссылка ozon', 'ozon'], 'price_from' => ['цена от', 'цена']];
+        $map = ['name' => ['название', 'наименование'], 'oem' => ['оригинальные номера', 'оем', 'oem'], 'analogs' => ['аналоги', 'номер производителя и аналоги'], 'kit' => ['в комплекте'], 'wb_url' => ['ссылка wildberries', 'ссылка wb', 'cсылка wb', 'wb'], 'ozon_url' => ['ссылка ozon', 'ozon'], 'price_from' => ['цена от', 'цена']];
         foreach ($map as $k => $names) { $v = $col($row, $names); if ($v !== null && $v !== '') $d[$k] = in_array($k, ['wb_url', 'ozon_url'], true) ? mp_clean($v) : $v; }
         $cv = $col($row, ['категория']); if ($cv) { $cid = q_val('SELECT id FROM categories WHERE name = ? COLLATE NOCASE', [$cv]); if ($cid) $d['category_id'] = $cid; }
         $bv = $col($row, ['производитель', 'бренд']); if ($bv) { $bid = q_val('SELECT id FROM brands WHERE name = ? COLLATE NOCASE', [$bv]); if ($bid) $d['brand_id'] = $bid; }
@@ -141,7 +141,7 @@ if ($sub === 'import') {
     <div class="a-card">
       <h2>Какие столбцы понимает</h2>
       <p>Первая строка — заголовки. Обязателен только «Артикул».</p>
-      <ul class="a-mini"><li>Артикул, Название, Категория, Производитель</li><li>Оригинальные номера, В комплекте</li><li>Ссылка Wildberries, Ссылка Ozon, Цена от, Наличие</li><?php foreach (attributes_all() as $at): ?><li><?= h($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')) ?></li><?php endforeach; ?></ul>
+      <ul class="a-mini"><li>Артикул, Название, Категория, Производитель</li><li>Оригинальные номера, Аналоги, В комплекте</li><li>Ссылка Wildberries, Ссылка Ozon, Цена от, Наличие</li><?php foreach (attributes_all() as $at): ?><li><?= h($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')) ?></li><?php endforeach; ?></ul>
       <p class="a-hint">Удобно начать с выгрузки: <a href="/admin/products/export">скачайте текущую таблицу</a>, поправьте и загрузите обратно. Совместимость с автомобилями правится в карточке товара.</p>
     </div>
   </div>
@@ -201,7 +201,7 @@ if (a_require_post()) {
   // данные формы → массив черновика
   $P = $_POST;
   $d = [];
-  foreach (['name', 'slug', 'sku', 'short', 'description', 'oem', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc'] as $f) $d[$f] = trim((string)($P[$f] ?? ''));
+  foreach (['name', 'slug', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc'] as $f) $d[$f] = trim((string)($P[$f] ?? ''));
   $d['wb_url'] = mp_clean($d['wb_url']); $d['ozon_url'] = mp_clean($d['ozon_url']);
   $d['price_from'] = preg_replace('~\D~', '', $d['price_from']);
   $d['category_id'] = (int)($P['category_id'] ?? 0);
@@ -239,7 +239,7 @@ if (a_require_post()) {
   $row = $id ? q_one('SELECT * FROM products WHERE id = ?', [$id]) : null;
   $data = $d;
 } else {
-  $data = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['name' => '', 'slug' => '', 'sku' => '', 'category_id' => (int)($_GET['cat'] ?? 0), 'brand_id' => 0, 'short' => '', 'description' => '', 'oem' => '', 'kit' => '', 'wb_url' => '', 'ozon_url' => '', 'price_from' => '', 'stock' => 'request', 'badge' => '', 'sort' => 1000, 'seo_title' => '', 'seo_desc' => '', 'published' => 1, 'attrs' => [], 'photos' => [], 'compat' => []];
+  $data = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['name' => '', 'slug' => '', 'sku' => '', 'category_id' => (int)($_GET['cat'] ?? 0), 'brand_id' => 0, 'short' => '', 'description' => '', 'oem' => '', 'analogs' => '', 'kit' => '', 'wb_url' => '', 'ozon_url' => '', 'price_from' => '', 'stock' => 'request', 'badge' => '', 'sort' => 1000, 'seo_title' => '', 'seo_desc' => '', 'published' => 1, 'attrs' => [], 'photos' => [], 'compat' => []];
 }
 $dInfo = $id ? draft_info('product', $id) : null;
 $cats = categories_all(false);
@@ -282,6 +282,7 @@ a_head($title, '/products');
           <?= a_field('oem', 'Оригинальные номера', $data['oem'], ['type' => 'textarea', 'rows' => 3, 'optional' => true, 'hint' => 'Через запятую. По ним работает поиск.']) ?>
           <?= a_field('kit', 'В комплекте', $data['kit'], ['optional' => true, 'placeholder' => '2 шт.']) ?>
         </div>
+        <?= a_field('analogs', 'Номер производителя и аналоги', $data['analogs'] ?? '', ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'hint' => 'Номера этой детали в каталогах других производителей, через точку с запятой. Поиск находит товар и по ним.']) ?>
       </section>
 
       <section class="a-card a-step" id="photos">

@@ -1,0 +1,475 @@
+{
+ "11-10262-HB": {
+  "length": 484,
+  "stroke": 185,
+  "force": 530,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "11-10488-SD": {
+  "length": 280,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "11-10375-UN": {
+  "force": 420,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "BSG30-980-005-SD": {
+  "length": 280,
+  "force": 530,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "11-10333-RN": {
+  "stroke": 184,
+  "force": 370,
+  "body_d": 18,
+  "rod_d": 8
+ },
+ "11-10337-NT31": {
+  "stroke": 200,
+  "force": 560
+ },
+ "11-10336-RD": {
+  "stroke": 130,
+  "force": 615
+ },
+ "11-10491-XTR30": {
+  "stroke": 204,
+  "force": 410
+ },
+ "11-10363-М3ВК": {
+  "stroke": 74,
+  "force": 425
+ },
+ "11-10379-FFU": {
+  "stroke": 200,
+  "force": 500,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "BSG30-980-004-HB": {
+  "length": 484,
+  "stroke": 185,
+  "force": 530,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "11-10290-M6SD": {
+  "length": 287
+ },
+ "11-10350-OAHSD": {
+  "length": 265
+ },
+ "11-10491-NT30": {
+  "stroke": 204,
+  "force": 410
+ },
+ "11-10484-KCSW": {
+  "length": 388,
+  "stroke": 137,
+  "force": 800
+ },
+ "11-10331-KCHB": {
+  "length": 404,
+  "stroke": 154,
+  "force": 490
+ },
+ "11-40343-FFIII": {
+  "length": 600,
+  "stroke": 239,
+  "force": 385,
+  "body_d": 18,
+  "rod_d": 8
+ },
+ "11-10965-ABFF1": {
+  "stroke": 115,
+  "force": 700,
+  "length": 455
+ },
+ "11-30247-RNS": {
+  "length": 597,
+  "stroke": 204,
+  "force": 515,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "11-20873-OAG": {
+  "length": 537,
+  "stroke": 205,
+  "force": 430
+ },
+ "11-40412-KSIV": {
+  "length": 546,
+  "stroke": 180,
+  "force": 600
+ },
+ "11-30258-RMUN": {
+  "length": 546,
+  "stroke": 214,
+  "force": 455
+ },
+ "11-40426-RMS": {
+  "length": 345,
+  "force": 350
+ },
+ "11-30620-SOH": {
+  "length": 492,
+  "stroke": 184,
+  "force": 565
+ },
+ "11-40326-SFII": {
+  "length": 492
+ },
+ "11-10649-CCOA": {
+  "length": 512,
+  "stroke": 199,
+  "force": 470
+ },
+ "11-10529-SOA7": {
+  "length": 500,
+  "stroke": 171,
+  "force": 560
+ },
+ "11-10424-BM5": {
+  "length": 365,
+  "stroke": 145,
+  "force": 410
+ },
+ "11-10294-BM3": {
+  "length": 369,
+  "force": 320,
+  "body_d": 18,
+  "rod_d": 8
+ },
+ "11-10330-LGS": {
+  "length": 314,
+  "stroke": 92,
+  "force": 485
+ },
+ "11-10355-VTI": {
+  "length": 521,
+  "stroke": 199,
+  "force": 475
+ },
+ "11-40120-VPBY": {
+  "length": 514,
+  "stroke": 215,
+  "force": 500
+ },
+ "11-20732-NPRH": {
+  "length": 527,
+  "stroke": 176,
+  "force": 575
+ },
+ "11-20731-PSED": {
+  "length": 268,
+  "stroke": 79,
+  "force": 510
+ },
+ "11-40328-SKY": {
+  "length": 525
+ },
+ "11-20719-PPS": {
+  "length": 274,
+  "stroke": 80,
+  "force": 730
+ },
+ "11-20818-OAU": {
+  "length": 571,
+  "stroke": 209,
+  "force": 520
+ },
+ "11-20845-OOS": {
+  "length": 439,
+  "stroke": 158,
+  "force": 370
+ },
+ "11-10544-AQ5": {
+  "length": 500,
+  "stroke": 193,
+  "force": 500
+ },
+ "11-10220-AC4": {
+  "length": 404,
+  "stroke": 161,
+  "force": 390
+ },
+ "11-10231-A100U": {
+  "length": 647,
+  "stroke": 270,
+  "force": 450
+ },
+ "11-40331-KSI": {
+  "length": 361
+ },
+ "11-20849-OVBU": {
+  "length": 567,
+  "stroke": 193,
+  "force": 540
+ },
+ "11-10215-A8B3": {
+  "length": 275,
+  "stroke": 90
+ },
+ "11-10260-A8B4": {
+  "length": 280,
+  "stroke": 90
+ },
+ "11-10976-FM3L": {
+  "stroke": 187
+ },
+ "11-10422-BME46": {
+  "length": 349,
+  "stroke": 101,
+  "force": 320,
+  "rod_d": 8
+ },
+ "11-10306-AA6U": {
+  "length": 500,
+  "stroke": 195,
+  "body_d": 22,
+  "rod_d": 10
+ },
+ "11-10340-AA6S": {
+  "length": 298,
+  "stroke": 95,
+  "force": 650,
+  "body_d": 19,
+  "rod_d": 8
+ },
+ "11-40341-HM": {
+  "length": 570
+ },
+ "11-10244-AA4U": {
+  "length": 500,
+  "stroke": 199,
+  "force": 530
+ },
+ "11-20931-PGU": {
+  "length": 557,
+  "stroke": 205,
+  "force": 550
+ },
+ "11-20930-PGS": {
+  "length": 491,
+  "stroke": 190,
+  "force": 230
+ },
+ "11-20888-OMA": {
+  "length": 539,
+  "stroke": 177,
+  "force": 520
+ },
+ "11-30635-SOUN": {
+  "length": 403,
+  "stroke": 153,
+  "force": 580
+ },
+ "11-30282-RMIH": {
+  "length": 439,
+  "stroke": 159,
+  "force": 480
+ },
+ "11-20737-NANH": {
+  "length": 539,
+  "stroke": 187,
+  "force": 385
+ },
+ "11-10466-CC3": {
+  "length": 445,
+  "stroke": 159,
+  "force": 420
+ },
+ "11-10481-TYAH": {
+  "length": 430
+ },
+ "11-20516-MBAC": {
+  "length": 540,
+  "stroke": 210,
+  "force": 400
+ },
+ "11-10469-CC4": {
+  "length": 547,
+  "stroke": 159
+ },
+ "11-40229-VOLS": {
+  "length": 465,
+  "stroke": 189,
+  "force": 335
+ },
+ "11-20819-OAFH": {
+  "length": 591,
+  "stroke": 237,
+  "force": 350
+ },
+ "11-20871-OCC": {
+  "length": 472,
+  "stroke": 191,
+  "force": 370
+ },
+ "11-20817-OAGH": {
+  "length": 537,
+  "stroke": 205,
+  "force": 430
+ },
+ "11-40410-TAZE": {
+  "length": 378,
+  "stroke": 138,
+  "force": 520,
+  "rod_d": 8
+ },
+ "11-10249-AA3H": {
+  "length": 475,
+  "stroke": 170,
+  "force": 490
+ },
+ "11-10429-BME32": {
+  "length": 257,
+  "stroke": 97,
+  "force": 490
+ },
+ "11-10351-AQ7": {
+  "length": 498,
+  "stroke": 191,
+  "force": 560
+ },
+ "11-10405-PE07": {
+  "length": 507,
+  "stroke": 203,
+  "force": 335
+ },
+ "11-10367-KSG": {
+  "stroke": 225,
+  "force": 560
+ },
+ "11-10271-VPB6": {
+  "length": 375,
+  "stroke": 145,
+  "force": 390,
+  "body_d": 18,
+  "rod_d": 8
+ },
+ "11-10289-VPV6": {
+  "stroke": 173,
+  "body_d": 19
+ },
+ "11-10343-BME2": {
+  "length": 240
+ },
+ "11-20857-OZA": {
+  "stroke": 193,
+  "force": 590
+ },
+ "11-10473-TCH": {
+  "length": 467,
+  "stroke": 164,
+  "force": 370
+ },
+ "11-10378-HC8": {
+  "length": 640,
+  "stroke": 248,
+  "force": 465
+ },
+ "11-40247-VS60": {
+  "length": 272,
+  "stroke": 78,
+  "force": 420
+ },
+ "11-10462-MOII": {
+  "length": 492,
+  "stroke": 190,
+  "force": 420
+ },
+ "11-40378-COJ3": {
+  "length": 442,
+  "stroke": 132,
+  "force": 625
+ },
+ "11-10348-OZB": {
+  "length": 506,
+  "stroke": 197,
+  "force": 610
+ },
+ "11-50813-KSOR": {
+  "length": 545,
+  "stroke": 196,
+  "force": 620
+ },
+ "11-10460-CHR": {
+  "length": 298,
+  "stroke": 94,
+  "force": 430
+ },
+ "11-10523-HSF": {
+  "length": 452,
+  "stroke": 170,
+  "force": 660
+ },
+ "11-10277-HSFI": {
+  "length": 435,
+  "stroke": 158,
+  "force": 100,
+  "body_d": 18
+ },
+ "11-20745-NPR": {
+  "length": 521,
+  "stroke": 171,
+  "force": 730
+ },
+ "11-10286-VTU": {
+  "length": 317,
+  "stroke": 65,
+  "force": 550,
+  "body_d": 18
+ },
+ "11-10538-JCH": {
+  "length": 450,
+  "stroke": 185,
+  "force": 155,
+  "body_d": 18
+ },
+ "11-10387-HI20": {
+  "length": 421,
+  "stroke": 151,
+  "force": 450
+ },
+ "11-10482-SSK": {
+  "length": 531,
+  "stroke": 192,
+  "force": 620,
+  "body_d": 18
+ },
+ "11-40112-VPS": {
+  "length": 279,
+  "stroke": 95,
+  "force": 490
+ },
+ "11-10547-RTR": {
+  "length": 905,
+  "stroke": 315,
+  "force": 730,
+  "body_d": 22
+ },
+ "11-40405-PES": {
+  "length": 476
+ },
+ "11-10548-CHPT": {
+  "length": 585
+ },
+ "11-10263-HCR": {
+  "length": 540,
+  "stroke": 130,
+  "force": 170
+ },
+ "11-10426-BEK2": {
+  "length": 333
+ },
+ "11-10398-CC5": {
+  "length": 494,
+  "stroke": 175,
+  "force": 570
+ }
+}

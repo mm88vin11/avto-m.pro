@@ -23,7 +23,7 @@ $title = $b ? trim(preg_replace('~\s{2,}~u', ' ', str_ireplace($b['name'], '', $
 $badge = $p['badge'] ? mb_strtolower($p['badge']) : '';
 $bc = $badge === '' ? '' : (str_contains($badge, 'нов') ? ' b-new' : (str_contains($badge, 'акци') ? ' b-sale' : (str_contains($badge, 'хит') ? ' b-hit' : '')));
 ?>
-<article class="pc<?= $view === 'list' ? ' pc-row' : '' ?>" data-product="<?= (int)$p['id'] ?>">
+<article class="pc<?= $view === 'list' ? ' pc-row' : '' ?><?= !empty($more) ? ' is-more' : '' ?>" data-product="<?= (int)$p['id'] ?>">
   <a class="pc-img" href="<?= h($url) ?>" tabindex="-1" aria-hidden="true">
     <?= picture($ph, $p['name'], $view === 'list' ? '200px' : '(max-width: 599px) 46vw, (max-width: 1099px) 30vw, 240px', !empty($eager)) ?>
     <?php if ($p['badge']): ?><span class="pc-badge<?= $bc ?>"><?= h($p['badge']) ?></span><?php endif; ?>

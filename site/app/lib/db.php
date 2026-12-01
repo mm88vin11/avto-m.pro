@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 6;
+const DB_SCHEMA_VERSION = 7;
 
 function db() {
   static $pdo = null;
@@ -24,6 +24,22 @@ function db() {
     } else {
       if ($v < 4) seed_upgrade_2611(); // графика заказчика от 26.11: баннеры, чистые картинки плиток
       if ($v < 5) seed_upgrade_2811(); // короче тексты главной, баннер раз в 3 секунды
+    }
+    if ($v < 7) {
+      // v7: ассортимент из выгрузки Ozon (упоры Stellox и BSG) — добавляется и в новую, и в уже работающую базу
+      require_once APP_DIR . '/seed/ozon.php';
+      $pdo->beginTransaction();
+      try { seed_ozon($pdo); $pdo->commit(); }
+      catch (Throwable $e) { $pdo->rollBack(); $pdo->exec('PRAGMA user_version = ' . max(1, $v)); throw $e; }
+    }
+  }
+  // фото начального наполнения догружаются порциями (см. seed/ozon.php)
+  static $photosChecked = false;
+  if (!$photosChecked) {
+    $photosChecked = true;
+    if ($pdo->query("SELECT 1 FROM settings WHERE key = 'seed.photos_pending'")->fetchColumn()) {
+      require_once APP_DIR . '/seed/ozon.php';
+      ozon_photos_step($pdo);
     }
   }
   return $pdo;
@@ -106,6 +122,11 @@ SQL);
     // v6: у категорий нет обложек-фото с открытым багажником и капотом — в шапке категории теперь сама деталь на прозрачном фоне.
     // Снимаем только обложки из первоначального наполнения; свою обложку из админки владелец может поставить снова
     $pdo->exec("UPDATE categories SET cover_id = NULL WHERE cover_id IN (SELECT id FROM photos WHERE orig_name IN ('cover-tailgate.jpg', 'cover-hood.jpg', 'cover-tanks.jpg', 'cover-brackets.jpg', 'photo-hood.jpg', 'photo-side-hood.jpg'))");
+  }
+  if ($from < 7) {
+    // v7: номер производителя и аналоги у товара
+    $cols = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
+    if (!in_array('analogs', $cols, true)) $pdo->exec('ALTER TABLE products ADD COLUMN analogs TEXT');
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

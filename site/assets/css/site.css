@@ -741,6 +741,9 @@ a.ccard:hover { transform: translateY(-3px); box-shadow: var(--sh-2); color: var
 /* ---------- плавный переход между страницами ---------- */
 
 /* ---------- товары ---------- */
+.grid > .pc.is-more { display: none; }
+.more-row { display: flex; justify-content: center; margin-top: 22px; }
+.more-row small { opacity: .7; font-weight: 500; }
 
 /* ---------- подвал ---------- */
 

@@ -19,6 +19,7 @@ meta('body_class', 'page-product');
 $attrs = [];
 foreach (attributes_all() as $a) if (isset($p['attrs'][$a['code']])) $attrs[] = [$a['name'], attr_value($a, $p['attrs'][$a['code']])];
 $oems = list_split($p['oem']);
+$analogs = list_split($p['analogs'] ?? '');
 $showBodies = (bool)array_filter($p['compat'], fn($c) => $c['bodies']);
 $showEngines = (bool)array_filter($p['compat'], fn($c) => $c['engines']);
 $byMake = [];
@@ -96,7 +97,7 @@ jsonld($ld);
         <div class="mp-row mp-row-lg"><?= mp_buttons($p, 'btn-lg') ?></div>
         <p class="buy-note"><?= icon('info') ?>Откроется карточка этой детали. Оплата и доставка — по правилам площадки.</p>
       <?php else: ?>
-        <div class="note"><?= icon('info') ?><div>Деталь скоро появится на маркетплейсах. Пока можно оставить заявку — уточним наличие и перезвоним.</div></div>
+        <div class="note"><?= icon('info') ?><div>Оставьте заявку — уточним наличие, проверим совместимость и перезвоним. Если удобнее купить на маркетплейсе, пришлём ссылку.</div></div>
       <?php endif; ?>
       <div class="buy-btns">
         <button class="btn <?= $hasMp ? 'btn-soft' : 'btn-primary' ?> btn-lg" type="button" data-lead="availability" data-product-id="<?= (int)$p['id'] ?>" data-title="Уточнить наличие"><?= icon('chat') ?>Уточнить наличие</button>
@@ -152,6 +153,12 @@ jsonld($ld);
           <h3 class="oem-h">Оригинальные номера</h3>
           <ul class="oems">
             <?php foreach ($oems as $o): ?><li><button type="button" class="oem" data-copy="<?= h($o) ?>" title="Скопировать"><?= h($o) ?><?= icon('copy') ?></button></li><?php endforeach; ?>
+          </ul>
+        <?php endif; ?>
+        <?php if ($analogs): ?>
+          <h3 class="oem-h">Номер производителя и аналоги</h3>
+          <ul class="oems">
+            <?php foreach ($analogs as $o): ?><li><button type="button" class="oem" data-copy="<?= h($o) ?>" title="Скопировать"><?= h($o) ?><?= icon('copy') ?></button></li><?php endforeach; ?>
           </ul>
         <?php endif; ?>
       </section>

@@ -37,6 +37,17 @@
     var b = e.target.closest('[data-cookie]');
     if (b) { setConsent(b.getAttribute('data-cookie')); cookieHide(); if (consent === 'all') metrika(); }
     if (e.target.closest('[data-cookie-settings]')) cookieShow();
+    var more = e.target.closest('[data-more]');
+    if (more) {
+      // «Показать ещё»: открываем следующую порцию карточек каталога, фокус — на первую новую
+      var grid = more.parentNode.previousElementSibling;
+      var rest = grid ? $$('.pc.is-more', grid) : [], step = +more.getAttribute('data-more') || 24;
+      rest.slice(0, step).forEach(function (el) { el.classList.remove('is-more'); el.classList.add('is-in'); });
+      var first = rest[0] && $('.pc-title a', rest[0]); if (first) first.focus({ preventScroll: true });
+      var left = rest.length - step;
+      if (left > 0) { $('[data-more-n]', more).textContent = Math.min(step, left); $('small', more).textContent = 'из ' + left; }
+      else more.parentNode.hidden = true;
+    }
     var g = e.target.closest('[data-goal]');
     if (g) goal(g.getAttribute('data-goal'), g.getAttribute('data-mp') ? { mp: g.getAttribute('data-mp') } : null);
   });

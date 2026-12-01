@@ -1,4 +1,5 @@
 <?php
+$pageSize = 24;   // сколько карточек показывать сразу; остальные — по кнопке «Показать ещё»
 $cat = $cat ?? null;
 $f = filters_from_query();
 $r = catalog_query($cat['id'] ?? null, $f);
@@ -13,7 +14,7 @@ if ($cat) {
   meta('desc', $cat['seo_desc'] ?: md_plain($cat['intro'] . ' ' . $cat['description'], 160));
 } else {
   meta('title', 'Каталог автозапчастей с подбором по автомобилю | AVTO-M');
-  meta('desc', 'Газовые упоры багажника и расширительные бачки: подбор по марке, модели, году, кузову и двигателю. Покупка на Wildberries и Ozon или по заявке.');
+  meta('desc', 'Газовые упоры багажника и капота, расширительные бачки, ручки дверей: подбор по марке, модели, году, кузову и двигателю. Покупка на Wildberries и Ozon или по заявке.');
 }
 if ($car) meta('title', 'Запчасти для ' . trim($car['make_name'] . ' ' . $car['model_name']) . ($cat ? ' — ' . mb_strtolower($cat['name']) : '') . ' | AVTO-M');
 meta('canonical', $base);
@@ -133,8 +134,11 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
 
       <?php if ($items): ?>
         <div class="grid<?= $f['view'] === 'list' ? ' grid-list' : '' ?>">
-          <?php foreach ($items as $i => $p) partial('card', ['p' => $p, 'view' => $f['view'], 'eager' => $i < 2]); ?>
+          <?php foreach ($items as $i => $p) partial('card', ['p' => $p, 'view' => $f['view'], 'eager' => $i < 2, 'more' => $i >= $pageSize]); ?>
         </div>
+        <?php if ($n > $pageSize): ?>
+        <div class="more-row"><button class="btn btn-soft" type="button" data-more="<?= $pageSize ?>">Показать ещё <span data-more-n><?= min($pageSize, $n - $pageSize) ?></span> <small>из <?= $n - $pageSize ?></small></button></div>
+        <?php endif; ?>
       <?php else: ?>
         <div class="empty panel">
           <div class="empty-ic" aria-hidden="true"><?= icon('search') ?></div>

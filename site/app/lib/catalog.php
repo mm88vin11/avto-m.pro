@@ -89,7 +89,7 @@ function product_by_slug($slug) {
 
 /** Товар в виде для витрины из данных черновика (предпросмотр) */
 function product_from_draft($p, $d) {
-  foreach (['name', 'sku', 'short', 'description', 'oem', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
+  foreach (['name', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
   if (isset($d['category_id'])) $p['category_id'] = $d['category_id'];
   if (isset($d['brand_id'])) $p['brand_id'] = $d['brand_id'];
   if (isset($d['attrs'])) {
