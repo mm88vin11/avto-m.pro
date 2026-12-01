@@ -35,21 +35,12 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
 ?>
 <div class="wrap" id="catalog-root" data-catalog>
   <?= breadcrumbs($crumbs) ?>
-  <?php $cover = $cat && !empty($cat['cover_id']) ? photo_row($cat['cover_id']) : null; $art = !$cover && $cat && !empty($cat['photo_id']) ? photo_row($cat['photo_id']) : null;
-  $isBanner = $cover && (int)$cover['h'] > 0 && $cover['w'] / $cover['h'] >= 1.8; ?>
-  <?php if ($isBanner): // 01.12: раздел с баннером заказчика — как главная: слева меню, справа крупный баннер; заголовок — для поиска и диктора ?>
-  <h1 class="sr"><?= h($h1) ?></h1><?php if ($cat['intro']): ?><p class="sr"><?= h($cat['intro']) ?></p><?php endif; ?>
-  <div class="hm cat-hm">
-    <?php partial('side', ['cats' => categories_visible(), 'c' => content('home'), 's' => site(), 'current' => $cat['slug'], 'compact' => true]); ?>
-    <div class="hm-main"><a class="bnr-view cat-bnr" href="#cat-list" aria-label="<?= h($cat['name']) ?> — к товарам"><img src="<?= h(img_url($cover, 1400)) ?>" srcset="<?= h(img_srcset($cover)) ?>" sizes="(max-width: 999px) calc(100vw - 32px), 960px" width="<?= (int)$cover['w'] ?>" height="<?= (int)$cover['h'] ?>" alt="<?= h($cat['name']) ?>" fetchpriority="high"></a></div>
-  </div>
-  <?php else: ?>
+  <?php $cover = $cat && !empty($cat['cover_id']) ? photo_row($cat['cover_id']) : null; $art = !$cover && $cat && !empty($cat['photo_id']) ? photo_row($cat['photo_id']) : null; ?>
   <div class="cat-head<?= $cover || $art ? ' has-pic' : '' ?>">
     <div><h1><?= h($h1) ?></h1><?php if ($cat && $cat['intro']): ?><p class="lead"><?= h($cat['intro']) ?></p><?php endif; ?></div>
     <?php if ($cover): ?><div class="cat-head-pic"><img src="<?= h(img_url($cover, 800)) ?>" srcset="<?= h(img_srcset($cover)) ?>" sizes="380px" alt="" fetchpriority="high"></div>
     <?php elseif ($art): ?><div class="cat-head-pic is-art"><img src="<?= h(img_url($art, 800)) ?>" srcset="<?= h(img_srcset($art)) ?>" sizes="380px" alt="" fetchpriority="high"></div><?php endif; ?>
   </div>
-  <?php endif; ?>
 
   <?php if (!$cat && ($cats = categories_visible())): ?>
   <nav class="chips-nav" aria-label="Категории">
@@ -114,7 +105,7 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
     </aside>
     <div class="filters-backdrop" data-close-filters hidden></div>
 
-    <section class="results" id="cat-list" aria-live="polite" aria-busy="false" data-results>
+    <section class="results" aria-live="polite" aria-busy="false" data-results>
       <div class="toolbar">
         <button class="btn btn-soft filters-open" type="button" data-open-filters><?= icon('filter') ?><span>Фильтры</span><?php if ($activeCount): ?><b class="badge"><?= $activeCount ?></b><?php endif; ?></button>
         <p class="found"><?= $n ? 'Найдено ' . $n . ' ' . plural($n, 'товар', 'товара', 'товаров') : 'Ничего не нашли' ?></p>

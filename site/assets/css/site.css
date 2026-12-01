@@ -1646,11 +1646,3 @@ h1, h2, h3 { hyphens: manual; }
 .sbar.drag i { cursor: grabbing }
 @media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .sbar { display: none } }
 .ms-card-img:empty { background: radial-gradient(120% 120% at 70% 15%, #fff 0%, #eef4ff 60%, #e2ebff 100%) url(../img/mark-am.webp) center / 56% no-repeat; box-shadow: inset 0 0 0 1px #e6edf8; opacity: 1 }
-
-/* 01.12 · раздел с баннером заказчика: как главная — слева меню, справа крупный баннер (вся картинка — ссылка к товарам) */
-.cat-hm { margin: 4px 0 22px; }
-.cat-bnr { display: block; aspect-ratio: 2 / 1; -webkit-tap-highlight-color: transparent; }
-.cat-bnr img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform var(--dur-section) var(--ease); }
-@media (hover: hover) { .cat-bnr:hover img { transform: scale(1.015); } }
-.sb-cat a[aria-current="page"] { background: var(--primary-soft); color: var(--navy-t); }
-.sb-cat a[aria-current="page"] .i { color: var(--primary); }

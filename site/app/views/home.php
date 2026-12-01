@@ -33,7 +33,28 @@ $tile = function ($tag, $attrs, $title, $sub, $pic) {
 $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? 'is-cut' : 'is-photo') . '" src="' . h(img_url($ph, $w)) . '" srcset="' . h(img_url($ph, 400)) . ' 400w, ' . h(img_url($ph, 800)) . ' 800w" sizes="(max-width: 599px) 45vw, 200px" alt="" loading="lazy" decoding="async">' : '';
 ?>
 <div class="wrap hm">
-  <?php partial('side', ['cats' => $cats, 'c' => $c, 's' => $s, 'blkOn' => $blkOn]); ?>
+  <aside class="hm-side" aria-label="Каталог и помощь">
+    <nav class="sb-cat" aria-label="Каталог продукции">
+      <ul>
+        <?php foreach ($cats as $cat): ?><li><a href="/catalog/<?= h($cat['slug']) ?>"><span><?= h($cat['name']) ?></span><small><?= (int)$cat['cnt'] ?></small><?= icon('chevron-r') ?></a></li><?php endforeach; ?>
+        <li><a href="/podbor"><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a></li>
+        <li><a href="/catalog"><span>Весь каталог</span><?= icon('chevron-r') ?></a></li>
+      </ul>
+    </nav>
+    <?php if (!empty($blkOn['advantages'])): ?>
+    <section class="sb-adv" aria-labelledby="sb-adv-t">
+      <h2 class="sb-h" id="sb-adv-t">Преимущества</h2>
+      <ul><?php foreach ($c['advantages']['items'] as $a): ?><li><span class="sb-adv-ic"><?= icon3d($a['icon'] ?? 'check', 44) ?></span><span><b><?= h($a['title']) ?></b><small><?= h($a['text']) ?></small></span></li><?php endforeach; ?></ul>
+    </section>
+    <?php endif; ?>
+    <section class="sb-help" aria-labelledby="sb-help-t">
+      <img class="sb-help-art" src="<?= h(site_img('ui-support')) ?>" alt="" width="84" height="84" loading="lazy">
+      <h2 id="sb-help-t">Есть вопросы?</h2>
+      <p><?= h($c['help']['text']) ?></p>
+      <a class="sb-help-phone" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click"><?= h($s['phone']) ?></a>
+      <button class="btn btn-white" type="button" data-lead="question" data-title="Задать вопрос">Связаться с нами<?= icon('chevron-r') ?></button>
+    </section>
+  </aside>
 
   <div class="hm-main">
   <?php if ($slides): $n = count($slides); $allBanners = !array_filter($slides, fn($x) => empty($x['banner_id'])); ?>

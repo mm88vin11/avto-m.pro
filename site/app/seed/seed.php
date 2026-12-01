@@ -145,7 +145,6 @@ function seed_all(PDO $pdo) {
   /* --- главная: картинки баннера и блоков --- */
   $home = content_defaults('home');
   $home['slides'] = seed_banner_slides($photo);
-  seed_banner_covers($home['slides'], $pdo); // 01.12: синие баннеры заказчика — обложки своих разделов
   $home['cards']['params_img'] = $photo('tile-params');
   $home['cards']['lead_img'] = $photo('tile-lead');
   // плитка «Подбор по автомобилю» — 3D-машина из «Картинок сайта»; фото машины с открытым багажником не ставим
@@ -154,28 +153,6 @@ function seed_all(PDO $pdo) {
   $pdo->prepare('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')->execute(['content.popup', json_encode($pop, JSON_UNESCAPED_UNICODE), $t]);
   if ($tanksCover) $pdo->prepare('UPDATE categories SET cover_id = ? WHERE slug = ?')->execute([$tanksCover, 'rasshiritelnye-bachki']);
   $pdo->prepare('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')->execute(['content.home', json_encode($home, JSON_UNESCAPED_UNICODE), $t]);
-}
-
-/** Обложка раздела — его баннер с главной («Газовые упоры», «Расширительные бачки»). Свою обложку из админки не трогаем. */
-function seed_banner_covers(array $slides, PDO $pdo) {
-  foreach ($slides as $s) {
-    if (empty($s['banner_id']) || !preg_match('~^/catalog/([a-z0-9-]+)$~', (string)($s['url'] ?? ''), $m)) continue;
-    $pdo->prepare('UPDATE categories SET cover_id = ? WHERE slug = ? AND cover_id IS NULL')->execute([(int)$s['banner_id'], $m[1]]);
-  }
-}
-
-/** Обновление работающего сайта (01.12): баннеры-обложки разделов. Берём баннеры из карусели главной; если их там нет — из стартовой графики. */
-function seed_upgrade_0112() {
-  $home = setting_raw('content.home') ?: [];
-  $slides = array_values(array_filter($home['slides'] ?? [], fn($s) => !empty($s['banner_id']) && photo_row($s['banner_id'])));
-  if (!$slides) {
-    foreach ([['banner-2', '/catalog/gazovye-upory-bagazhnika'], ['banner-3', '/catalog/rasshiritelnye-bachki']] as [$f, $url]) {
-      $id = (int)q_val('SELECT id FROM photos WHERE orig_name = ? ORDER BY id DESC LIMIT 1', [$f . '.jpg']);
-      if (!$id && is_file(APP_DIR . '/seed/photos/' . $f . '.jpg')) { try { $id = image_import(APP_DIR . '/seed/photos/' . $f . '.jpg', $f . '.jpg'); } catch (Throwable $e) { $id = 0; } }
-      if ($id) $slides[] = ['banner_id' => $id, 'url' => $url];
-    }
-  }
-  seed_banner_covers($slides, db());
 }
 
 /** Баннеры главной: готовые картинки заказчика, весь баннер — ссылка. Подпись — текст с баннера (для поиска и экранного диктора). */
