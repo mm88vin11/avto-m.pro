@@ -27,7 +27,9 @@
     set: function (v) { try { v.uid = UID; v.ts = Date.now(); localStorage.setItem(RUN, JSON.stringify(v)); } catch (x) {} },
     clear: function () { try { localStorage.removeItem(RUN); } catch (x) {} }
   };
-  var here = function () { var p = location.pathname; if (B && p.indexOf(B) === 0) p = p.slice(B.length); return p.replace(/\/+$/, '') || '/admin'; };
+  function tourUrl(path) {
+    return B && path.indexOf(B + '/') !== 0 ? B + path : path;
+  }
   function runTour(raw, o) {
     o = o || {};
     var steps = raw.map(function (st) { return o.full ? { r: st[0], t: st[1], h: st[2], p: st[3] } : { r: null, t: st[0], h: st[1], p: st[2] }; });
@@ -69,11 +71,11 @@
       i = Math.max(0, k);
       var st = steps[i];
       // шаг на другой странице: запоминаем место и открываем её — обучение продолжится там
-      if (o.full && st.r !== here()) {
+      if (o.full && tourUrl(st.r) !== location.pathname.replace(/\/+$/, '')) {
         store.set({ i: i, dir: dir }); gone = true;
         card.className = 'a-tour-card is-center is-go'; spot.style.opacity = 0; wrap.classList.remove('has-spot'); arrow.style.display = 'none';
         $('h2', card).textContent = 'Открываем раздел…'; $('p', card).textContent = st.h;
-        location.href = B + st.r; return;
+        location.href = tourUrl(st.r); return;
       }
       if (st.t && !resolve(st.t)) { if (dir < 0 && i > 0) return show(i - 1, -1); return show(i + 1, 1); }
       if (o.full) store.set({ i: i, dir: dir });
@@ -118,7 +120,7 @@
       if (txt) list = list.filter(function (e) { return e.textContent.indexOf(txt) >= 0; });
       return list[0] || null;
     }
-    return $('.a-side a[href="' + B + key + '"]');
+    return $('.a-side a[href="' + tourUrl(key) + '"]');
   }
   var FULL = []; try { FULL = tourEl ? JSON.parse(tourEl.textContent) : []; } catch (x) {}
   var onb = $('#a-onb'), run = store.get();
