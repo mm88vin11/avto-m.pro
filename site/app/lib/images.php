@@ -59,6 +59,7 @@ function image_import($path, $origName = '') {
   foreach (IMG_WIDTHS as $tw) image_save_resized($flat, $w, $h, $tw, "$dir/$file-$tw.$ext", $ext, $alpha);
   image_save_resized($flat, $w, $h, 1200, "$dir/$file-og.jpg", 'jpg');
   imagedestroy($flat);
+  files_sync(true); // копия в хранилище сразу
   return q_ins('photos', ['file' => $file, 'ext' => $ext, 'w' => $w, 'h' => $h, 'alpha' => $alpha ? 1 : 0, 'orig_name' => mb_substr($origName, 0, 120), 'created_at' => now()]);
 }
 
@@ -94,6 +95,7 @@ function photo_delete_if_orphan($id) {
   $ph = q_one('SELECT * FROM photos WHERE id = ?', [$id]);
   if (!$ph) return false;
   foreach (glob(uploads_dir() . '/' . $ph['file'] . '-*') as $f) @unlink($f);
+  files_forget('p', $ph['file'] . '-*');
   q('DELETE FROM photos WHERE id = ?', [$id]);
   return true;
 }

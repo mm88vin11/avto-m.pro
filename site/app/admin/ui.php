@@ -31,6 +31,7 @@ function a_head($title, $active = '') {
 <meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="<?= asset('css/admin.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
 <?php require APP_DIR . '/views/_icons.php'; ?>
+<?php if ($u && ($nt = setting_raw('admin_notice'))) { q('DELETE FROM settings WHERE key = ?', ['admin_notice']); flash((string)$nt); } ?>
 <?php if ($u): ?>
 <header class="a-top">
   <button class="a-burger" type="button" data-a-menu aria-label="Меню"><?= a_icon('menu') ?></button>
@@ -214,6 +215,7 @@ function a_section_tours() {
     '/backups' => [
       ['css:button.a-btn|Создать копию сейчас', 'Копия сейчас', 'Копия базы и фото создаётся сама раз в сутки, а здесь — сразу.'],
       ['css:a.a-btn|Скачать', 'Скачать', 'Раз в неделю скачивайте последнюю копию и храните у себя.'],
+      ['css:.a-restore', 'Восстановить из копии', 'Выберите скачанный файл — вернётся всё на день копии. Текущее состояние сохранится отдельной копией.'],
     ],
     '/users' => [
       ['css:#a-add-user', 'Добавить менеджера', 'Имя, логин, роль и пароль. Пароль можно задать самому или оставить пустым — тогда придумаем надёжный и покажем один раз.'],

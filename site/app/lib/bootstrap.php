@@ -1,14 +1,15 @@
 <?php
 /**
  * AVTO-M · общая точка входа. Подключается из /index.php.
- * Раскладка: /app — код (закрыт .htaccess), /app/data — база SQLite, журналы, копии (закрыт), /uploads — фото.
+ * Раскладка: /app — код (закрыт .htaccess), данные (база SQLite, журналы, копии) — вне папки сайта, см. lib/storage.php
+ * (если хостинг не даёт — в /app/data, закрыт), /uploads — фото (с зеркалом в хранилище).
  */
 if (!defined('AVTOM')) define('AVTOM', 1);
 if (defined('AVTOM_BOOTED')) return;
 define('AVTOM_BOOTED', 1);
 define('APP_DIR', dirname(__DIR__));
 define('WEB_DIR', dirname(APP_DIR));
-define('APP_VERSION', '2.3.0');
+define('APP_VERSION', '2.4.0');
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
@@ -31,6 +32,9 @@ if (is_file(APP_DIR . '/config.php')) {
   if (is_array($c)) $GLOBALS['CFG'] = array_merge($GLOBALS['CFG'], $c);
 }
 function cfg($k, $d = null) { return $GLOBALS['CFG'][$k] ?? $d; }
+// данные — вне папки сайта, чтобы перезаливка ничего не сбрасывала (lib/storage.php)
+require __DIR__ . '/storage.php';
+if (!(is_array($c) && !empty($c['data_dir']))) $GLOBALS['CFG']['data_dir'] = storage_pick();
 
 /*
  * Сайт может жить в корне домена (avto-m.pro) или в подпапке (например, домен.ру/avto-m).
@@ -74,3 +78,4 @@ require __DIR__ . '/mail.php';
 require __DIR__ . '/leads.php';
 require __DIR__ . '/drafts.php';
 require __DIR__ . '/backup.php';
+if (PHP_SAPI !== 'cli') files_sync(); // фото, пропавшие после перезаливки, возвращаются из хранилища

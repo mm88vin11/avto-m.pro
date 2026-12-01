@@ -282,15 +282,21 @@
       if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { set(cur + st); e.preventDefault(); }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { set(cur - st); e.preventDefault(); }
     });
-    // при первом появлении упор «выдвигается»
-    set(cur);
-    if (!reduce && 'IntersectionObserver' in window) {
-      var target = cur; draw(min);
+    // 01.12: одно появление. Раньше set() дорисовывал упор целиком в следующем кадре, а при прокрутке он прыгал
+    // в короткий и выдвигался ещё раз. Теперь до показа упор короткий, подборка готова заранее, и выдвижение
+    // идёт в тот же момент, что и проявление блока (тот же порог, что у появления разделов в site.js).
+    range.value = lenIn.value = cur;
+    range.style.setProperty('--p', ((cur - min) / (max - min) * 100).toFixed(1) + '%');
+    results(cur);
+    if (reduce || !('IntersectionObserver' in window)) draw(cur);
+    else {
+      draw(min);
       var io = new IntersectionObserver(function (es) {
         if (!es[0].isIntersecting) return; io.disconnect();
-        var t0 = null; function step(t) { if (!t0) t0 = t; var q = Math.min(1, (t - t0) / 1100), e = 1 - Math.pow(1 - q, 4); draw(min + (target - min) * e); if (q < 1 && !root.classList.contains('is-used')) requestAnimationFrame(step); else draw(cur); }
+        var target = cur, t0 = null;
+        function step(t) { if (root.classList.contains('is-used')) return draw(cur); if (!t0) t0 = t; var q = Math.min(1, (t - t0) / 1100), e = 1 - Math.pow(1 - q, 4); draw(min + (target - min) * e); if (q < 1) requestAnimationFrame(step); }
         requestAnimationFrame(step);
-      }, { threshold: .4 });
+      }, { rootMargin: '0px 0px 8% 0px', threshold: 0 });
       io.observe(root);
     }
   }

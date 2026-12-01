@@ -8,3 +8,5 @@ dist/
 qa-shots/
 node_modules/
 .DS_Store
+# хранилище данных при локальной проверке
+avtom-data-*/

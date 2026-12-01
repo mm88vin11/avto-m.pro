@@ -62,6 +62,7 @@ if (!admin_user()) {
     <img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68">
     <h1>Вход в панель управления</h1>
     <?php if ($err): ?><div class="a-flash a-flash-err"><?= a_icon('alert') ?><span><?= h($err) ?></span></div><?php endif; ?>
+    <?php if (!$err && isset($_GET['restored'])): ?><div class="a-flash a-flash-ok"><?= a_icon('check-circle') ?><span>Данные восстановлены из копии. Войдите с паролем, который действовал на день копии.</span></div><?php endif; ?>
     <?= csrf_field() ?>
     <?= a_field('login', 'Логин', $_POST['login'] ?? '', ['required' => true, 'attrs' => ' autocomplete="username" autofocus']) ?>
     <?= a_field('password', 'Пароль', '', ['type' => 'password', 'required' => true, 'attrs' => ' autocomplete="current-password"']) ?>

@@ -143,6 +143,7 @@ function site_image_save($key, $path) {
   $map = setting_raw('site_images') ?: [];
   $map[$key] = $file;
   setting_save('site_images', $map);
+  files_sync(true);
   return '/uploads/site/' . $file;
 }
 
@@ -158,6 +159,7 @@ function site_image_forget($key) {
   if (empty($map[$key])) return;
   $stem = preg_replace('~\.(png|webp|jpg)$~', '', $map[$key]);
   foreach (glob(site_images_dir() . '/' . $stem . '*') ?: [] as $f) @unlink($f);
+  files_forget('site', $stem . '*');
 }
 
 /** srcset для картинки оформления: у файла по умолчанию есть уменьшенная копия «-760» */

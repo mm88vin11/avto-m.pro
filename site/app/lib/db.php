@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 6;
+const DB_SCHEMA_VERSION = 7;
 
 function db() {
   static $pdo = null;
@@ -24,6 +24,7 @@ function db() {
     } else {
       if ($v < 4) seed_upgrade_2611(); // графика заказчика от 26.11: баннеры, чистые картинки плиток
       if ($v < 5) seed_upgrade_2811(); // короче тексты главной, баннер раз в 3 секунды
+      if ($v < 7) seed_upgrade_0112(); // синие баннеры заказчика — обложки разделов
     }
   }
   return $pdo;

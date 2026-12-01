@@ -35,6 +35,53 @@ function backups_list() {
   usort($out, fn($a, $b) => $b['time'] <=> $a['time']);
   return $out;
 }
+/**
+ * Восстановление из скачанной копии (01.12). Берём data/avtom.sqlite и фото из архива, проверяем базу,
+ * текущее состояние перед заменой сохраняем отдельной копией (её видно в списке). Возвращает текст для владельца.
+ */
+function backup_restore($zipFile) {
+  @set_time_limit(300);
+  $z = new ZipArchive();
+  if ($z->open($zipFile) !== true) throw new RuntimeException('Это не архив резервной копии.');
+  $st = $z->statName('data/avtom.sqlite');
+  if (!$st || $st['size'] < 1024 || $st['size'] > 300 * 1048576) { $z->close(); throw new RuntimeException('В архиве нет базы сайта (data/avtom.sqlite). Выберите архив, скачанный в этом разделе.'); }
+  $tmp = backups_dir() . '/restore-' . bin2hex(random_bytes(4)) . '.sqlite';
+  $in = $z->getStream('data/avtom.sqlite'); $out = fopen($tmp, 'wb');
+  if (!$in || !$out) { $z->close(); throw new RuntimeException('Не удалось прочитать архив.'); }
+  stream_copy_to_stream($in, $out); fclose($in); fclose($out);
+  try {
+    $p = new PDO('sqlite:' . $tmp, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    if ($p->query('PRAGMA integrity_check')->fetchColumn() !== 'ok') throw new RuntimeException('База в архиве повреждена.');
+    $has = fn($t) => (bool)$p->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = " . $p->quote($t))->fetchColumn();
+    if (!$has('products') || !$has('users') || !$has('settings')) throw new RuntimeException('Это архив не от сайта AVTO-M.');
+    $stat = ['товаров' => (int)$p->query('SELECT COUNT(*) FROM products')->fetchColumn(), 'заявок' => $has('leads') ? (int)$p->query('SELECT COUNT(*) FROM leads')->fetchColumn() : 0, 'сотрудников' => (int)$p->query('SELECT COUNT(*) FROM users')->fetchColumn()];
+    $p = null;
+  } catch (Throwable $e) { @unlink($tmp); $z->close(); throw $e instanceof RuntimeException ? $e : new RuntimeException('База в архиве не читается.'); }
+  // фото: только картинки с простыми именами, существующие не трогаем
+  $photos = 0;
+  for ($i = 0; $i < $z->numFiles; $i++) {
+    $n = (string)$z->getNameIndex($i);
+    if (!preg_match('~^uploads/(p|site)/([a-z0-9._-]+)$~i', $n, $m) || !files_sync_name($m[2]) || strpos($m[2], '..') !== false) continue;
+    $dest = ($m[1] === 'p' ? uploads_dir() : site_images_dir()) . '/' . $m[2];
+    if (is_file($dest)) continue;
+    $s = $z->getStream($n); if (!$s) continue;
+    $o = fopen($dest, 'wb'); if ($o) { stream_copy_to_stream($s, $o); fclose($o); $photos++; } fclose($s);
+  }
+  $z->close();
+  // текущая база — отдельной копией, затем замена файла (журнал WAL сначала сливаем и обнуляем)
+  $safe = backup_create(false);
+  $dbf = cfg('data_dir') . '/avtom.sqlite';
+  db()->exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  if (!@rename($tmp, $dbf)) { @unlink($tmp); throw new RuntimeException('Не удалось заменить файл базы — проверьте права на папку данных.'); }
+  foreach (['-wal', '-shm'] as $x) @unlink($dbf . $x);
+  files_sync(true);
+  $parts = []; foreach ($stat as $k => $v) $parts[] = $k . ': ' . $v;
+  $msg = 'Восстановлено из копии (' . implode(', ', $parts) . ', фото добавлено: ' . $photos . '). Прежнее состояние сохранено копией ' . $safe . '.';
+  // итог показываем после входа: сессия при восстановлении сбрасывается (сотрудники — из копии)
+  try { $n = new PDO('sqlite:' . $dbf, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); $n->prepare('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')->execute(['admin_notice', json_encode($msg, JSON_UNESCAPED_UNICODE), now()]); $n = null; } catch (Throwable $e) {}
+  return $msg;
+}
+
 /** Ежедневная автокопия: вызывается из админки и из /cron. Не чаще раза в 20 часов. */
 function backup_auto() {
   $last = 0;

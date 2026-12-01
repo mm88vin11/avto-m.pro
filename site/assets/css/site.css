@@ -681,7 +681,7 @@ a.ccard:hover { transform: translateY(-3px); box-shadow: var(--sh-2); color: var
 .ms-inputs .field input { min-height: 48px; }
 .ms-results { display: grid; gap: 10px; }
 @media (min-width: 1000px) { .ms-results { grid-template-columns: repeat(3, 1fr); } }
-.ms-card { display: grid; grid-template-columns: 72px 1fr; gap: 6px 12px; padding: 12px; border-radius: 18px; background: var(--bg); transition: box-shadow var(--dur-ui), background var(--dur-ui); animation: tileIn var(--dur-ui) var(--ease); }
+.ms-card { display: grid; grid-template-columns: 72px 1fr; gap: 6px 12px; padding: 12px; border-radius: 18px; background: var(--bg); transition: box-shadow var(--dur-ui), background var(--dur-ui); } /* появление новых карточек — в interactive.js: CSS-анимация повторялась при каждой перестановке */
 .ms-card.is-best { background: #fff; box-shadow: inset 0 0 0 2px var(--primary), var(--sh-2); }
 .ms-card-img { grid-row: span 2; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: #fff; }
 .ms-card-img img { width: 100%; height: 100%; object-fit: cover; }
@@ -1435,8 +1435,9 @@ h1, h2, h3 { hyphens: manual; }
 .ft-bottom a, .ft-bottom .linklike { color: #c2d1ee; font-weight: 500; font-size: 12.5px; text-decoration: none; }
 
 /* ---------- появление при прокрутке и картинки без мигания ---------- */
-.rv-wait { opacity: 0; transform: translate3d(0, 18px, 0); transition: opacity 700ms var(--ease), transform 700ms var(--ease); transition-delay: var(--d, 0ms); }
-.rv-wait.is-in { opacity: 1; transform: none; }
+/* прячем мгновенно (без обратного угасания при загрузке), появляемся плавно */
+.rv-wait { opacity: 0; transform: translate3d(0, 18px, 0); transition: none; }
+.rv-wait.is-in { opacity: 1; transform: none; transition: opacity 700ms var(--ease), transform 700ms var(--ease); transition-delay: var(--d, 0ms); }
 /* ленивые картинки проявляются, когда загрузились, а не появляются рывком */
 .js img[loading="lazy"]:not(.is-loaded) { opacity: 0; }
 .js img[loading="lazy"] { transition: opacity 320ms var(--ease); }
@@ -1645,3 +1646,11 @@ h1, h2, h3 { hyphens: manual; }
 .sbar.drag i { cursor: grabbing }
 @media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .sbar { display: none } }
 .ms-card-img:empty { background: radial-gradient(120% 120% at 70% 15%, #fff 0%, #eef4ff 60%, #e2ebff 100%) url(../img/mark-am.webp) center / 56% no-repeat; box-shadow: inset 0 0 0 1px #e6edf8; opacity: 1 }
+
+/* 01.12 · раздел с баннером заказчика: как главная — слева меню, справа крупный баннер (вся картинка — ссылка к товарам) */
+.cat-hm { margin: 4px 0 22px; }
+.cat-bnr { display: block; aspect-ratio: 2 / 1; -webkit-tap-highlight-color: transparent; }
+.cat-bnr img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform var(--dur-section) var(--ease); }
+@media (hover: hover) { .cat-bnr:hover img { transform: scale(1.015); } }
+.sb-cat a[aria-current="page"] { background: var(--primary-soft); color: var(--navy-t); }
+.sb-cat a[aria-current="page"] .i { color: var(--primary); }

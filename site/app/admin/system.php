@@ -176,6 +176,17 @@ if ($sec === 'backups') {
     if (!preg_match('~^avtom-[\d-]+(-db)?\.zip$~', $f) || !is_file($path)) redirect('/admin/backups');
     while (ob_get_level()) ob_end_clean(); header('Content-Type: application/zip'); header('Content-Disposition: attachment; filename="' . $f . '"'); header('Content-Length: ' . filesize($path)); readfile($path); exit;
   }
+  if (a_require_post() && ($_POST['action'] ?? '') === 'restore') {
+    if (!is_owner()) { flash('Восстанавливать копию может только владелец.', 'err'); redirect('/admin/backups'); }
+    $up = $_FILES['zip'] ?? null;
+    if (!$up || ($up['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) {
+      flash(($up['error'] ?? 0) === UPLOAD_ERR_INI_SIZE || ($up['error'] ?? 0) === UPLOAD_ERR_FORM_SIZE ? 'Архив больше, чем разрешает хостинг (' . h(ini_get('upload_max_filesize')) . '). Скачайте копию «Только база» или увеличьте лимит в панели хостинга.' : 'Выберите файл копии (.zip).', 'err');
+      redirect('/admin/backups');
+    }
+    try { $msg = backup_restore($up['tmp_name']); } catch (Throwable $e) { flash('Не получилось: ' . h($e->getMessage()), 'err'); redirect('/admin/backups'); }
+    admin_logout(); // сотрудники и пароли — из копии, входим заново; итог покажется после входа
+    redirect('/admin/login?restored=1');
+  }
   if (a_require_post()) {
     try { $n = backup_create(($_POST['what'] ?? '') !== 'db'); flash('Копия создана: ' . h($n)); } catch (Throwable $e) { flash('Не получилось: ' . h($e->getMessage()), 'err'); }
     redirect('/admin/backups');
@@ -186,7 +197,12 @@ if ($sec === 'backups') {
   <div class="a-page-head"><div><h1>Резервные копии</h1><p class="a-muted">Копия базы и фото создаётся сама раз в сутки, хранятся последние <?= (int)cfg('backup_keep', 14) ?>. Скачивайте копию себе раз в неделю.</p></div>
     <form class="a-head-btns" method="post"><?= csrf_field() ?><button class="a-btn a-btn-ghost" name="what" value="db">Только база</button><button class="a-btn a-btn-primary" name="what" value="all"><?= a_icon('plus') ?>Создать копию сейчас</button></form></div>
   <div class="a-card a-card-flush"><?php if (!$list): ?><p class="a-pad a-muted">Копий пока нет.</p><?php endif; ?><ul class="a-plist"><?php foreach ($list as $b): ?><li class="a-prow"><span class="a-prow-img"><?= a_icon('lock') ?></span><span class="a-prow-main"><b><?= h(date('d.m.Y H:i', $b['time'])) ?></b><small><?= h($b['name']) ?> · <?= number_format($b['size'] / 1048576, 1, ',', ' ') ?> МБ</small></span><a class="a-btn a-btn-soft a-btn-sm" href="/admin/backups/download?f=<?= h(rawurlencode($b['name'])) ?>">Скачать</a></li><?php endforeach; ?></ul></div>
-  <div class="a-card"><h2>Как восстановить</h2><ol class="a-mini"><li>Распакуйте архив.</li><li>Через файловый менеджер хостинга замените <code>app/data/avtom.sqlite</code> файлом из папки <code>data</code> архива.</li><li>Скопируйте папку <code>uploads/p</code> из архива в <code>uploads/p</code> на хостинге.</li></ol><p class="a-hint">Подробно — в инструкции, раздел «Резервные копии».</p></div>
+  <div class="a-card"><h2>Восстановить из копии</h2>
+    <p class="a-mini">Выберите архив, который вы скачали в этом разделе. Вернутся товары, заявки, тексты, обложки, сотрудники и их пароли — как в день копии. Текущее состояние перед этим сохранится отдельной копией.</p>
+    <?php if (is_owner()): ?><form method="post" enctype="multipart/form-data" class="a-restore" onsubmit="return confirm('Заменить данные сайта данными из копии? Текущее состояние сохранится отдельной копией.')"><?= csrf_field() ?><input type="hidden" name="action" value="restore"><input type="file" name="zip" accept=".zip,application/zip" required> <button class="a-btn a-btn-primary" type="submit">Восстановить</button></form>
+    <p class="a-hint">Хостинг принимает файлы до <?= h(ini_get('upload_max_filesize')) ?>. Большой архив с фото не проходит — восстановите копию «Только база».</p>
+    <?php else: ?><p class="a-hint">Доступно владельцу.</p><?php endif; ?>
+    <p class="a-hint">Данные сайта хранятся вне папки сайта, поэтому перезаливка архива их не стирает.</p></div>
   <?php
   a_foot(); return;
 }
