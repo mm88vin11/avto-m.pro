@@ -38,7 +38,8 @@ EOF
 ln -s "$ROOT/avto-m/site" "$tmp/avto-m"
 
 rm -f "$out"
-(cd prototype/dist/site && zip -qr9X "$out" . -x '.htaccess')
+# базы, журналы и сессии из локальных проверок в архив не попадают никогда — иначе на хостинге они смешаются с настоящими
+(cd prototype/dist/site && zip -qr9X "$out" . -x '.htaccess' -x 'api/data/*.sqlite*' -x 'api/data/*.log' -x 'api/data/sessions/*' -x 'api/data/backup-*' -x 'api/data/baza-*' -x 'api/config.php')
 (cd "$tmp" && zip -qX "$out" .htaccess && zip -qr9X "$out" avto-m \
   -x 'avto-m/app/config.php' -x 'avto-m/app/data/*' -x 'avto-m/uploads/p/*' -x '*.DS_Store' \
   && zip -q "$out" avto-m/app/data/.htaccess)
