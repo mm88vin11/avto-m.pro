@@ -1202,6 +1202,10 @@ h1, h2, h3 { hyphens: manual; }
 @media (min-width: 1000px) {
   .hm { grid-template-columns: 266px minmax(0, 1fr); }
   .hm-side { display: grid; gap: 14px; align-content: start; }
+  /* 02.12: левая колонка главной едет со страницей и остаётся на экране; внизу доезжает ровно до конца правой колонки
+     (блок «Ваш автомобиль») — без зазора. Отступ сверху считает site.js (--side-top): под синей строкой шапки, а если колонка
+     выше экрана — так, чтобы был виден её низ */
+  .hm-side { position: sticky; top: var(--side-top, 98px); align-self: start; }
 }
 .sb-cat { border-radius: 20px; background: #fff; box-shadow: var(--sh-card); overflow: hidden; }
 .sb-cat ul { list-style: none; }
@@ -1646,3 +1650,9 @@ h1, h2, h3 { hyphens: manual; }
 .sbar.drag i { cursor: grabbing }
 @media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) { .sbar { display: none } }
 .ms-card-img:empty { background: radial-gradient(120% 120% at 70% 15%, #fff 0%, #eef4ff 60%, #e2ebff 100%) url(../img/mark-am.webp) center / 56% no-repeat; box-shadow: inset 0 0 0 1px #e6edf8; opacity: 1 }
+/* 02.12 · «упор по старому»: карточки постоянной высоты — подпись в одну строку, название ровно в две; при смене цифр
+   и при перестановке блок не меняет высоту и соседи не прыгают */
+.ms-card-b .fit { display: inline-flex; align-items: center; gap: 4px; height: 26px; line-height: 1; white-space: nowrap; max-width: 100%; overflow: hidden; }
+.ms-card-b .fit .i { flex: none; width: 14px; height: 14px; }
+.ms-card-n { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-height: calc(1.3em * 2); }
+.ms-card { will-change: transform; }

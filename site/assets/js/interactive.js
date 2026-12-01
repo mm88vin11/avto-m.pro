@@ -214,7 +214,7 @@
     var range = $('[data-ms-range]', root), lenIn = $('[data-ms-len]', root), forceIn = $('[data-ms-force]', root);
     var body = $('[data-ms-body]', root), hl = $('[data-ms-bodyhl]', root), rod = $('[data-ms-rod]', root), seal = $('[data-ms-seal]', root), handle = $('[data-ms-handle]', root);
     var dimR = $('[data-ms-dimr]', root), dimLine = $('[data-ms-dimline]', root), out = $('[data-ms-out]', root), res = $('[data-ms-results]', root), svg = $('.ms-svg', root);
-    var X0 = 40, k = 700 / max, cur = +range.value, raf, lastKey = '';
+    var X0 = 40, k = 700 / max, cur = +range.value, raf;
 
     function draw(L) {
       var W = L * k, bodyW = W * 0.54, start = X0 + 14, rodStart = start + bodyW - 8, end = X0 + W;
@@ -228,37 +228,60 @@
       out.innerHTML = '<b>' + Math.round(L) + '</b> мм';
       out.style.transform = 'translateX(calc(' + ((X0 + W / 2) / 800 * svg.clientWidth).toFixed(1) + 'px - 50%))';
     }
-    function results(L) {
+    /* 02.12: карточки не дёргаются. Пока тянут ползунок, меняются только подписи «длиннее на N мм» у тех же карточек;
+       состав и порядок обновляются один раз — когда рука остановилась (180 мс без движения) или отпустили ползунок.
+       Перестановка — одним движением (FLIP): берём, где карточки видны сейчас (даже посреди прошлой анимации), гасим
+       прошлые анимации, переставляем, и каждая плавно едет со своего места на новое. Высота карточек постоянная (стили). */
+    var byId = {}; list.forEach(function (p) { byId[p.id] = p; });
+    var cache = {}, shown = '', settleT = 0;
+    function tagHtml(p, L) {
+      var dd = Math.round(p.len - L);
+      return Math.abs(dd) <= 3 ? '<span class="fit fit-yes">' + icon('check-circle') + 'Совпадает по длине</span>' : '<span class="fit ' + (Math.abs(dd) <= 10 ? 'fit-check' : 'fit-far') + '">' + (dd > 0 ? 'длиннее' : 'короче') + ' на ' + Math.abs(dd) + ' мм</span>';
+    }
+    function cardEl(p) {
+      if (cache[p.id]) return cache[p.id];
+      var buy = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">WB</a>' : '') + (p.oz ? '<a class="btn btn-ozon" href="' + p.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
+      var tmp = d.createElement('div');
+      tmp.innerHTML = '<article class="ms-card"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" decoding="async">' : '') + '</a><div class="ms-card-b"><span class="fit"></span><a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : '') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
+      var el = tmp.firstChild; el.setAttribute('data-id', p.id); cache[p.id] = el; return el;
+    }
+    function setTag(el, L) {
+      var p = byId[el.getAttribute('data-id')]; if (!p) return;
+      var h = tagHtml(p, L); if (el.__tag === h) return; el.__tag = h;
+      var f0 = $('.fit', el), tmp = d.createElement('div'); tmp.innerHTML = h;
+      if (f0) f0.parentNode.replaceChild(tmp.firstChild, f0);
+    }
+    function top3(L) {
       var F = +forceIn.value || 0;
-      var scored = list.map(function (p) { var dl = Math.abs(p.len - L), df = F && p.f ? Math.abs(p.f - F) : 0; return { p: p, dl: dl, s: dl + df / 8 }; }).sort(function (a, b) { return a.s - b.s; }).slice(0, 3);
-      var key = scored.map(function (x) { return x.p.id + ':' + Math.round(x.dl); }).join(',') + F;
-      if (key === lastKey) return; lastKey = key;
-      // 30.11: карточки не пересобираются на каждый шаг — переиспользуем те же элементы, меняем подпись,
-      // а при смене порядка плавно переставляем (только transform): картинки не мигают, соседи не прыгают
-      var cache = res.__cards || (res.__cards = {}), first = {};
-      Array.prototype.forEach.call(res.children, function (c) { first[c.getAttribute('data-id')] = c.getBoundingClientRect(); });
-      var html = function (x, i) {
-        var p = x.p, d = Math.round(p.len - L);
-        var tag = Math.abs(d) <= 3 ? '<span class="fit fit-yes">' + icon('check-circle') + 'Совпадает по длине</span>' : '<span class="fit ' + (Math.abs(d) <= 10 ? 'fit-check' : 'fit-far') + '">' + (d > 0 ? 'длиннее' : 'короче') + ' на ' + Math.abs(d) + ' мм</span>';
-        var buy = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">WB</a>' : '') + (p.oz ? '<a class="btn btn-ozon" href="' + p.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
-        return '<article class="ms-card' + (i === 0 ? ' is-best' : '') + '"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" decoding="async">' : '') + '</a><div class="ms-card-b">' + tag + '<a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : '') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
-      };
-      var nodes = scored.map(function (x, i) {
-        var id = String(x.p.id), tmp = d.createElement('div'); tmp.innerHTML = html(x, i);
-        var fresh = tmp.firstChild, el = cache[id];
-        if (!el) { el = fresh; el.setAttribute('data-id', id); cache[id] = el; }
-        else { var f0 = $('.fit', el), f1 = $('.fit', fresh); if (f0 && f1) f0.outerHTML = f1.outerHTML; el.classList.toggle('is-best', i === 0); }
-        return el;
+      return list.map(function (p) { var dl = Math.abs(p.len - L), df = F && p.f ? Math.abs(p.f - F) : 0; return { p: p, s: dl + df / 8 }; }).sort(function (a, b) { return a.s - b.s; }).slice(0, 3).map(function (x) { return x.p; });
+    }
+    function apply(L) {
+      var best = top3(L), ids = best.map(function (p) { return p.id; }).join(',');
+      Array.prototype.forEach.call(res.children, function (c) { setTag(c, L); });
+      if (ids === shown) return;
+      shown = ids;
+      var first = {};
+      Array.prototype.forEach.call(res.children, function (c) {
+        first[c.getAttribute('data-id')] = c.getBoundingClientRect();
+        if (c.getAnimations) c.getAnimations().forEach(function (a) { a.cancel(); });
       });
+      var nodes = best.map(function (p, i) { var el = cardEl(p); setTag(el, L); el.classList.toggle('is-best', i === 0); return el; });
       nodes.forEach(function (el) { res.appendChild(el); });
       Array.prototype.slice.call(res.children).forEach(function (c) { if (nodes.indexOf(c) < 0) res.removeChild(c); });
-      if (reduce) return;
+      if (reduce || !nodes[0].animate) return;
       nodes.forEach(function (el) {
-        var id = el.getAttribute('data-id'), r0 = first[id], r1 = el.getBoundingClientRect();
-        if (!r0) { el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.16,1,.3,1)' }); return; }
+        var r0 = first[el.getAttribute('data-id')], r1 = el.getBoundingClientRect();
+        if (!r0) { el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.45,0,.2,1)' }); return; }
         var dx = r0.left - r1.left, dy = r0.top - r1.top;
-        if (dx || dy) el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
+        if (Math.abs(dx) > .5 || Math.abs(dy) > .5) el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.45,0,.2,1)' }); // мягко трогается и мягко встаёт
       });
+    }
+    // live — во время перетаскивания: только подписи, перестановка после паузы
+    function results(L, now) {
+      clearTimeout(settleT);
+      if (now || !res.children.length) { apply(L); return; }
+      Array.prototype.forEach.call(res.children, function (c) { setTag(c, L); });
+      settleT = setTimeout(function () { apply(cur); }, 180);
     }
     function set(L, from) {
       L = Math.max(min, Math.min(max, Math.round(L))); cur = L;
@@ -268,15 +291,16 @@
       cancelAnimationFrame(raf); raf = requestAnimationFrame(function () { draw(L); results(L); });
     }
     range.addEventListener('input', function () { set(+range.value, 'range'); root.classList.add('is-used'); });
+    range.addEventListener('change', function () { results(cur, true); }); // отпустили ползунок — сразу итог
     lenIn.addEventListener('input', function () { if (lenIn.value.length >= 3) set(+lenIn.value, 'input'); });
     lenIn.addEventListener('change', function () { set(+lenIn.value || cur); });
-    forceIn.addEventListener('input', function () { lastKey = ''; results(cur); });
+    forceIn.addEventListener('input', function () { results(cur, true); });
     // перетаскивание крепления
     var drag = false;
     function toMm(ev) { var pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; var p = pt.matrixTransform(svg.getScreenCTM().inverse()); return (p.x - X0) / k; }
     handle.addEventListener('pointerdown', function (e) { drag = true; handle.setPointerCapture(e.pointerId); root.classList.add('is-dragging', 'is-used'); e.preventDefault(); });
     handle.addEventListener('pointermove', function (e) { if (drag) set(toMm(e)); });
-    handle.addEventListener('pointerup', function () { drag = false; root.classList.remove('is-dragging'); goal('measure_used'); });
+    handle.addEventListener('pointerup', function () { drag = false; root.classList.remove('is-dragging'); results(cur, true); goal('measure_used'); });
     handle.addEventListener('keydown', function (e) {
       var st = e.shiftKey ? 10 : 1;
       if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { set(cur + st); e.preventDefault(); }

@@ -94,6 +94,25 @@
     onScroll();
   }
 
+  /* ---------- левая колонка главной: закреплена при прокрутке (компьютер) ----------
+     Колонка ниже экрана — сверху под синей строкой шапки. Выше экрана — отступ отрицательный: колонка сначала едет со
+     страницей, пока не покажется её низ, дальше держится низом у края экрана. Конец — по низу правой колонки (это делает
+     сам sticky). Пересчёт — при смене размера окна и высоты колонки, не на прокрутке */
+  var side = $('.hm-side');
+  if (side) {
+    var sideTop = function () {
+      if (!wide.matches) { side.style.removeProperty('--side-top'); return; }
+      var bar = $('.hbar', head || d), barH = bar ? bar.offsetHeight : 82, gap = 16;
+      var h = 0; Array.prototype.forEach.call(side.children, function (c) { h = Math.max(h, c.offsetTop + c.offsetHeight); });
+      h -= side.firstElementChild ? side.firstElementChild.offsetTop : 0;
+      var vh = window.innerHeight, top = barH + gap;
+      side.style.setProperty('--side-top', (h + top + gap <= vh ? top : vh - h - gap) + 'px');
+    };
+    sideTop();
+    window.addEventListener('resize', sideTop, { passive: true });
+    if ('ResizeObserver' in window) Array.prototype.forEach.call(side.children, function (c) { new ResizeObserver(sideTop).observe(c); });
+  }
+
   /* ---------- боковое меню: на компьютере выезжает слева («Каталог продукции»), на телефоне справа (кнопка меню) ---------- */
   var menu = $('#menu'), menuPanel = menu && $('.drawer-panel', menu), menuFrom = null, menuT;
   function menuOpen() { return menu && !menu.hidden && menu.classList.contains('is-open'); }
