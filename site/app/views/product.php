@@ -65,7 +65,7 @@ jsonld($ld);
             <?= picture($ph, $ph['alt'] ?: $p['name'], '(max-width: 900px) 100vw, 560px', $i === 0) ?>
           </button>
         <?php endforeach; else: ?>
-          <?= picture(null, $p['name']) ?>
+          <figure class="product-category-preview"><img class="category-preview-photo" src="<?= h(category_illustration($p)) ?>" width="512" height="512" alt=""><figcaption class="category-preview-caption">Иллюстрация категории. Фото этого артикула уточните у менеджера.</figcaption></figure>
         <?php endif; ?>
         <?php if ($p['badge']): ?><span class="tag tag-accent"><?= h($p['badge']) ?></span><?php endif; ?>
         <?php if (count($p['photos']) > 1): ?>

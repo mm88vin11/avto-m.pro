@@ -8,15 +8,15 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 
 /** Места для картинок: ключ => [название, файл по умолчанию, вид, подсказка] */
 function site_image_slots() {
-  $icon = fn($name, $label) => [$label, '/assets/img/ui/' . $name . '.webp', 'icon', 'PNG на прозрачном фоне, квадрат от 256×256'];
+  $icon = fn($name, $label) => [$label, '/assets/img/ui/' . $name . '.webp', 'icon', 'PNG на прозрачном фоне, квадрат 256×256 px'];
   return [
     'Логотип и значок' => [
-      'logo' => ['Логотип в шапке, меню и подвале', '/assets/img/logo@2x.webp', 'logo', 'PNG на прозрачном фоне, ширина от 440 точек'],
-      'favicon' => ['Значок сайта (вкладка браузера, ярлык на телефоне)', '/assets/icons/icon-512.png', 'favicon', 'PNG на прозрачном фоне, квадрат от 512×512; маленькие размеры сделаются сами'],
-      'og' => ['Превью ссылки в мессенджерах и соцсетях', '/assets/img/og-default.jpg', 'og', 'Картинка 1200×630 (обрежется по центру до этих пропорций)'],
+      'logo' => ['Логотип в шапке, меню и подвале', '/assets/img/logo@2x.webp', 'logo', 'PNG на прозрачном фоне, 660×204 px'],
+      'favicon' => ['Значок сайта (вкладка браузера, ярлык на телефоне)', '/assets/icons/icon-512.png', 'favicon', 'PNG на прозрачном фоне, квадрат 512×512 px; маленькие размеры сделаются сами'],
+      'og' => ['Превью ссылки в мессенджерах и соцсетях', '/assets/img/og-default.jpg', 'og', 'Картинка 1200×630 px (обрежется по центру до этих пропорций)'],
     ],
     'Блок «О компании»' => [
-      'about-building' => ['Здание магазина (главная и страница «О компании»)', '/assets/img/about/building.webp', 'wide', 'PNG на прозрачном фоне, ширина от 1200 точек'],
+      'about-building' => ['Здание магазина (главная и страница «О компании»)', '/assets/img/about/building.webp', 'wide', 'PNG на прозрачном фоне, 1200×800 px'],
     ],
     '3D-значки (преимущества, карточки, сотрудничество)' => [
       'ui-shield' => $icon('shield', 'Щит — гарантия, качество'),
@@ -35,10 +35,10 @@ function site_image_slots() {
       'ui-favorites' => $icon('favorites', 'Звезда — особенное'),
     ],
     'Картинки пустых страниц' => [
-      'empty-cart' => ['Корзина пуста', '/assets/img/empty/cart.webp', 'art', 'PNG на прозрачном фоне, от 480 точек'],
-      'empty-compare' => ['Сравнение пусто', '/assets/img/empty/compare.webp', 'art', 'PNG на прозрачном фоне, от 480 точек'],
-      'empty-search' => ['Поиск ничего не нашёл', '/assets/img/empty/search.webp', 'art', 'PNG на прозрачном фоне, от 480 точек'],
-      'empty-404' => ['Страница не найдена', '/assets/img/empty/404.webp', 'art', 'PNG на прозрачном фоне, от 480 точек'],
+      'empty-cart' => ['Корзина пуста', '/assets/img/empty/cart.webp', 'art', 'PNG на прозрачном фоне, 480×480 px'],
+      'empty-compare' => ['Сравнение пусто', '/assets/img/empty/compare.webp', 'art', 'PNG на прозрачном фоне, 480×480 px'],
+      'empty-search' => ['Поиск ничего не нашёл', '/assets/img/empty/search.webp', 'art', 'PNG на прозрачном фоне, 480×480 px'],
+      'empty-404' => ['Страница не найдена', '/assets/img/empty/404.webp', 'art', 'PNG на прозрачном фоне, 480×480 px'],
     ],
   ];
 }

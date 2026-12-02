@@ -60,8 +60,8 @@ if ($kind === 'categories') {
           </section>
         </div>
         <aside class="a-edit-side">
-          <section class="a-card"><?= a_photo_pick('photo_id', $c['photo_id'], 'Фото категории') ?><p class="a-hint">Пусто — возьмём фото первого товара.</p></section>
-          <section class="a-card"><?= a_photo_pick('cover_id', $c['cover_id'] ?? null, 'Обложка страницы категории') ?><p class="a-hint">Широкое фото 16:6 без надписей: деталь на машине. Заголовок ложится поверх слева. Пусто — обычный заголовок.</p></section>
+          <section class="a-card"><?= a_photo_pick('photo_id', $c['photo_id'], 'Фото категории','800 × 800') ?><p class="a-hint">Пусто — возьмём фото первого товара.</p></section>
+          <section class="a-card"><?= a_photo_pick('cover_id', $c['cover_id'] ?? null, 'Обложка страницы категории','1600 × 600') ?><p class="a-hint">Широкое фото 16:6 без надписей: деталь на машине. Заголовок ложится поверх слева. Пусто — обычный заголовок.</p></section>
           <section class="a-card a-sticky-actions">
             <?= a_check('published', 'Показывать на сайте', $c['published'], 'Категория без товаров скрыта автоматически') ?>
             <button class="a-btn a-btn-primary a-btn-block" type="submit" name="action" value="save">Сохранить</button>
@@ -129,7 +129,7 @@ if ($kind === 'brands') {
         </section>
         <section class="a-card"><h2>Поисковики</h2><?= a_field('seo_title', 'Заголовок', $b['seo_title'], ['optional' => true]) ?><?= a_field('seo_desc', 'Описание', $b['seo_desc'], ['type' => 'textarea', 'rows' => 2, 'optional' => true]) ?><?= a_field('slug', 'Адрес: /brand/…', $b['slug'], ['error' => $err['slug'] ?? '', 'attrs' => ' data-slug']) ?></section>
       </div><aside class="a-edit-side">
-        <section class="a-card"><?= a_photo_pick('logo_photo_id', $b['logo_photo_id'], 'Логотип') ?><p class="a-hint">Без логотипа название показывается шрифтом сайта.</p></section>
+        <section class="a-card"><?= a_photo_pick('logo_photo_id', $b['logo_photo_id'], 'Логотип','512 × 512') ?><p class="a-hint">Без логотипа название показывается шрифтом сайта.</p></section>
         <section class="a-card a-sticky-actions"><?= a_check('published', 'Показывать на сайте', $b['published']) ?><button class="a-btn a-btn-primary a-btn-block" type="submit" name="action" value="save">Сохранить</button>
           <?php if ($id): ?><button class="a-link-btn a-danger" type="submit" name="action" value="delete" data-confirm="Удалить марку? У товаров поле «Производитель» станет пустым.">Удалить марку</button><?php endif; ?></section>
       </aside></div>

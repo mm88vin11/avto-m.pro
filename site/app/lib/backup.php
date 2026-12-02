@@ -9,7 +9,16 @@ function backup_create($withPhotos = true) {
   $dir = backups_dir();
   $stamp = date('Ymd-His');
   $tmpDb = "$dir/db-$stamp.sqlite";
-  db()->exec('VACUUM INTO ' . db()->quote($tmpDb));
+  if (class_exists('SQLite3') && method_exists('SQLite3','backup')) {
+    $source = new SQLite3(cfg('data_dir').'/avtom.sqlite',SQLITE3_OPEN_READONLY);
+    $target = new SQLite3($tmpDb);
+    try {
+      $source->busyTimeout(5000);
+      if (!$source->backup($target)) throw new RuntimeException('Не удалось создать копию базы.');
+    } finally { $target->close(); $source->close(); }
+  } else {
+    db()->exec('VACUUM INTO ' . db()->quote($tmpDb));
+  }
   $zipPath = "$dir/avtom-$stamp" . ($withPhotos ? '' : '-db') . '.zip';
   $z = new ZipArchive();
   if ($z->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) { @unlink($tmpDb); throw new RuntimeException('Не удалось создать архив.'); }

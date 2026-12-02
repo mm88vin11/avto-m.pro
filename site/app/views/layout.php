@@ -108,12 +108,6 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <?= $content ?>
 </main>
 
-<section class="wrap seller-hub" aria-label="Магазины AVTO-M"><h2>Мы на маркетплейсах</h2><div>
-<?php $shopUrls=setting_raw('shop_urls') ?: []; foreach(marketplaces_all(true) as $m):
-$dest=$shopUrls[$m['id']] ?? ($s[$m['code'].'_store_url'] ?? '');
-if (!filter_var($dest,FILTER_VALIDATE_URL) || parse_url($dest,PHP_URL_SCHEME)!=='https') $dest=''; $logo=$m['logo_id'] ? photo_row($m['logo_id']) : null; ?>
-<a class="btn btn-mp" style="--mp:<?= h(mp_color_ok($m['color'])?$m['color']:'#155dee') ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>" href="<?= h($dest ?: '/catalog?store='.rawurlencode($m['code'])) ?>"<?= $dest?' target="_blank" rel="noopener"':'' ?>><?php if($logo): ?><img class="mp-logo" alt="" src="<?= h(img_url($logo,400)) ?>"><?php endif; ?><?= h($m['name']) ?></a>
-<?php endforeach; ?></div></section>
 <footer class="ft">
   <div class="wrap">
     <div class="ft-card">
@@ -154,6 +148,11 @@ if (!filter_var($dest,FILTER_VALIDATE_URL) || parse_url($dest,PHP_URL_SCHEME)!==
             </div>
           </div>
         </div>
+      </div>
+      <div class="studio-credit">
+        <img src="/assets/img/baza-studio.webp" alt="" width="44" height="44" loading="lazy">
+        <div><p>Сайт разработала креативная студия <strong>Baza Digital</strong></p><p>Сайт, который приводит клиентов. Соберём такой и для вашего бизнеса.</p></div>
+        <a class="btn btn-white" href="https://bazadigital.ru/" target="_blank" rel="noopener">Обсудить свой сайт <?= icon('arrow') ?></a>
       </div>
       <div class="ft-bottom">
         <p>© <?= date('Y') ?> AVTO-M · <?= h($s['org_name']) ?> · ИНН <?= h($s['inn']) ?> · ОГРНИП <?= h($s['ogrnip']) ?>. Информация на сайте не является публичной офертой. Wildberries и Ozon — товарные знаки их правообладателей.</p>

@@ -57,8 +57,8 @@ function product_mp_list($p) {
   $out = [];
   foreach (marketplaces_all(true) as $code => $m) {
     if (empty($links[$code])) continue;
-    $logo = $m['logo_id'] ? photo_row($m['logo_id']) : null;
-    $out[] = ['code' => $code, 'name' => $m['name'], 'color' => $m['color'], 'ink' => mp_ink($m['color']), 'logo' => $logo ? img_url($logo, 400) : '', 'url' => '/go/' . $code . '/' . (int)$p['id']];
+    $logo = mp_logo($m);
+    $out[] = ['code' => $code, 'name' => $m['name'], 'color' => $m['color'], 'ink' => mp_ink($m['color']), 'logo' => $logo, 'url' => '/go/' . $code . '/' . (int)$p['id']];
   }
   return $out;
 }
@@ -70,11 +70,18 @@ function mp_json($p) { return array_map(fn($m) => ['n' => $m['name'], 's' => mp_
 /** HTML одной кнопки */
 /** Короткое название для узких кнопок: WB, Ozon, Авито, Маркет; у своих площадок — первое слово */
 function mp_short($code, $name) {
-  $k = ['wb' => 'WB', 'ozon' => 'Ozon', 'avito' => 'Авито', 'ymarket' => 'Маркет'][$code] ?? null;
+  $k = ['wb' => 'WB', 'ozon' => 'Ozon', 'avito' => 'Авито', 'ymarket' => 'ЯМ'][$code] ?? null;
   if ($k) return $k;
   $w = preg_split('~\s+~u', trim($name))[0] ?? $name;
   return mb_strlen($w) > 9 ? mb_substr($w, 0, 8) . '.' : $w;
 }
+function mp_logo($marketplace) {
+  $custom = !empty($marketplace['logo_id']) ? photo_row($marketplace['logo_id']) : null;
+  if ($custom) return img_url($custom,400);
+  $code = $marketplace['code'];
+  return in_array($code,['wb','ozon','avito','ymarket'],true) ? '/assets/img/marketplaces/'.$code.'.svg' : '';
+}
+
 function mp_button($m, $cls = '', $short = false) {
   $ic = $m['logo'] ? '<img class="mp-logo" src="' . h($m['logo']) . '" alt="" width="22" height="22" loading="lazy">' : icon('bag');
   // в узких местах (плитки каталога) показывается короткое название — само, по ширине кнопки

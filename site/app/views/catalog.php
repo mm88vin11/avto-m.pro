@@ -8,6 +8,10 @@ $facets = $r['facets'];
 $car = $f['car'];
 $base = $cat ? '/catalog/' . $cat['slug'] : '/catalog';
 $n = count($items);
+$page = max(1,min(max(1,(int)ceil($n/$pageSize)),(int)($_GET['page'] ?? 1)));
+$offset = ($page-1)*$pageSize;
+$catalogPage = fn($n) => $base.qs_without(['page'],$n>1?['page'=>$n]:[]);
+
 
 if ($cat) {
   meta('title', $cat['seo_title'] ?: $cat['name'] . ' — купить с подбором по автомобилю | AVTO-M');
@@ -34,26 +38,28 @@ if ($car) $chips[] = [car_label($car), qs_without(['make', 'model', 'year', 'bod
 if ($f['q'] !== '') $chips[] = ['«' . $f['q'] . '»', qs_without(['q'])];
 foreach ($f['brand'] as $bs) { $bn = $facets['brands'][$bs]['name'] ?? $bs; $q = $_GET; $q['brand'] = array_values(array_diff((array)$q['brand'], [$bs])); $chips[] = [$bn, '?' . http_build_query(array_filter($q))]; }
 foreach ($f['a'] as $code => $rg) { $a = attribute_by_code($code); $q = $_GET; unset($q['a'][$code]); $lbl = $a['name'] . ': ' . ($rg['min'] !== null ? 'от ' . fmt_num($rg['min']) . ' ' : '') . ($rg['max'] !== null ? 'до ' . fmt_num($rg['max']) . ' ' : '') . $a['unit']; $chips[] = [trim($lbl), '?' . http_build_query(array_filter($q))]; }
-$viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' => $v]);
+$viewUrl = fn($v) => $base . qs_without(['view','page'], $v === 'grid' ? [] : ['view' => $v]);
 ?>
 <div class="wrap" id="catalog-root" data-catalog>
+  <?php partial('marketplace_panel'); ?>
   <?= breadcrumbs($crumbs) ?>
   <?php $cover = $cat && !empty($cat['cover_id']) ? photo_row($cat['cover_id']) : null; $art = !$cover && $cat && !empty($cat['photo_id']) ? photo_row($cat['photo_id']) : null; ?>
   <div class="cat-head<?= $cover || $art ? ' has-pic' : '' ?>">
     <div><h1><?= h($h1) ?></h1><?php if ($cat && $cat['intro']): ?><p class="lead"><?= h($cat['intro']) ?></p><?php endif; ?></div>
-    <?php if ($cover): ?><div class="cat-head-pic"><img src="<?= h(img_url($cover, 800)) ?>" srcset="<?= h(img_srcset($cover)) ?>" sizes="380px" alt="" fetchpriority="high"></div>
+    <?php if (!empty($cat['image'])): ?><div class="cat-head-pic cat-group-art"><img src="<?= h($cat['image']) ?>" alt="" width="512" height="512"></div>
+    <?php elseif ($cover): ?><div class="cat-head-pic"><img src="<?= h(img_url($cover, 800)) ?>" srcset="<?= h(img_srcset($cover)) ?>" sizes="380px" alt="" fetchpriority="high"></div>
     <?php elseif ($art): ?><div class="cat-head-pic is-art"><img src="<?= h(img_url($art, 800)) ?>" srcset="<?= h(img_srcset($art)) ?>" sizes="380px" alt="" fetchpriority="high"></div><?php endif; ?>
   </div>
 
   <?php if (!$cat && ($cats = categories_visible())): ?>
   <nav class="chips-nav" aria-label="Категории">
     <a class="chip is-on" href="/catalog" aria-current="page">Все товары</a>
-    <?php foreach ($cats as $c): ?><a class="chip" href="/catalog/<?= h($c['slug']) ?><?= h(qs_without(['brand', 'a'])) ?>"><?= h($c['name']) ?> <small><?= (int)$c['cnt'] ?></small></a><?php endforeach; ?>
+    <?php foreach ($cats as $c): ?><a class="chip" href="/catalog/<?= h($c['slug']) ?><?= h(qs_without(['brand', 'a', 'page'])) ?>"><?= h($c['name']) ?> <small><?= (int)$c['cnt'] ?></small></a><?php endforeach; ?>
   </nav>
   <?php elseif ($cat): ?>
   <nav class="chips-nav" aria-label="Категории">
-    <a class="chip" href="/catalog<?= h(qs_without(['brand', 'a'])) ?>">Все товары</a>
-    <?php foreach (categories_visible() as $c): ?><a class="chip<?= $c['id'] == $cat['id'] ? ' is-on' : '' ?>" href="/catalog/<?= h($c['slug']) ?><?= h(qs_without(['brand', 'a'])) ?>"<?= $c['id'] == $cat['id'] ? ' aria-current="page"' : '' ?>><?= h($c['name']) ?> <small><?= (int)$c['cnt'] ?></small></a><?php endforeach; ?>
+    <a class="chip" href="/catalog<?= h(qs_without(['brand', 'a', 'page'])) ?>">Все товары</a>
+    <?php foreach (categories_visible() as $c): ?><a class="chip<?= $c['id'] == $cat['id'] ? ' is-on' : '' ?>" href="/catalog/<?= h($c['slug']) ?><?= h(qs_without(['brand', 'a', 'page'])) ?>"<?= $c['id'] == $cat['id'] ? ' aria-current="page"' : '' ?>><?= h($c['name']) ?> <small><?= (int)$c['cnt'] ?></small></a><?php endforeach; ?>
   </nav>
   <?php endif; ?>
 
@@ -119,7 +125,7 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
         <label class="sort"><span class="sort-l">Сортировать:</span>
           <select data-sort>
             <?php foreach (['popular' => 'По популярности', 'name' => 'По названию', 'new' => 'Сначала новые'] as $k => $v): ?>
-              <option value="<?= h($base . qs_without(['sort'], $k === 'popular' ? [] : ['sort' => $k])) ?>"<?= $f['sort'] === $k ? ' selected' : '' ?>><?= $v ?></option>
+              <option value="<?= h($base . qs_without(['sort','page'], $k === 'popular' ? [] : ['sort' => $k])) ?>"<?= $f['sort'] === $k ? ' selected' : '' ?>><?= $v ?></option>
             <?php endforeach; ?>
           </select>
         </label>
@@ -140,10 +146,13 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
 
       <?php if ($items): ?>
         <div class="grid<?= $f['view'] === 'list' ? ' grid-list' : '' ?>">
-          <?php foreach ($items as $i => $p) partial('card', ['p' => $p, 'view' => $f['view'], 'eager' => $i < 2, 'more' => $i >= $pageSize]); ?>
+          <?php foreach (array_slice($items,$offset,$pageSize) as $i => $p) partial('card', ['p' => $p, 'view' => $f['view'], 'eager' => $i < 2]); ?>
         </div>
         <?php if ($n > $pageSize): ?>
-        <div class="more-row"><button class="btn btn-soft" type="button" data-more="<?= $pageSize ?>">Показать ещё <span data-more-n><?= min($pageSize, $n - $pageSize) ?></span> <small>из <?= $n - $pageSize ?></small></button></div>
+        <nav class="more-row catalog-pages" aria-label="Страницы каталога">
+          <?php if ($page>1): ?><a class="btn btn-soft" href="<?= h($catalogPage($page-1)) ?>">← Назад</a><?php endif; ?>
+          <?php if ($offset+$pageSize<$n): ?><a class="btn btn-primary" data-catalog-next href="<?= h($catalogPage($page+1)) ?>">Показать ещё <?= min($pageSize,$n-$offset-$pageSize) ?></a><?php endif; ?>
+        </nav>
         <?php endif; ?>
       <?php else: ?>
         <div class="empty panel">
@@ -159,7 +168,7 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
     </section>
   </div>
 
-  <?php if ($cat && !$filtered): ?><div class="section"><?php partial('measure', ['catId' => $cat['id']]); ?></div><?php endif; ?>
+  <?php if ($cat && !$filtered && catalog_group_code($cat['name'])==='struts'): ?><div class="section"><?php partial('measure', ['catId' => $cat['id']]); ?></div><?php endif; ?>
 
   <?php if ($cat && $cat['description'] && !$filtered): ?>
   <section class="seo-text panel"><div class="prose"><?= md($cat['description']) ?></div></section>

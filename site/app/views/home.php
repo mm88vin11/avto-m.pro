@@ -11,7 +11,7 @@ meta('canonical', '/');
 meta('body_class', 'page-home');
 $all = products_all();
 $cats = categories_visible();
-$catBySlug = array_column($cats, null, 'slug');
+$catBySlug = array_column(categories_all(), null, 'slug');
 $catPhoto = function ($cat) use ($all) {
   $ph = photo_row($cat['photo_id']);
   if (!$ph) foreach ($all as $p) if ($p['category_id'] == $cat['id'] && $p['photos']) return $p['photos'][0];
@@ -109,12 +109,13 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
   </div>
   <?php endif; ?>
 
+  <?php partial('marketplace_panel'); ?>
   <?php if (!empty($blkOn['categories']) || !empty($blkOn['cards'])): ?>
   <section class="hm-cats" aria-labelledby="cat-title">
     <div class="sec-h"><h2 id="cat-title"><?= h($c['categories']['title']) ?></h2><a class="pill-link" href="/catalog">Весь каталог<?= icon('arrow') ?></a></div>
     <div class="cc-grid">
       <?php if (!empty($blkOn['categories'])):
-        foreach ($cats as $cat) echo $tile('a', 'href="/catalog/' . h($cat['slug']) . '"', $cat['name'], $cat['cnt'] . ' ' . plural($cat['cnt'], 'товар', 'товара', 'товаров'), $tileImg($catPhoto($cat)));
+        foreach ($cats as $cat) echo $tile('a', 'href="/catalog/' . h($cat['slug']) . '"', $cat['name'], $cat['cnt'] . ' ' . plural($cat['cnt'], 'товар', 'товара', 'товаров'), '<img class="cc-group-art" src="' . h($cat['image']) . '" alt="" loading="lazy" width="512" height="512">');
         echo $tile('a', 'href="/podbor"', 'Подбор по автомобилю', 'Марка, модель, год', $pimg ? $tileImg($pimg) : '<span class="cc-3d">' . icon3d('car', 160) . '</span>');
       endif;
       if (!empty($blkOn['cards'])) {

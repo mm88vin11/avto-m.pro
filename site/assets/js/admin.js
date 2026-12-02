@@ -155,7 +155,7 @@
   d.addEventListener('click', function (e) { var c = e.target.closest('[data-copy]'); if (c && navigator.clipboard) navigator.clipboard.writeText(c.getAttribute('data-copy')).then(function () { toast('Скопировано'); }); });
 
   // автоотправка фильтров
-  $$('[data-autosubmit]').forEach(function (f) { var t; f.addEventListener('input', function (e) { clearTimeout(t); t = setTimeout(function () { f.submit(); }, e.target.type === 'search' ? 450 : 0); }); });
+  $$('[data-autosubmit]').forEach(function (f) { var t; f.addEventListener('input', function (e) { clearTimeout(t); t = setTimeout(function () { if (f.closest('.a-main') && f.matches('.a-filters') && location.pathname.endsWith('/admin/products') && $('[data-product-loading]')) $('[data-product-loading]').hidden = false; f.submit(); }, e.target.type === 'search' ? 450 : 0); }); });
 
   // защита от потери несохранённых правок
   $$('[data-dirty-guard]').forEach(function (f) {
@@ -374,4 +374,22 @@ document.addEventListener('click', function (e) {
   box.addEventListener('keydown',e=>{if(e.key==='Escape')results.hidden=true;
     if(e.key==='Enter' && !results.hidden){const a=results.querySelector('a:not([hidden])');if(a)a.click();}});
   document.addEventListener('click',e=>{if(!box.parentElement.contains(e.target))results.hidden=true;});
+})();
+
+(() => {
+  const indicator = document.querySelector('[data-product-loading]');
+  if (!indicator) return;
+  document.addEventListener('click',event => {
+    const link = event.target.closest('a[href]');
+    const productsPath = (document.documentElement.dataset.base || '') + '/admin/products';
+    if (link && (link.matches('[data-product-nav]') || (link.origin === location.origin && link.pathname === productsPath)) && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) indicator.hidden=false;
+  });
+  document.addEventListener('submit',event => {
+    if (location.pathname.endsWith('/admin/products') && event.target.matches('.a-filters, .bulk-product-tools, .row-pricing form')) indicator.hidden=false;
+  });
+  const selectPage = document.querySelector('[data-select-page]');
+  if (selectPage) selectPage.addEventListener('change',() => {
+    document.querySelectorAll('input[form="bulk-remove"]').forEach(input => {input.checked=selectPage.checked;});
+  });
+  window.addEventListener('pageshow',() => {indicator.hidden=true;});
 })();

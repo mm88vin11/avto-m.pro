@@ -13,8 +13,8 @@ function categories_all($onlyPublished = true) {
   return $c[$k];
 }
 /** Категории для витрины: опубликованные и с товарами */
-function categories_visible() { return array_filter(categories_all(), fn($c) => $c['cnt'] > 0); }
-function category_by_slug($slug) { return q_one('SELECT * FROM categories WHERE slug = ? AND published = 1', [$slug]); }
+function categories_visible() { return array_filter(catalog_groups(), fn($c) => $c['cnt'] > 0); }
+function category_by_slug($slug) { foreach (catalog_groups() as $group) if ($group['slug']===$slug) return $group; return q_one('SELECT * FROM categories WHERE slug = ? AND published = 1', [$slug]); }
 
 function brands_all($onlyPublished = true) {
   static $b = [];
@@ -58,16 +58,21 @@ function products_all($includeHidden = false) {
   $savedPrices = setting_raw('mp_display_prices') ?: [];
   $priceSettings = setting_raw('mp_api') ?: [];
   $manual=array_flip(array_column(q_all("SELECT substr(key,14) AS id FROM settings WHERE key LIKE 'manual_price.%' AND value='true'"),'id'));
-  $discounts = wb_discount_rules();
-  $defaultDiscount = setting_raw('wb_discount_default');
+  $discounts = mp_discount_rules();
+  $defaultDiscount = mp_discount_default();
+  $manualMarketPrices = mp_manual_price_rows(array_keys($list));
   foreach ($list as &$entry) {
     $entry['mp_prices'] = [];
     foreach ($savedPrices as $code => $snapshot) {
       $pair = $snapshot['items'][$entry['sku']] ?? null;
       if ($pair && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
     }
+    $manualPrices = $manualMarketPrices[$entry['id']] ?? [];
+    foreach ($manualPrices as $code=>$pair) {
+      if (!empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
+    }
     $entry['manual_price']=isset($manual[$entry['id']]);
-    $entry['site_offer'] = wb_site_price(wb_reference_price($savedPrices, $entry['sku']), $discounts[$entry['id']] ?? $defaultDiscount);
+    $entry['site_offer'] = mp_site_offer($savedPrices,$entry['sku'],$discounts[$entry['id']] ?? $defaultDiscount,$manualPrices);
     if ($entry['site_offer']) {
       $entry['price_from'] = $entry['site_offer']['current'];
       continue;
@@ -295,7 +300,7 @@ function filters_from_query() {
 function name_suggestions($catId = null) {
   $out = [];
   foreach (products_all() as $p) {
-    if ($catId && $p['category_id'] != $catId) continue;
+    if (!catalog_category_matches($catId,$p)) continue;
     $t = trim(preg_split('~\s+(для|[A-Z][A-Za-z-]+)\b~u', $p['name'])[0]);
     if ($t !== '' && mb_strlen($t) > 3) $out[mb_strtolower($t)] = $t;
   }
@@ -307,7 +312,7 @@ function name_suggestions($catId = null) {
 /** Применяет фильтры. Возвращает ['items' => [...товар + match], 'facets' => ...] */
 function catalog_query($catId, $f) {
   $all = products_all();
-  $base = array_filter($all, fn($p) => !$catId || $p['category_id'] == $catId);
+  $base = array_filter($all, fn($p) => catalog_category_matches($catId,$p));
   if ($f['q'] !== '') $base = array_intersect_key($base, array_flip(search_ids($f['q'])));
   $brands = brands_all();
   $items = [];

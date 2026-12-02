@@ -153,7 +153,7 @@ a_head('Маркетплейсы', '/products');
     <div class="a-store a-store-h"><span>Логотип</span><span>Название и домены</span><span>Цвет</span><span>Порядок</span><span>Показывать</span><span></span></div>
     <?php foreach (marketplaces_all() as $code => $m): $cnt = (int)q_val('SELECT COUNT(*) FROM product_links WHERE mp_id = ?', [$m['id']]); ?>
     <div class="a-store">
-      <div class="a-store-logo"><?= a_photo_pick('store[' . (int)$m['id'] . '][logo_id]', (int)$m['logo_id'], 'Логотип') ?></div>
+      <div class="a-store-logo"><?= a_photo_pick('store[' . (int)$m['id'] . '][logo_id]', (int)$m['logo_id'], 'Логотип','512 × 512') ?></div>
       <div class="a-store-main">
         <input name="store[<?= (int)$m['id'] ?>][name]" value="<?= h($m['name']) ?>" aria-label="Название" required maxlength="40">
         <input name="store[<?= (int)$m['id'] ?>][domains]" value="<?= h($m['domains']) ?>" aria-label="Домены" placeholder="market.yandex.ru">
@@ -167,7 +167,7 @@ a_head('Маркетплейсы', '/products');
     </div>
     <?php endforeach; ?>
     <div class="a-store a-store-new">
-      <div class="a-store-logo"><?= a_photo_pick('store[new][logo_id]', 0, 'Логотип') ?></div>
+      <div class="a-store-logo"><?= a_photo_pick('store[new][logo_id]', 0, 'Логотип','512 × 512') ?></div>
       <div class="a-store-main"><input name="store[new][name]" placeholder="Новая площадка: например, Мегамаркет" aria-label="Название новой площадки" maxlength="40"><input name="store[new][domains]" placeholder="megamarket.ru" aria-label="Домены новой площадки"></div>
       <label class="a-store-color"><input type="color" name="store[new][color]" value="#0a5cff" aria-label="Цвет кнопки"></label>
       <span></span><span></span><span></span>

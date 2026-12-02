@@ -71,7 +71,7 @@ a_head($row ? $row['title'] : 'Новая новость', '/news');
         <?= a_field('title', 'Заголовок', $data['title'], ['required' => true, 'error' => $errors['title'] ?? '', 'attrs' => ' maxlength="160" data-slug-src', 'placeholder' => 'Например: в каталоге появились упоры капота']) ?>
         <?= a_field('lead', 'Коротко — видно в списке новостей', $data['lead'], ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'attrs' => ' maxlength="400"']) ?>
         <?= a_field('body', 'Текст', $data['body'], ['type' => 'textarea', 'rows' => 12, 'error' => $errors['body'] ?? '', 'hint' => 'Пустая строка — новый абзац. «## » — подзаголовок. «- » — пункт списка. **жирный**. Ссылка: [текст](/catalog).']) ?>
-        <?= a_photo_pick('photo_id', (int)$data['photo_id'], 'Картинка — без текста внутри, лучше горизонтальная') ?>
+        <?= a_photo_pick('photo_id', (int)$data['photo_id'], 'Картинка — без текста внутри, лучше горизонтальная','1200 × 675') ?>
       </section>
       <section class="a-card a-step-opt">
         <h2>Для Яндекса и Google <span class="a-opt">можно не заполнять</span></h2>

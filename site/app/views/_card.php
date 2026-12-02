@@ -25,7 +25,9 @@ $bc = $badge === '' ? '' : (str_contains($badge, 'нов') ? ' b-new' : (str_con
 ?>
 <article class="pc<?= $view === 'list' ? ' pc-row' : '' ?><?= !empty($more) ? ' is-more' : '' ?>" data-product="<?= (int)$p['id'] ?>">
   <a class="pc-img" href="<?= h($url) ?>" tabindex="-1" aria-hidden="true">
+    <?php if ($ph): ?>
     <?= picture($ph, $p['name'], $view === 'list' ? '200px' : '(max-width: 599px) 46vw, (max-width: 1099px) 30vw, 240px', !empty($eager)) ?>
+    <?php else: ?><img class="category-preview-photo" src="<?= h(category_illustration($p)) ?>" alt="" width="512" height="512" loading="lazy"><span class="category-preview-caption">Иллюстрация категории</span><?php endif; ?>
     <?php if ($p['badge']): ?><span class="pc-badge<?= $bc ?>"><?= h($p['badge']) ?></span><?php endif; ?>
     <?php if ($b): ?><span class="pc-brand"><?= h($b['name']) ?></span><?php endif; ?>
   </a>

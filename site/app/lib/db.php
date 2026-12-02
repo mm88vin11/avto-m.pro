@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 9;
+const DB_SCHEMA_VERSION = 10;
 
 function db() {
   static $pdo = null;
@@ -165,6 +165,9 @@ SQL);
     foreach ([['wb', 'Wildberries', '#b02bc7', 10, 1, 1, 'wildberries.ru, wb.ru'], ['ozon', 'Ozon', '#005bff', 20, 1, 1, 'ozon.ru'],
               ['avito', 'Авито', '#0aa5f0', 30, 1, 1, 'avito.ru'], ['ymarket', 'Яндекс Маркет', '#ffcc00', 40, 1, 1, 'market.yandex.ru, ya.cc']] as $m) $ins->execute($m);
   }
+  $pdo->exec('CREATE INDEX IF NOT EXISTS products_sort ON products(sort,id);
+    CREATE INDEX IF NOT EXISTS photos_product_order ON product_photos(product_id,sort,photo_id);
+    CREATE INDEX IF NOT EXISTS compat_product ON compat(product_id)');
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();
 }

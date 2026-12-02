@@ -75,7 +75,7 @@ if (!admin_user()) {
 }
 
 /* --- разделы --- */
-backup_auto(); // ежедневная копия при первом заходе в админку за сутки
+
 $r0 = $a[0] ?? '';
 switch ($r0) {
   case '': case 'login': require __DIR__ . '/dashboard.php'; break;

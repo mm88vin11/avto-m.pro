@@ -57,6 +57,7 @@ function a_head($title, $active = '') {
   <form method="post" action="/admin/logout"><?= csrf_field() ?><button type="submit"><?= a_icon('arrow-left') ?><span>Выйти</span></button></form>
 </nav>
 <main class="a-main" id="main">
+<p class="product-list-loading" data-product-loading hidden role="status"><span aria-hidden="true"></span> Загружаем товары…</p>
 <?php $stour = a_section_tour($active); if ($stour): ?><script type="application/json" id="a-stour" data-sec="<?= h($active === '' ? 'home' : $active) ?>"><?= json_encode($stour, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script><?php endif; ?>
 <?= a_onboard_html($u) ?>
 <?= a_section_help($active) ?>
@@ -105,12 +106,17 @@ function a_check($name, $label, $checked, $hint = '') {
 }
 
 /** Выбор фото: превью + кнопка загрузки, значение — id фото */
-function a_photo_pick($name, $photoId, $label = 'Фото') {
+function a_photo_pick($name, $photoId, $label = 'Фото', $size = null) {
   $ph = $photoId ? photo_row($photoId) : null;
+  if ($size === null) {
+    $sizes = ['banner_id'=>'1600 × 600','banner_m_id'=>'900 × 780','bg_id'=>'1600 × 600','bg_m_id'=>'900 × 780','img_id'=>'800 × 800'];
+    preg_match('~(?:^|\[)([a-z_]+)\]?$~D',$name,$field);
+    $size = $sizes[$field[1] ?? $name] ?? '1200 × 900';
+  }
   return '<div class="a-field"><span class="a-lbl">' . h($label) . '</span><div class="a-photo-pick" data-photo-pick><input type="hidden" name="' . h($name) . '" value="' . (int)$photoId . '">'
     . '<div class="a-photo-prev">' . ($ph ? '<img src="' . h(img_url($ph, 400)) . '" alt="">' : a_icon('photo')) . '</div>'
     . '<div class="a-photo-btns"><label class="a-btn a-btn-soft"><input type="file" accept="image/jpeg,image/png,image/webp" hidden data-photo-file>' . a_icon('plus') . 'Загрузить</label>'
-    . '<button type="button" class="a-btn a-btn-ghost" data-photo-clear' . ($ph ? '' : ' hidden') . '>Убрать</button></div></div></div>';
+    . '<button type="button" class="a-btn a-btn-ghost" data-photo-clear' . ($ph ? '' : ' hidden') . '>Убрать</button></div></div><small class="a-hint">Рекомендуемый размер '.h($size).' px</small></div>';
 }
 
 function a_status_badge($p, $hasDraft) {

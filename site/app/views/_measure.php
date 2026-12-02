@@ -6,7 +6,7 @@
 $catId = $catId ?? null;
 $list = [];
 foreach (products_all() as $p) {
-  if ($catId && $p['category_id'] != $catId) continue;
+  if (!catalog_category_matches($catId,$p)) continue;
   if (!isset($p['attrs']['length']) || !is_numeric($p['attrs']['length'])) continue;
   $ph = product_photo($p);
   $list[] = ['id' => (int)$p['id'], 'n' => $p['name'], 'sku' => $p['sku'], 'u' => product_url($p), 'img' => $ph ? img_url($ph, 400) : '',

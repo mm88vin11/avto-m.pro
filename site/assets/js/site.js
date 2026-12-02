@@ -108,40 +108,11 @@
     toastT = setTimeout(function () { toastEl.classList.add('is-out'); toastT2 = setTimeout(function () { toastEl.hidden = true; }, 320); }, 3000);
   }
 
-  /* ---------- шапка ----------
-     Прокрутили вниз — шапка уезжает (на компьютере остаётся строка «Каталог продукции» с поиском, на телефоне
-     прячется целиком). Чтобы вернуть её, достаточно немного прокрутить вверх — на 48 px, а не на любой случайный
-     сдвиг пальца. Пока открыто меню, подсказки поиска или фокус в поиске, шапка не прячется. */
-  var head = $('[data-head]'), headTop = null, wide = window.matchMedia('(min-width: 1000px)');
-  // Решение «спрятать/показать» — с запасом хода (как на baza.digital): мелкие подёргивания пальца, «оттяжка» Safari
-  // у краёв страницы и подгрузка картинок (страница меняет высоту) шапку не трогают. Высоты читаем один раз — не на каждом кадре.
-  var lastY = Math.max(0, window.scrollY), acc = 0, headHidden = false, headTick = false, headH = 0, freezeTill = 0;
-  function measureHead() { headH = head.offsetHeight; head.style.setProperty('--head-shift', (headTop && headTop.offsetHeight ? headTop.offsetHeight : 0) + 'px'); }
-  function setHead(hide) {
-    if (hide === headHidden) return;
-    headHidden = hide;
-    head.classList.toggle('is-hidden', hide);
-  }
-  function onScroll() {
-    headTick = false;
-    var raw = window.scrollY, max = d.documentElement.scrollHeight - window.innerHeight;
-    if (raw < 0 || raw > max + 1) return; // «оттяжка» у верха и низа страницы на телефоне
-    var y = raw, dy = y - lastY; lastY = y;
-    head.classList.toggle('is-scrolled', y > 4);
-    var busy = html.classList.contains('menu-on') || (d.activeElement && d.activeElement.closest && d.activeElement.closest('[data-search]'));
-    if (busy || y < headH + 40 || wide.matches) { acc = 0; setHead(false); return; } // на компьютере синяя строка всегда на экране (30.11)
-    if (performance.now() < freezeTill) { acc = 0; return; } // высота страницы меняется — это не жест человека
-    acc = (dy > 0) === (acc > 0) ? acc + dy : dy;
-    if (acc > 36) setHead(true);
-    else if (acc < -14) setHead(false);
-  }
+  var head = $('[data-head]'), wide = window.matchMedia('(min-width: 1000px)');
   if (head) {
-    measureHead();
-    window.addEventListener('scroll', function () { if (!headTick) { headTick = true; requestAnimationFrame(onScroll); } }, { passive: true });
-    window.addEventListener('resize', function () { measureHead(); }, { passive: true });
-    if ('ResizeObserver' in window) { var lastH = 0; new ResizeObserver(function () { var h = d.documentElement.scrollHeight; if (lastH && h !== lastH) freezeTill = performance.now() + 250; lastH = h; }).observe(body); }
-    head.addEventListener('focusin', function () { setHead(false); });
-    onScroll();
+    var updateHead = function () { head.classList.toggle('is-scrolled', window.scrollY > 4); };
+    window.addEventListener('scroll', updateHead, { passive: true });
+    updateHead();
   }
 
   /* ---------- левая колонка главной: закреплена при прокрутке (компьютер) ----------
@@ -564,6 +535,30 @@
       t = setTimeout(function () { if (isDesktop()) { refocusName = true; load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); } else liveCount(); }, 450);
     });
     form.addEventListener('submit', function (e) { e.preventDefault(); closeFilters(); load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); });
+    root.addEventListener('click', function (e) {
+      var next = e.target.closest('[data-catalog-next]');
+      if (!next || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (next.getAttribute('aria-busy') === 'true') return;
+      next.setAttribute('aria-busy','true');
+      next.textContent = 'Загружаем…';
+      var url = next.href;
+      fetch(url).then(function (response) {
+        if (!response.ok) throw Error();
+        return response.text();
+      }).then(function (markup) {
+        var doc = new DOMParser().parseFromString(markup,'text/html');
+        var cards = $$('[data-results] .grid > .pc',doc);
+        var grid = $('[data-results] .grid',root);
+        if (!cards.length || !grid) throw Error();
+        cards.forEach(function (card) { grid.appendChild(card); });
+        var nav = $('.catalog-pages',doc);
+        if (nav) next.closest('nav').replaceWith(nav); else next.closest('nav').remove();
+        reveal(grid,true); counts();
+        var firstLink = $('.pc-title a',cards[0]);
+        if (firstLink) firstLink.focus({preventScroll:true});
+      }).catch(function () { location.href=url; });
+    });
     root.addEventListener('click', function (e) {
       var a = e.target.closest('.active-chips a, .viewsw a, .carbar a, .empty a');
       if (a && a.href.indexOf(location.origin + B + '/catalog') === 0) { e.preventDefault(); if (a.closest('.carbar')) { store.set('avtom-car', null); renderGarage(); } load(a.href, true); }
