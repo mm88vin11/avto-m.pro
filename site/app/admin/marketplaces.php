@@ -35,6 +35,12 @@ if (a_require_post()) {
     redirect('/admin/products/mp#stores');
   }
   if (!is_owner()) { flash('Ключи маркетплейсов меняет только владелец.', 'err'); redirect('/admin/products/mp'); }
+  if ($act === 'content_queue' || $act === 'content_options') {
+    setting_save('mp_content_auto', isset($_POST['content_auto']));
+    if ($act === 'content_queue') setting_save('mp_content_requested', bin2hex(random_bytes(8)));
+    flash($act === 'content_queue' ? 'Импорт поставлен в очередь. Результат появится здесь после обработки.' : 'Настройка импорта сохранена.');
+    redirect('/admin/products/mp#card-content');
+  }
   if ($act === 'save' || $act === 'check' || $act === 'sync') {
     $new = $cfg;
     foreach (['ozon_client_id', 'ozon_api_key', 'wb_token'] as $k) {
@@ -83,6 +89,23 @@ a_head('Маркетплейсы', '/products');
     <?php foreach (['links', 'price'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($cfg[$k]) ?>"><?php endforeach; ?><?php if ($cfg['stock'] === '1'): ?><input type="hidden" name="stock" value="1"><?php endif; ?><?php if ($cfg['auto'] === '1'): ?><input type="hidden" name="auto" value="1"><?php endif; ?>
     <?php foreach (['ozon_client_id', 'ozon_api_key', 'wb_token'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($mask($cfg[$k])) ?>"><?php endforeach; ?>
     <button class="a-btn a-btn-primary" type="submit">Применить эти изменения</button></form><?php endif; ?>
+</section>
+<?php endif; ?>
+
+<?php if (is_owner()): $contentLast = setting_raw('mp_content_last'); ?>
+<section class="a-card" id="card-content">
+  <h2>Фото, описание и характеристики</h2>
+  <p>Импорт по артикулу продавца для существующих товаров. Заполняются пустые описания, галереи и недостающие характеристики. Товары с черновиками пропускаются. Сначала проверяется Wildberries, затем Ozon.</p>
+  <form method="post">
+    <?= csrf_field() ?>
+    <?= a_check('content_auto', 'Загружать ежедневно', setting_raw('mp_content_auto') !== false, 'Используются сохранённые ниже ключи.') ?>
+    <button class="a-btn a-btn-soft" name="action" value="content_options">Сохранить расписание</button>
+    <button class="a-btn a-btn-primary" name="action" value="content_queue">Запустить импорт</button>
+  </form>
+  <?php if (setting_raw('mp_content_requested')): ?><p>Запрос принят планировщиком. Обновите страницу через несколько минут.</p><?php endif; ?>
+  <?php if ($contentLast): ?><p>Последняя обработка · <?= h($contentLast['at']) ?></p>
+  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · совпало <?= (int)$st['matched'] ?>, обновлено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>.</p><?php endforeach; ?>
+  <?php foreach (array_slice($contentLast['errors'],0,12) as $error): ?><p class="a-err"><?= h($error) ?></p><?php endforeach; endif; ?>
 </section>
 <?php endif; ?>
 

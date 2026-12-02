@@ -39,10 +39,7 @@ function mp_http($method, $url, array $headers, $body = null, $timeout = 40) {
   return $j;
 }
 
-/** Ozon: все товары продавца → [артикул => ['url', 'price', 'stock']] */
-function mp_ozon_fetch($clientId, $apiKey) {
-  $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
-  $h = ['Client-Id: ' . $clientId, 'Api-Key: ' . $apiKey];
+function mp_ozon_offers($base, $h) {
   $offers = []; $last = '';
   for ($page = 0; $page < 50; $page++) {
     $r = mp_http('POST', $base . '/v3/product/list', $h, ['filter' => ['visibility' => 'ALL'], 'last_id' => $last, 'limit' => 1000]);
@@ -51,6 +48,14 @@ function mp_ozon_fetch($clientId, $apiKey) {
     $last = (string)($res['last_id'] ?? '');
     if ($last === '' || count($res['items'] ?? []) < 1000) break;
   }
+  return array_values(array_unique($offers));
+}
+
+/** Ozon: все товары продавца → [артикул => ['url', 'price', 'stock']] */
+function mp_ozon_fetch($clientId, $apiKey) {
+  $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
+  $h = ['Client-Id: ' . $clientId, 'Api-Key: ' . $apiKey];
+  $offers = mp_ozon_offers($base, $h);
   $out = [];
   foreach (array_chunk(array_values(array_unique($offers)), 1000) as $chunk) {
     $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
@@ -68,6 +73,17 @@ function mp_ozon_fetch($clientId, $apiKey) {
   return $out;
 }
 
+function mp_wb_cards($content, $h) {
+  $cursor = ['limit' => 100];
+  for ($page = 0; $page < 200; $page++) {
+    $r = mp_http('POST', $content . '/content/v2/get/cards/list', $h, ['settings' => ['cursor' => $cursor, 'filter' => ['withPhoto' => -1]]]);
+    yield from ($r['cards'] ?? []);
+    $cur = $r['cursor'] ?? [];
+    if (count($r['cards'] ?? []) < 100 || empty($cur['nmID'])) break;
+    $cursor = ['limit' => 100, 'updatedAt' => $cur['updatedAt'] ?? null, 'nmID' => $cur['nmID']];
+  }
+}
+
 /** Wildberries: карточки, цены со скидкой и остатки → [артикул => ['url', 'price', 'stock']] */
 function mp_wb_fetch($token) {
   $content = rtrim(cfg('wb_content_api') ?: 'https://content-api.wildberries.ru', '/');
@@ -75,18 +91,11 @@ function mp_wb_fetch($token) {
   $stats = rtrim(cfg('wb_stats_api') ?: 'https://statistics-api.wildberries.ru', '/');
   $h = ['Authorization: ' . $token];
   $out = []; $byNm = [];
-  $cursor = ['limit' => 100];
-  for ($page = 0; $page < 200; $page++) {
-    $r = mp_http('POST', $content . '/content/v2/get/cards/list', $h, ['settings' => ['cursor' => $cursor, 'filter' => ['withPhoto' => -1]]]);
-    foreach ($r['cards'] ?? [] as $c) {
+    foreach (mp_wb_cards($content, $h) as $c) {
       if (empty($c['vendorCode']) || empty($c['nmID'])) continue;
       $out[(string)$c['vendorCode']] = ['url' => 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx', 'price' => null, 'stock' => null];
       $byNm[(int)$c['nmID']] = (string)$c['vendorCode'];
     }
-    $cur = $r['cursor'] ?? [];
-    if (count($r['cards'] ?? []) < 100 || empty($cur['nmID'])) break;
-    $cursor = ['limit' => 100, 'updatedAt' => $cur['updatedAt'] ?? null, 'nmID' => $cur['nmID']];
-  }
   // цены: берём цену со скидкой первого размера
   try {
     for ($off = 0; $off < 50000; $off += 1000) {
