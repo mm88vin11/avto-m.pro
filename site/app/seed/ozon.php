@@ -65,10 +65,12 @@ function seed_ozon(PDO $pdo) {
   $mkSort = (int)$one('SELECT COALESCE(MAX(sort), 0) FROM makes');
   foreach ($data['makes'] as $make => $m) {
     $mid = (int)$one('SELECT id FROM makes WHERE name = ? COLLATE NOCASE', [$make]);
+    if (!$mid) $mid = (int)$one('SELECT id FROM makes WHERE slug = ?', [slugify($make)]);
     if (!$mid) $mid = $ins('makes', ['slug' => slugify($make), 'name' => $make, 'aliases' => $m['aliases'], 'sort' => $mkSort += 10]);
     $ms = (int)$one('SELECT COALESCE(MAX(sort), 0) FROM models WHERE make_id = ?', [$mid]);
     foreach ($m['models'] as $name => $mo) {
       $id = (int)$one('SELECT id FROM models WHERE make_id = ? AND name = ? COLLATE NOCASE', [$mid, $name]);
+      if (!$id) $id = (int)$one('SELECT id FROM models WHERE make_id = ? AND slug = ?', [$mid, slugify($name)]);
       if (!$id) $id = $ins('models', ['make_id' => $mid, 'slug' => slugify($name), 'name' => $name, 'aliases' => $mo['aliases'], 'year_from' => $mo['year_from'], 'year_to' => $mo['year_to'], 'bodies' => $mo['bodies'], 'sort' => $ms += 10]);
       $md["$make|$name"] = $id;
     }
@@ -112,29 +114,35 @@ function seed_ozon(PDO $pdo) {
 }
 
 /** Догружает фото товаров из начального наполнения: не больше $max за один запрос */
-function ozon_photos_step(PDO $pdo, $max = 15) {
-  $st = $pdo->prepare('SELECT value FROM settings WHERE key = ?');
-  $st->execute(['seed.photos_pending']);
-  $raw = $st->fetchColumn();
-  if ($raw === false) return;
-  $list = json_decode($raw, true) ?: [];
-  @set_time_limit(120);
-  $done = 0;
-  while ($list && $done < $max) {
-    [$pid, $file, $alt] = array_shift($list);
-    $path = APP_DIR . '/seed/photos/' . $file;
+function ozon_photos_step(PDO $pdo, $max = 4) {
+  $lock = @fopen(cfg('data_dir') . '/ozon-photos.lock', 'c');
+  if (!$lock) return;
+  try {
+    if (!flock($lock, LOCK_EX | LOCK_NB)) return;
+    $raw = $pdo->query("SELECT value FROM settings WHERE key = 'seed.photos_pending'")->fetchColumn();
+    $list = $raw ? json_decode($raw, true) : [];
+    if (!$list) return;
     $exists = $pdo->prepare('SELECT 1 FROM products WHERE id = ? AND NOT EXISTS (SELECT 1 FROM product_photos WHERE product_id = ?)');
-    $exists->execute([$pid, $pid]);
-    if (is_file($path) && $exists->fetchColumn()) {
-      try {
+    $link = $pdo->prepare('INSERT INTO product_photos (product_id, photo_id, sort, alt) VALUES (?, ?, 0, ?)');
+    for ($i = 0; $list && $i < $max; $i++) {
+      [$pid, $file, $alt] = $list[0];
+      $path = APP_DIR . '/seed/photos/' . $file;
+      $exists->execute([$pid, $pid]);
+      $needsPhoto = $exists->fetchColumn();
+      $exists->closeCursor();
+      if ($needsPhoto && is_file($path)) {
         $phId = image_import($path, basename($path));
-        $pdo->prepare('INSERT INTO product_photos (product_id, photo_id, sort, alt) VALUES (?, ?, 0, ?)')->execute([$pid, $phId, $alt]);
-      } catch (Throwable $e) { log_err('seed photo ' . $file . ': ' . $e->getMessage()); }
+        $link->execute([$pid, $phId, $alt]);
+      }
+      array_shift($list);
     }
-    $done++;
+    if ($list) $pdo->prepare("UPDATE settings SET value = ? WHERE key = 'seed.photos_pending'")->execute([json_encode($list, JSON_UNESCAPED_UNICODE)]);
+    else $pdo->exec("DELETE FROM settings WHERE key = 'seed.photos_pending'");
+  } catch (Throwable $e) {
+    log_err('seed photo: ' . $e->getMessage());
+  } finally {
+    fclose($lock);
   }
-  if ($list) $pdo->prepare('UPDATE settings SET value = ? WHERE key = ?')->execute([json_encode($list, JSON_UNESCAPED_UNICODE), 'seed.photos_pending']);
-  else $pdo->prepare('DELETE FROM settings WHERE key = ?')->execute(['seed.photos_pending']);
 }
 
 /** Строка под названием: что в комплекте и куда ещё подходит */
