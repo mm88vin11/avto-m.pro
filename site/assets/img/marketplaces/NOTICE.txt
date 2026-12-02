@@ -1,4 +1,7 @@
-Marketplace brand icons from Arcticons by Arcticons contributors.
+Avito, Ozon and Yandex Market community icons from Arcticons by Arcticons contributors.
 Source https://github.com/Arcticons-Team/Arcticons/tree/main/icons/white
-Files avito.svg, ozon.svg, wildberries.svg and yandex_market.svg are used as supplied.
+Files avito.svg, ozon.svg, yandex_market.svg are used as supplied.
 Their trademarks belong to their owners. See LICENSE.txt for the source project's license.
+
+WB brand mark from the public @wildberries/ui-kit package, LogoLarge component.
+https://www.npmjs.com/package/@wildberries/ui-kit
