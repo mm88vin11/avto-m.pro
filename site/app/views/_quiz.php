@@ -16,7 +16,7 @@ foreach (products_all() as $p) {
   $codes = array_values(array_filter(array_merge([norm_code($p['sku'])], explode(' ', (string)$p['oem_norm']))));
   $items[] = [
     'id' => (int)$p['id'], 'n' => $p['name'], 'sku' => $p['sku'], 'u' => product_url($p), 'cat' => $cat['slug'] ?? '',
-    'img' => $ph ? img_url($ph, 400) : '', 'wb' => $p['wb_url'] ? '/go/wb/' . $p['id'] : '', 'oz' => $p['ozon_url'] ? '/go/ozon/' . $p['id'] : '',
+    'img' => $ph ? img_url($ph, 400) : '', 'mp' => mp_json($p),
     'sp' => array_map(fn($x) => $x[0] . ': ' . $x[1], product_key_specs($p, 2)), 'kit' => $p['kit'], 'codes' => $codes,
     'cp' => array_map(fn($c) => ['mk' => $c['make'], 'mkn' => $c['make_name'], 'md' => $c['model'], 'mdn' => $c['model_name'], 'yf' => $c['year_from'], 'yt' => $c['year_to'], 'b' => $c['bodies'], 'e' => $c['engines']], $p['compat']),
   ];

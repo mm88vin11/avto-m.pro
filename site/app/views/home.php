@@ -184,7 +184,7 @@ case 'about': $ab = $c['about']; $bset = site_img_srcset('about-building'); ?>
 
 case 'products':
   $list = array_values($all);
-  usort($list, fn($a, $b) => [($b['wb_url'] || $b['ozon_url']) ? 1 : 0, $b['photos'] ? 1 : 0, -$a['sort']] <=> [($a['wb_url'] || $a['ozon_url']) ? 1 : 0, $a['photos'] ? 1 : 0, -$b['sort']]);
+  usort($list, fn($a, $b) => [has_mp($b) ? 1 : 0, $b['photos'] ? 1 : 0, -$a['sort']] <=> [has_mp($a) ? 1 : 0, $a['photos'] ? 1 : 0, -$b['sort']]);
   $list = array_slice($list, 0, 8); if (!$list) break; ?>
 <section class="wrap band" aria-labelledby="prod-title">
   <div class="sec-h"><h2 id="prod-title"><?= h($c['products']['title']) ?></h2><a class="pill-link" href="/catalog">Все товары<?= icon('arrow') ?></a></div>
@@ -235,6 +235,13 @@ case 'quiz': ?>
 <section class="wrap band band-flat"><?php partial('quiz', ['id' => 'quiz']); ?></section>
 <?php break;
 endswitch; endforeach; ?>
+
+<?php $hnews = q_all('SELECT * FROM news WHERE published = 1 AND published_at <= ? ORDER BY published_at DESC, id DESC LIMIT 3', [now()]); if ($hnews): ?>
+<section class="wrap band home-news" aria-labelledby="news-h">
+  <div class="sec-h"><h2 id="news-h">Новости</h2><a class="btn btn-soft" href="/novosti">Все новости<?= icon('arrow') ?></a></div>
+  <div class="news-grid"><?php foreach ($hnews as $x) partial('news_card', ['x' => $x]); ?></div>
+</section>
+<?php endif; ?>
 
 <section class="wrap band band-help" aria-labelledby="help-m-title">
   <img src="<?= h(site_img('ui-support')) ?>" alt="" width="84" height="84" loading="lazy">

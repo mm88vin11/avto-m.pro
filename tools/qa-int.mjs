@@ -32,7 +32,7 @@ await p.goto(base + '/compare'); await p.waitForSelector('.cmp');
 await p.screenshot({ path: out + '/int-compare.png', fullPage: true });
 await p.goto(base + '/product/gazovye-upory-bagazhnika-liftautopro-dlya-ford-focus-ii-universal-lap-10375');
 await p.waitForTimeout(300);
-console.log('совместимость в карточке (машина из подбора — седан):', await p.locator('[data-fitbox]').getAttribute('data-state'));
+console.log('в карточке: применимость —', (await p.locator('.spec-fit dd').first().innerText()).replace(/\s+/g, ' ').slice(0, 60), '· кнопка «Помогите подобрать»:', await p.locator('.help-pick-panel [data-lead=vin]').count());
 await p.screenshot({ path: out + '/int-fit.png' });
 await p.goto(base + '/'); await p.fill('#q', 'фокус 2 универ'); await p.waitForTimeout(700);
 console.log('подсказки поиска:', await p.locator('.sg-item').count());

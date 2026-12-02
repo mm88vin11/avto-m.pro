@@ -37,6 +37,7 @@ function product_snapshot($id) {
   if (!$p) return null;
   $d = [];
   foreach (['name', 'slug', 'sku', 'category_id', 'brand_id', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc', 'published'] as $f) $d[$f] = $p[$f] ?? '';
+  $one = [$id => $p]; product_links_load($one); $d['links'] = $one[$id]['links'];
   $d['attrs'] = [];
   foreach (q_all('SELECT a.code, pa.value_num, pa.value_text FROM product_attrs pa JOIN attributes a ON a.id = pa.attribute_id WHERE pa.product_id = ?', [$id]) as $a)
     $d['attrs'][$a['code']] = $a['value_num'] !== null ? (float)$a['value_num'] : $a['value_text'];
@@ -44,6 +45,14 @@ function product_snapshot($id) {
   $d['compat'] = array_map(fn($r) => ['model_id' => (int)$r['model_id'], 'year_from' => $r['year_from'], 'year_to' => $r['year_to'], 'bodies' => $r['bodies'], 'engines' => $r['engines'], 'note' => $r['note']],
     q_all('SELECT * FROM compat WHERE product_id = ? ORDER BY sort, id', [$id]));
   return $d;
+}
+
+/** Ссылки на площадки из черновика (новый формат links[code] или старые поля wb_url / ozon_url / avito_url) */
+function draft_links(array $d) {
+  if (isset($d['links']) && is_array($d['links'])) return array_map(fn($u) => trim((string)$u), $d['links']);
+  $l = [];
+  foreach (['wb', 'ozon', 'avito'] as $k) if (!empty($d[$k . '_url'])) $l[$k] = trim((string)$d[$k . '_url']);
+  return $l;
 }
 
 /** Проверка данных товара. Возвращает массив ошибок [поле => текст]. */
@@ -57,10 +66,9 @@ function product_validate($id, array $d) {
   if ($slug !== '' && !preg_match('~^[a-z0-9-]+$~', $slug)) $e['slug'] = 'Адрес — только латиница, цифры и дефис.';
   elseif ($slug !== '' && q_val('SELECT id FROM products WHERE slug = ? AND id != ?', [$slug, (int)$id])) $e['slug'] = 'Такой адрес уже занят.';
   if (empty($d['category_id']) || !q_val('SELECT id FROM categories WHERE id = ?', [(int)$d['category_id']])) $e['category_id'] = 'Выберите категорию.';
-  if (!mp_url_ok($d['wb_url'] ?? '', 'wb')) $e['wb_url'] = 'Нужна ссылка вида https://www.wildberries.ru/catalog/…';
-  if (!mp_url_ok($d['ozon_url'] ?? '', 'ozon')) $e['ozon_url'] = 'Нужна ссылка вида https://www.ozon.ru/product/…';
-  if (!mp_url_ok($d['avito_url'] ?? '', 'avito')) $e['avito_url'] = 'Нужна ссылка вида https://www.avito.ru/…';
-  if (trim((string)($d['cert_no'] ?? '')) === '') $e['cert_no'] = 'Укажите номер сертификата или декларации — поле обязательное.';
+  foreach (draft_links($d) as $code => $url) {
+    if (!mp_link_ok(trim((string)$url), $code)) { $m = marketplaces_all()[$code] ?? null; $e['link_' . $code] = 'Нужна ссылка https://' . ($m && $m['domains'] ? 'на ' . trim(list_split($m['domains'])[0]) : '…') . ' — скопируйте адрес со страницы товара.'; }
+  }
   if (!cert_url_ok(trim((string)($d['cert_url'] ?? '')))) $e['cert_url'] = 'Нужна ссылка вида https://pub.fsa.gov.ru/…';
   foreach ($d['compat'] ?? [] as $i => $c) {
     if (!q_val('SELECT id FROM models WHERE id = ?', [(int)($c['model_id'] ?? 0)])) { $e['compat'] = 'В строке ' . ($i + 1) . ' совместимости не выбрана модель.'; break; }
@@ -69,7 +77,7 @@ function product_validate($id, array $d) {
   }
   foreach (attributes_all() as $a) {
     $v = $d['attrs'][$a['code']] ?? '';
-    if ($a['type'] === 'number' && $v !== '' && $v !== null && !is_numeric(str_replace(',', '.', (string)$v))) $e['attr_' . $a['code']] = 'Нужно число.';
+    if ($a['type'] === 'number' && $v !== '' && $v !== null && !is_numeric(num_clean($v))) $e['attr_' . $a['code']] = 'Нужно число, например 1000 или 0,6.';
   }
   return $e;
 }
@@ -101,9 +109,10 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
     foreach (attributes_all() as $a) {
       $v = $d['attrs'][$a['code']] ?? '';
       if ($v === '' || $v === null) continue;
-      $num = $a['type'] === 'number' ? (float)str_replace(',', '.', (string)$v) : null;
+      $num = $a['type'] === 'number' ? (float)num_clean($v) : null;
       q('INSERT INTO product_attrs (product_id, attribute_id, value_num, value_text) VALUES (?, ?, ?, ?)', [$id, $a['id'], $num, $a['type'] === 'number' ? null : trim((string)$v)]);
     }
+    product_links_save($id, array_map('mp_clean', draft_links($d)));
     q('DELETE FROM product_photos WHERE product_id = ?', [$id]);
     foreach (array_values($d['photos'] ?? []) as $i => $ph) {
       if (!q_val('SELECT id FROM photos WHERE id = ?', [(int)$ph['id']])) continue;

@@ -85,6 +85,7 @@ switch ($r0) {
   case 'categories': case 'brands': case 'cars': case 'attributes': require __DIR__ . '/refs.php'; break;
   case 'pages': require __DIR__ . '/pages.php'; break;
   case 'leads': require __DIR__ . '/leads.php'; break;
+  case 'news': require __DIR__ . '/news.php'; break;
   case 'tour':
     // start — устройство запомнили, обучение начинается; skip / done — обучение отмечено пройденным; sec — тур одного раздела
     if ($isPost && csrf_ok()) {

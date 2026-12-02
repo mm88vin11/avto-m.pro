@@ -8,7 +8,7 @@ $sugg = [];
 $byCat = [];
 foreach (products_all() as $p) $byCat[$p['category_id']][] = $p;
 foreach ($byCat as $list) {
-  usort($list, fn($a, $b) => [($b['wb_url'] || $b['ozon_url']) ? 1 : 0, $b['photos'] ? 1 : 0] <=> [($a['wb_url'] || $a['ozon_url']) ? 1 : 0, $a['photos'] ? 1 : 0]);
+  usort($list, fn($a, $b) => [has_mp($b) ? 1 : 0, $b['photos'] ? 1 : 0] <=> [has_mp($a) ? 1 : 0, $a['photos'] ? 1 : 0]);
   $sugg = array_merge($sugg, array_slice($list, 0, 2));
 }
 $sugg = array_slice($sugg, 0, 4);

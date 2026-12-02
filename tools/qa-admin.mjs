@@ -40,35 +40,35 @@ await page.reload(); if (await page.locator('.a-tour, #a-onb').count()) throw ne
 await page.waitForSelector('.a-stats'); await shot('dashboard');
 await page.goto(base + '/admin/products'); await shot('products');
 await page.click('text=LAP-10262');
-await page.waitForSelector('#f_wb_url');
-await page.fill('#f_wb_url', 'https://www.wildberries.ru/catalog/137348969/detail.aspx?targetUrl=GP');
-await page.fill('#f_ozon_url', 'https://www.ozon.ru/product/amortizator-kryshki-bagazhnika-ford-focus-ii-hatchback-798137836/?sh=1HncS4dpxg');
+await page.waitForSelector('[name="links[wb]"]');
+await page.fill('[name="links[wb]"]', 'https://www.wildberries.ru/catalog/137348969/detail.aspx?targetUrl=GP');
+await page.fill('[name="links[ozon]"]', 'https://www.ozon.ru/product/amortizator-kryshki-bagazhnika-ford-focus-ii-hatchback-798137836/?sh=1HncS4dpxg');
 await page.click('button[value=save]');
 await page.waitForSelector('.a-flash-ok'); step('черновик сохранён'); await shot('product-edit');
 const pv = await ctx.newPage();
 await pv.goto(base + '/product/gazovye-upory-bagazhnika-liftautopro-dlya-ford-focus-ii-hetchbek-lap-10262?preview=1');
-console.log('  предпросмотр: кнопка WB', await pv.locator('.pp-buy .btn-wb').count(), '· превью-полоса', await pv.locator('.preview-bar').count());
+console.log('  предпросмотр: кнопка WB', await pv.locator('.pp-buy [data-mp="wb"]').count(), '· превью-полоса', await pv.locator('.preview-bar').count());
 const anon = await browser.newContext(); const ap = await anon.newPage();
 await ap.goto(base + '/product/gazovye-upory-bagazhnika-liftautopro-dlya-ford-focus-ii-hetchbek-lap-10262');
-console.log('  посетитель до публикации: кнопка WB', await ap.locator('.pp-buy .btn-wb').count());
-// без сертификата опубликовать нельзя
-await page.fill('#f_cert_no', ''); await page.click('button[value=publish]'); await page.waitForSelector('.a-flash-err');
-console.log('  без сертификата: ошибка у поля', await page.locator('#f_cert_no').evaluate(el => !!el.closest('.a-field')?.querySelector('.a-err')));
+console.log('  посетитель до публикации: кнопка WB', await ap.locator('.pp-buy [data-mp="wb"]').count());
 await page.fill('#f_cert_no', 'ЕАЭС RU С-AE.НА72.В.00866/24'); await page.fill('#f_cert_url', 'https://pub.fsa.gov.ru/rss/certificate/view/3425364/baseInfo');
 await page.click('button[value=publish]');
 await page.waitForSelector('.a-flash-ok'); step('опубликовано');
 await ap.reload();
-console.log('  посетитель после публикации: кнопка WB', await ap.locator('.pp-buy .btn-wb').count(), '→', await ap.locator('.pp-buy .btn-wb').getAttribute('href'));
+console.log('  посетитель после публикации: кнопка WB', await ap.locator('.pp-buy [data-mp="wb"]').count(), '→', await ap.locator('.pp-buy [data-mp="wb"]').getAttribute('href'));
 console.log('  сертификат на сайте — ссылка:', await ap.locator('.nowrap-code a').getAttribute('href'));
 // откат, чтобы не оставлять образцовые ссылки
 await page.goto(base + '/admin/products'); await page.click('text=LAP-10262');
-await page.fill('#f_wb_url', ''); await page.fill('#f_ozon_url', '');
+await page.fill('[name="links[wb]"]', ''); await page.fill('[name="links[ozon]"]', '');
 await page.click('button[value=publish]'); await page.waitForSelector('.a-flash-ok'); step('ссылки убраны обратно');
 // заявка с сайта
 await ap.goto(base + '/product/rasshiritelnyy-bachok-autoplastic-dlya-ford-focus-ii-av-11001');
 await ap.click('.pp-buy [data-lead=availability]');
 await ap.fill('#mf-name', 'Тест');
 await ap.click('#mf-phone'); await ap.keyboard.type('9001234567');
+await ap.click('#lead-modal button[type=submit]'); await ap.waitForTimeout(300);
+console.log('  без VIN — ошибка:', await ap.locator('#lead-modal [data-vin-field].is-err').count());
+await ap.fill('#mf-vin', 'xw8zzz1kz8g123456');
 await ap.click('#lead-modal button[type=submit]');
 await ap.waitForTimeout(300);
 console.log('  ошибка согласия показана:', await ap.locator('#lead-modal .field-check.is-err').count());

@@ -19,8 +19,9 @@ if ($sub === '') {
   if ($fs === 'pub') $rows = array_filter($rows, fn($p) => $p['published'] && !$p['draft_at']);
   if ($fs === 'draft') $rows = array_filter($rows, fn($p) => $p['draft_at']);
   if ($fs === 'hidden') $rows = array_filter($rows, fn($p) => !$p['published']);
-  if ($fs === 'nolinks') $rows = array_filter($rows, fn($p) => !has_mp($p));
+  if ($fs === 'nolinks') { $withL = array_flip(array_column(q_all('SELECT DISTINCT product_id FROM product_links'), 'product_id')); $rows = array_filter($rows, fn($p) => !isset($withL[$p['id']])); }
   $cats = categories_all(false);
+  $plinks = []; foreach (q_all('SELECT pl.product_id, m.code FROM product_links pl JOIN marketplaces m ON m.id = pl.mp_id') as $r) $plinks[$r['product_id']][$r['code']] = 1;
   a_head('Товары', '/products');
   ?>
   <div class="a-page-head"><div><h1>Товары</h1><p class="a-muted"><?= count($rows) ?> <?= plural(count($rows), 'товар', 'товара', 'товаров') ?></p></div>
@@ -44,7 +45,7 @@ if ($sub === '') {
         <span class="a-drag" title="Перетащите, чтобы изменить порядок" aria-hidden="true"><?= a_icon('dots') ?></span>
         <a class="a-prow-img" href="/admin/products/<?= (int)$p['id'] ?>"><?php if ($pf): ?><img src="<?= h(img_url(['file' => $pf, 'ext' => $pe], 400)) ?>" alt="" loading="lazy"><?php else: ?><?= a_icon('photo') ?><?php endif; ?></a>
         <a class="a-prow-main" href="/admin/products/<?= (int)$p['id'] ?>"><b><?= h($p['name']) ?></b><small><?= h($p['sku']) ?> · <?= h($cats[$p['category_id']]['name'] ?? 'без категории') ?> · <?= (int)$p['nc'] ?> <?= plural($p['nc'], 'авто', 'авто', 'авто') ?></small></a>
-        <span class="a-prow-mp"><span class="a-mp a-mp-wb<?= $p['wb_url'] ? ' on' : '' ?>" title="<?= $p['wb_url'] ? 'Есть ссылка на Wildberries' : 'Нет ссылки на Wildberries' ?>">WB</span><span class="a-mp a-mp-oz<?= $p['ozon_url'] ? ' on' : '' ?>" title="<?= $p['ozon_url'] ? 'Есть ссылка на Ozon' : 'Нет ссылки на Ozon' ?>">Oz</span></span>
+        <?php $pl = $plinks[$p['id']] ?? []; ?><span class="a-prow-mp"><?php foreach (marketplaces_all(true) as $code => $m): ?><span class="a-mp<?= !empty($pl[$code]) ? ' on' : '' ?>" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>" title="<?= !empty($pl[$code]) ? 'Есть ссылка: ' : 'Нет ссылки: ' ?><?= h($m['name']) ?>"><?= h(mb_strtoupper(mb_substr($m['name'], 0, 2))) ?></span><?php endforeach; ?></span>
         <?= a_status_badge($p, (bool)$p['draft_at']) ?>
       </li>
       <?php endforeach; ?>
@@ -70,14 +71,17 @@ if ($sub === 'export') {
   header('Content-Disposition: attachment; filename="avto-m-tovary-' . date('Y-m-d') . '.csv"');
   $out = fopen('php://output', 'w');
   fwrite($out, "\xEF\xBB\xBF");
-  $head = ['Артикул', 'Название', 'Категория', 'Производитель', 'Оригинальные номера', 'Аналоги', 'В комплекте', 'Ссылка Wildberries', 'Ссылка Ozon', 'Ссылка Авито', 'Сертификат', 'Ссылка на сертификат', 'Стоимость', 'Наличие', 'На сайте'];
+  $mpsAll = marketplaces_all();
+  $head = ['Артикул', 'Название', 'Категория', 'Производитель', 'OEM-номер', 'Альтернативные артикулы товара', 'В комплекте', 'Сертификат', 'Ссылка на сертификат', 'Стоимость', 'Наличие', 'На сайте'];
   foreach ($attrs as $at) $head[] = $at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '');
+  foreach ($mpsAll as $m) $head[] = 'Ссылка ' . $m['name'];
   $head[] = 'Совместимость';
   fputcsv($out, $head, ';');
   $cats = categories_all(false); $brands = brands_all(false);
   foreach (products_all(true) as $p) {
-    $row = [$p['sku'], $p['name'], $cats[$p['category_id']]['name'] ?? '', $brands[$p['brand_id']]['name'] ?? '', $p['oem'], $p['analogs'] ?? '', $p['kit'], $p['wb_url'], $p['ozon_url'], $p['avito_url'] ?? '', $p['cert_no'] ?? '', $p['cert_url'] ?? '', $p['price_from'], stock_label($p['stock']), $p['published'] ? 'да' : 'нет'];
+    $row = [$p['sku'], $p['name'], $cats[$p['category_id']]['name'] ?? '', $brands[$p['brand_id']]['name'] ?? '', $p['oem'], $p['analogs'] ?? '', $p['kit'], $p['cert_no'] ?? '', $p['cert_url'] ?? '', $p['price_from'], stock_label($p['stock']), $p['published'] ? 'да' : 'нет'];
     foreach ($attrs as $at) $row[] = isset($p['attrs'][$at['code']]) ? (is_numeric($p['attrs'][$at['code']]) ? fmt_num($p['attrs'][$at['code']]) : $p['attrs'][$at['code']]) : '';
+    foreach ($mpsAll as $code => $m) $row[] = product_links($p)[$code] ?? '';
     $row[] = implode('; ', array_map(fn($c) => trim($c['make_name'] . ' ' . $c['model_name'] . ' ' . years_label($c['year_from'], $c['year_to']) . ' ' . implode('/', $c['bodies']) . ' ' . implode('/', $c['engines'])), $p['compat']));
     fputcsv($out, $row, ';');
   }
@@ -115,28 +119,34 @@ if ($sub === 'import') {
         if (!$sku) { $errs[] = 'Строка ' . ($n + 2) . ': нет артикула'; continue; }
         $id = q_val('SELECT id FROM products WHERE sku = ?', [$sku]);
         $d = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['sku' => $sku, 'name' => '', 'category_id' => null, 'attrs' => [], 'photos' => [], 'compat' => [], 'published' => 0, 'stock' => 'request'];
-        $map = ['name' => ['название', 'наименование', 'название товара'], 'oem' => ['оригинальные номера', 'оем', 'oem', 'oem-номер'], 'analogs' => ['аналоги', 'номер производителя и аналоги', 'альтернативные артикулы товара'], 'kit' => ['в комплекте'], 'wb_url' => ['ссылка wildberries', 'ссылка wb', 'cсылка wb', 'wb'], 'ozon_url' => ['ссылка ozon', 'ozon'], 'avito_url' => ['ссылка авито', 'авито', 'avito'], 'cert_no' => ['сертификат', 'декларация', 'номер сертификата'], 'cert_url' => ['ссылка на сертификат'], 'price_from' => ['стоимость', 'цена от', 'цена', 'цена, руб.', 'цена, ₽', 'предельная цена, руб.', 'предельная цена, руб.*', 'цена до скидки', 'текущая цена с учетом скидки, ₽']];
+        $map = ['name' => ['название', 'наименование', 'название товара'], 'oem' => ['oem-номер', 'оригинальные номера', 'оем', 'oem'], 'analogs' => ['альтернативные артикулы товара', 'аналоги', 'номер производителя и аналоги'], 'kit' => ['в комплекте'], 'wb_url' => ['ссылка wildberries', 'ссылка wb', 'cсылка wb', 'wb'], 'ozon_url' => ['ссылка ozon', 'ozon'], 'avito_url' => ['ссылка авито', 'авито', 'avito'], 'cert_no' => ['сертификат', 'декларация', 'номер сертификата'], 'cert_url' => ['ссылка на сертификат'], 'price_from' => ['стоимость', 'цена от', 'цена', 'цена, руб.', 'цена, ₽', 'предельная цена, руб.', 'предельная цена, руб.*', 'цена до скидки', 'текущая цена с учетом скидки, ₽']];
         // выгрузка маркетплейса: у товаров, которые уже есть на сайте, название и номера не трогаем — только ссылки, цену, наличие
         $mpExport = in_array('ндс, %', $head, true) || in_array('предельная цена, руб.', $head, true) || in_array('артикул wb', $head, true);
         foreach ($map as $k => $names) { if ($mpExport && $id && in_array($k, ['name', 'oem', 'analogs', 'kit'], true)) continue; $v = $col($row, $names); if ($v !== null && $v !== '') $d[$k] = in_array($k, ['wb_url', 'ozon_url', 'avito_url'], true) ? mp_clean($v) : $v; }
+        $dlinks = draft_links($d);
+        foreach (marketplaces_all() as $code => $m) { $v = $col($row, ['ссылка ' . mb_strtolower($m['name']), 'ссылка на ' . mb_strtolower($m['name'])]); if ($v) $dlinks[$code] = mp_clean($v); }
+        foreach (['wb', 'ozon', 'avito'] as $k) if (!empty($d[$k . '_url'])) $dlinks[$k] = $d[$k . '_url'];
         // номера товаров на маркетплейсах → ссылки на карточки
         $oz = $col($row, ['ozon sku id', 'sku ozon', 'ozon sku', 'fbo ozon sku id', 'fbs ozon sku id', 'sku']);
         if ($oz && preg_match('~^\d{5,}$~', $oz) && empty($d['ozon_url'])) $d['ozon_url'] = 'https://www.ozon.ru/product/' . $oz . '/';
         $nm = $col($row, ['артикул wb', 'nm id', 'nmid', 'код номенклатуры', 'артикул wildberries']);
         if ($nm && preg_match('~^\d{5,}$~', $nm) && empty($d['wb_url'])) $d['wb_url'] = 'https://www.wildberries.ru/catalog/' . $nm . '/detail.aspx';
+        if (!empty($d['ozon_url'])) $dlinks['ozon'] = $d['ozon_url'];
+        if (!empty($d['wb_url'])) $dlinks['wb'] = $d['wb_url'];
+        $d['links'] = $dlinks;
         if (isset($d['price_from'])) $d['price_from'] = (string)(int)round((float)str_replace([' ', ','], ['', '.'], (string)$d['price_from'])) ?: '';
         if (isset($d['oem'])) $d['oem'] = implode(', ', list_split($d['oem']));
         $cv = $col($row, ['категория']); if ($cv) { $cid = q_val('SELECT id FROM categories WHERE name = ? COLLATE NOCASE', [$cv]); if ($cid) $d['category_id'] = $cid; }
         $bv = $col($row, ['производитель', 'бренд']); if ($bv) { $bid = q_val('SELECT id FROM brands WHERE name = ? COLLATE NOCASE', [$bv]); if ($bid) $d['brand_id'] = $bid; }
         $sv = mb_strtolower((string)$col($row, ['наличие'])); if ($sv) $d['stock'] = strpos($sv, 'налич') === 0 && strpos($sv, 'запрос') === false ? 'in' : (strpos($sv, 'заказ') !== false ? 'order' : 'request');
-        foreach (attributes_all() as $at) { $v = $col($row, [mb_strtolower($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')), mb_strtolower($at['name'])]); if ($v !== null && $v !== '') $d['attrs'][$at['code']] = str_replace([' ', ','], ['', '.'], $v); }
+        foreach (attributes_all() as $at) { $v = $col($row, [mb_strtolower($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')), mb_strtolower($at['name'])]); if ($v !== null && $v !== '') $d['attrs'][$at['code']] = $at['type'] === 'number' ? num_clean($v) : $v; }
         if (!$id) {
           if (empty($d['name'])) { $errs[] = "Строка " . ($n + 2) . " ($sku): нет названия"; continue; }
           if (empty($d['category_id'])) { $first = q_val('SELECT id FROM categories ORDER BY sort LIMIT 1'); $d['category_id'] = $first; }
           $id = q_ins('products', ['slug' => slugify($d['name'] . ' ' . $sku), 'sku' => $sku, 'sku_norm' => norm_code($sku), 'name' => $d['name'], 'category_id' => $d['category_id'], 'published' => 0, 'sort' => 1000, 'created_at' => now(), 'updated_at' => now()]);
           $new++;
         } else $upd++;
-        $e = product_validate($id, $d); unset($e['cert_no']);
+        $e = product_validate($id, $d);
         if ($e) { $errs[] = "$sku: " . implode(' ', $e); }
         draft_save('product', $id, $d);
       }
@@ -163,7 +173,7 @@ if ($sub === 'import') {
     <div class="a-card">
       <h2>Какие столбцы понимает</h2>
       <p>Первая строка — заголовки. Обязателен только «Артикул».</p>
-      <ul class="a-mini"><li>Артикул, Название, Категория, Производитель</li><li>Оригинальные номера, Аналоги, В комплекте</li><li>Ссылка Wildberries, Ссылка Ozon, Ссылка Авито, Стоимость, Наличие</li><li>Сертификат, Ссылка на сертификат</li><li>Из выгрузки Ozon: «Артикул», «Название товара», «Предельная цена», «OEM-номер», «SKU» (станет ссылкой на Ozon); из Wildberries — «Артикул WB» (станет ссылкой на WB)</li><?php foreach (attributes_all() as $at): ?><li><?= h($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')) ?></li><?php endforeach; ?></ul>
+      <ul class="a-mini"><li>Артикул, Название, Категория, Производитель</li><li>OEM-номер, Альтернативные артикулы товара, В комплекте</li><li>Ссылка Wildberries, Ссылка Ozon, Ссылка Авито, Стоимость, Наличие</li><li>Сертификат, Ссылка на сертификат</li><li>Из выгрузки Ozon: «Артикул», «Название товара», «Предельная цена», «OEM-номер», «SKU» (станет ссылкой на Ozon); из Wildberries — «Артикул WB» (станет ссылкой на WB)</li><?php foreach (attributes_all() as $at): ?><li><?= h($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')) ?></li><?php endforeach; ?></ul>
       <p class="a-hint">Удобно начать с выгрузки: <a href="/admin/products/export">скачайте текущую таблицу</a>, поправьте и загрузите обратно. Совместимость с автомобилями правится в карточке товара.</p>
     </div>
   </div>
@@ -224,14 +234,22 @@ if (a_require_post()) {
   $P = $_POST;
   $d = [];
   foreach (['name', 'slug', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc'] as $f) $d[$f] = trim((string)($P[$f] ?? ''));
-  $d['wb_url'] = mp_clean($d['wb_url']); $d['ozon_url'] = mp_clean($d['ozon_url']); $d['avito_url'] = mp_clean($d['avito_url']);
+  $d['links'] = [];
+  foreach (marketplaces_all() as $code => $m) $d['links'][$code] = mp_clean(trim((string)($P['links'][$code] ?? '')));
+  foreach (['wb', 'ozon', 'avito'] as $k) $d[$k . '_url'] = $d['links'][$k] ?? '';
   $d['cert_no'] = cert_clean($d['cert_no']); $d['delivery'] = !empty($P['delivery']) ? 1 : 0;
   $d['price_from'] = preg_replace('~\D~', '', $d['price_from']);
   $d['category_id'] = (int)($P['category_id'] ?? 0);
   $d['brand_id'] = (int)($P['brand_id'] ?? 0);
   $d['published'] = !empty($P['published']) ? 1 : 0;
   $d['attrs'] = [];
-  foreach ((array)($P['attrs'] ?? []) as $k => $v) $d['attrs'][(string)$k] = trim(str_replace(',', '.', (string)$v));
+  $atByCode = array_column(attributes_all(), null, 'code');
+  foreach ((array)($P['attrs'] ?? []) as $k => $v) {
+    $v = trim((string)$v);
+    // у чисел убираем пробелы между разрядами («1 000» → 1000) и меняем запятую на точку; текст оставляем как есть
+    if (($atByCode[(string)$k]['type'] ?? '') === 'number') $v = num_clean($v);
+    $d['attrs'][(string)$k] = $v;
+  }
   $d['photos'] = [];
   foreach ((array)($P['photos'] ?? []) as $ph) if (!empty($ph['id'])) $d['photos'][] = ['id' => (int)$ph['id'], 'alt' => trim((string)($ph['alt'] ?? ''))];
   $d['compat'] = [];
@@ -243,7 +261,6 @@ if (a_require_post()) {
   if ($act === 'publish' || $act === 'unpublish') $d['published'] = $act === 'publish' ? 1 : 0;
 
   $errors = product_validate($id, $d);
-  if ($act !== 'publish') unset($errors['cert_no']);   // сертификат обязателен для публикации; черновик и снятие с сайта — без него
   if (!$errors || ($act === 'save' && !isset($errors['sku']) && ($id || !isset($errors['name'])))) {
     if (!$id) {
       $id = q_ins('products', ['slug' => $d['slug'] ?: slugify($d['name'] . ' ' . $d['sku']), 'sku' => $d['sku'], 'sku_norm' => norm_code($d['sku']), 'name' => $d['name'], 'category_id' => $d['category_id'] ?: null, 'published' => 0, 'sort' => (int)$d['sort'] ?: 1000, 'created_at' => now(), 'updated_at' => now()]);
@@ -303,14 +320,14 @@ a_head($title, '/products');
         <?= a_field('short', 'Коротко — под названием', $data['short'], ['optional' => true, 'placeholder' => 'Также подходит для…']) ?>
         <?= a_field('description', 'Описание', $data['description'], ['type' => 'textarea', 'rows' => 8, 'hint' => 'Пустая строка — новый абзац. «- » в начале строки — пункт списка. **жирный**. Ссылка: [текст](/catalog).']) ?>
         <div class="a-row2">
-          <?= a_field('oem', 'Оригинальные номера', $data['oem'], ['type' => 'textarea', 'rows' => 3, 'optional' => true, 'hint' => 'Через запятую. По ним работает поиск.']) ?>
+          <?= a_field('oem', 'OEM-номер', $data['oem'], ['type' => 'textarea', 'rows' => 3, 'optional' => true, 'hint' => 'Через запятую. По ним работает поиск.']) ?>
           <?= a_field('kit', 'В комплекте', $data['kit'], ['optional' => true, 'placeholder' => '2 шт.']) ?>
         </div>
         <div class="a-row2">
-          <?= a_field('cert_no', 'Сертификат или декларация', $data['cert_no'] ?? '', ['required' => true, 'error' => $errors['cert_no'] ?? '', 'placeholder' => 'ЕАЭС RU С-AE.НА72.В.00863/24', 'hint' => 'Номер покажем в характеристиках. Обязательное поле.']) ?>
+          <?= a_field('cert_no', 'Сертификат или декларация', $data['cert_no'] ?? '', ['optional' => true, 'error' => $errors['cert_no'] ?? '', 'placeholder' => 'ЕАЭС RU С-AE.НА72.В.00863/24', 'hint' => 'Номер покажем в характеристиках. Если товар не подлежит обязательной сертификации — оставьте пустым.']) ?>
           <?= a_field('cert_url', 'Ссылка на сертификат в реестре', $data['cert_url'] ?? '', ['type' => 'url', 'optional' => true, 'error' => $errors['cert_url'] ?? '', 'placeholder' => 'https://pub.fsa.gov.ru/rss/certificate/view/…/baseInfo', 'hint' => 'Найдите сертификат на pub.fsa.gov.ru и скопируйте адрес страницы. Номер на сайте станет ссылкой.']) ?>
         </div>
-        <?= a_field('analogs', 'Номер производителя и аналоги', $data['analogs'] ?? '', ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'hint' => 'Номера этой детали в каталогах других производителей, через точку с запятой. Поиск находит товар и по ним.']) ?>
+        <?= a_field('analogs', 'Альтернативные артикулы товара', $data['analogs'] ?? '', ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'hint' => 'Номера этой детали в каталогах других производителей, через точку с запятой. Поиск находит товар и по ним.']) ?>
       </section>
 
       <section class="a-card a-step" id="photos">
@@ -327,15 +344,15 @@ a_head($title, '/products');
 
       <section class="a-card a-step" id="mp">
         <h2><span class="a-step-n">3</span>Цена и где купить</h2>
-        <p class="a-step-hint">Вставьте ссылки на товар на Wildberries, Ozon и Авито — на сайте появятся кнопки. Ссылки и цены можно подтянуть автоматически: «Товары» → «Маркетплейсы». Метки рекламы из ссылок убираются сами.</p>
-        <div class="a-row2">
-          <?= a_field('wb_url', 'Ссылка на Wildberries', $data['wb_url'], ['type' => 'url', 'optional' => true, 'placeholder' => 'https://www.wildberries.ru/catalog/…/detail.aspx', 'error' => $errors['wb_url'] ?? '', 'attrs' => ' data-mp-url="wb"']) ?>
-          <?= a_field('ozon_url', 'Ссылка на Ozon', $data['ozon_url'], ['type' => 'url', 'optional' => true, 'placeholder' => 'https://www.ozon.ru/product/…', 'error' => $errors['ozon_url'] ?? '', 'attrs' => ' data-mp-url="ozon"']) ?>
+        <p class="a-step-hint">Вставьте ссылки на товар на площадках — на сайте появятся кнопки. Ссылки и цены можно подтянуть автоматически: «Товары» → «Маркетплейсы». Метки рекламы из ссылок убираются сами.</p>
+        <?php $dl = draft_links($data); $mpsAll = marketplaces_all(); ?>
+        <div class="a-row2 a-mp-links">
+          <?php foreach ($mpsAll as $code => $m): $dom = list_split($m['domains'] ?? '')[0] ?? ''; ?>
+            <?= a_field('links[' . $code . ']', 'Ссылка на ' . $m['name'] . ((int)$m['active'] ? '' : ' (кнопка выключена)'), $dl[$code] ?? '', ['type' => 'url', 'optional' => true, 'placeholder' => 'https://' . ($dom ?: '…') . '/…', 'error' => $errors['link_' . $code] ?? '', 'attrs' => ' data-mp-url="' . h($code) . '"']) ?>
+          <?php endforeach; ?>
         </div>
-        <div class="a-row2">
-          <?= a_field('avito_url', 'Ссылка на Авито', $data['avito_url'] ?? '', ['type' => 'url', 'optional' => true, 'placeholder' => 'https://www.avito.ru/…', 'error' => $errors['avito_url'] ?? '']) ?>
-          <?= a_check('delivery', 'Показывать «Доставка по России»', !isset($data['delivery']) || !empty($data['delivery']), 'Строка в карточке со ссылкой на страницу «Доставка и оплата». Выключите, если этот товар не отправляем.') ?>
-        </div>
+        <p class="a-hint">Площадки — кнопки, их названия, цвета и логотипы — в разделе <a href="/admin/products/mp#stores">«Товары» → «Маркетплейсы»</a>: там же можно добавить свою площадку или выключить ненужную.</p>
+        <?= a_check('delivery', 'Показывать «Доставка по России»', !isset($data['delivery']) || !empty($data['delivery']), 'Строка в карточке со ссылкой на страницу «Доставка и оплата». Выключите, если этот товар не отправляем.') ?>
         <div class="a-row3">
           <?= a_field('stock', 'Наличие', $data['stock'], ['type' => 'select', 'options' => ['request' => 'По запросу', 'in' => 'В наличии', 'order' => 'Под заказ']]) ?>
           <?= a_field('price_from', 'Стоимость, ₽', $data['price_from'], ['optional' => true, 'attrs' => ' inputmode="numeric"', 'hint' => 'Пусто — цена не показывается.']) ?>
@@ -348,7 +365,7 @@ a_head($title, '/products');
         <div class="a-card-head"><h2><span class="a-step-n">4</span>Характеристики</h2><a href="/admin/attributes" class="a-link-sm">Добавить характеристику</a></div>
         <div class="a-row3">
           <?php foreach (attributes_all() as $at): $v = $data['attrs'][$at['code']] ?? ''; ?>
-            <?= a_field('attrs[' . $at['code'] . ']', $at['name'] . ($at['unit'] ? ', ' . $at['unit'] : ''), is_numeric($v) ? fmt_num($v) : $v, ['optional' => true, 'error' => $errors['attr_' . $at['code']] ?? '', 'attrs' => $at['type'] === 'number' ? ' inputmode="decimal"' : '']) ?>
+            <?= a_field('attrs[' . $at['code'] . ']', $at['name'] . ($at['unit'] ? ', ' . $at['unit'] : ''), is_numeric($v) ? str_replace('.', ',', rtrim(rtrim(number_format((float)$v, 3, '.', ''), '0'), '.')) : $v, ['optional' => true, 'error' => $errors['attr_' . $at['code']] ?? '', 'attrs' => $at['type'] === 'number' ? ' inputmode="decimal"' : '']) ?>
           <?php endforeach; ?>
         </div>
       </section>

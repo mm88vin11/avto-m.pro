@@ -41,15 +41,16 @@ $commentLabel = $commentLabel ?? 'Комментарий';
   </div>
   <?php endif; ?>
   <?php if (!empty($withVin) || !empty($withCar)): ?>
-  <div class="field">
-    <label for="<?= $id ?>-vin">VIN-номер или номер кузова (FRAME) <span class="opt"><?= ($kind ?? '') === 'vin' ? 'из свидетельства о регистрации' : 'необязательно — так подберём точнее' ?></span></label>
-    <input id="<?= $id ?>-vin" name="vin" type="text" maxlength="24" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XW8ZZZ1KZ8G123456 или GX110-6012345" data-vin<?= ($kind ?? '') === 'vin' ? ' required' : '' ?>>
+  <div class="field" data-vin-field>
+    <label for="<?= $id ?>-vin">VIN-номер или номер кузова (FRAME) <span class="opt">есть в СТС</span></label>
+    <input id="<?= $id ?>-vin" name="vin" type="text" maxlength="24" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="17 знаков или GX110-6012345" data-vin required aria-required="true">
     <p class="field-err" hidden></p>
   </div>
   <?php endif; ?>
   <div class="field">
-    <label for="<?= $id ?>-comment"><?= h($commentLabel) ?> <span class="opt">необязательно</span></label>
-    <textarea id="<?= $id ?>-comment" name="comment" rows="3" maxlength="2000" placeholder="Что важно знать менеджеру"></textarea>
+    <label for="<?= $id ?>-comment" data-comment-label><span data-comment-text><?= h($commentLabel) ?></span> <span class="opt" data-comment-opt<?= !empty($commentRequired) ? ' hidden' : '' ?>>необязательно</span></label>
+    <textarea id="<?= $id ?>-comment" name="comment" rows="<?= !empty($commentRequired) ? 5 : 3 ?>" maxlength="2000" placeholder="<?= !empty($commentRequired) ? 'Номер заказа, что купили и что случилось' : 'Что важно знать менеджеру' ?>"<?= !empty($commentRequired) ? ' required' : '' ?>></textarea>
+    <p class="field-err" hidden></p>
   </div>
   <div class="field">
     <label for="<?= $id ?>-email">Почта <span class="opt">необязательно</span></label>

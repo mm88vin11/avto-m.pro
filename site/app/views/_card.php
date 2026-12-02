@@ -40,9 +40,7 @@ $bc = $badge === '' ? '' : (str_contains($badge, 'нов') ? ' b-new' : (str_con
     <p class="pc-spec"><?= h(implode(' · ', $spec)) ?></p>
     <div class="pc-btns">
       <?php if (has_mp($p)): ?>
-        <?php if ($p['wb_url']): ?><a class="btn btn-wb" href="/go/wb/<?= (int)$p['id'] ?>" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb"><span class="mp-l">Wildberries</span><span class="mp-s">WB</span></a><?php endif; ?>
-        <?php if ($p['ozon_url']): ?><a class="btn btn-ozon" href="/go/ozon/<?= (int)$p['id'] ?>" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a><?php endif; ?>
-        <?php if (!empty($p['avito_url'])): ?><a class="btn btn-avito" href="/go/avito/<?= (int)$p['id'] ?>" target="_blank" rel="nofollow noopener" data-goal="mp_avito" data-mp="avito">Авито</a><?php endif; ?>
+        <?= mp_buttons($p, '', true) ?>
       <?php else: ?>
         <button class="btn btn-line" type="button" data-lead="availability" data-product-id="<?= (int)$p['id'] ?>" data-title="Задать вопрос">Задать вопрос</button>
       <?php endif; ?>

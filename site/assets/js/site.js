@@ -26,6 +26,45 @@
   }
   function goal(name, params) { try { if (window.ym && mid) window.ym(+mid, 'reachGoal', name, params || {}); } catch (e) {} }
   window.avtomGoal = goal;
+  /* ---------- светлая и тёмная тема ----------
+     Выбор: «Авто» (по умолчанию) — тёмная, если так настроено устройство, иначе по времени: с 21:00 до 7:00 тёмная.
+     «Светлая» и «Тёмная» запоминаются в cookie avtom_theme на год (это настройка, а не слежка — без согласия на аналитику).
+     Смена — плавное перетекание через View Transitions (меняется только прозрачность), при «уменьшении движения» — сразу. */
+  var themeMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function themeAuto() { var h = new Date().getHours(); return (themeMq && themeMq.matches) || h >= 21 || h < 7 ? 'dark' : 'light'; }
+  function themeChoice() { var m = d.cookie.match(/(?:^|; )avtom_theme=(light|dark|auto)/); return m ? m[1] : 'auto'; }
+  function themeApply(choice, animate) {
+    var t = choice === 'auto' ? themeAuto() : choice;
+    var go = function () {
+      html.setAttribute('data-theme', t); html.setAttribute('data-theme-choice', choice);
+      var mc = d.querySelector('meta[name="theme-color"]'); if (mc) mc.setAttribute('content', t === 'dark' ? '#0b1220' : '#0a1f4d');
+      $$('[data-theme-toggle]').forEach(function (b) { b.setAttribute('aria-pressed', t === 'dark' ? 'true' : 'false'); b.setAttribute('aria-label', t === 'dark' ? 'Светлая тема' : 'Тёмная тема'); });
+      $$('[data-theme-set]').forEach(function (b) { b.setAttribute('aria-checked', b.getAttribute('data-theme-set') === choice ? 'true' : 'false'); });
+    };
+    if (animate && !reduce && d.startViewTransition && html.getAttribute('data-theme') !== t) { html.classList.add('theme-vt'); var vt = d.startViewTransition(go); vt.finished.then(function () { html.classList.remove('theme-vt'); }, function () { html.classList.remove('theme-vt'); }); }
+    else go();
+  }
+  function themeSet(choice) {
+    d.cookie = 'avtom_theme=' + choice + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    themeApply(choice, true);
+  }
+  themeApply(themeChoice(), false);
+  d.addEventListener('click', function (e) {
+    var tg = e.target.closest('[data-theme-toggle]');
+    if (tg) { themeSet(html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'); return; }
+    var ts = e.target.closest('[data-theme-set]');
+    if (ts) themeSet(ts.getAttribute('data-theme-set'));
+  });
+  if (themeMq && themeMq.addEventListener) themeMq.addEventListener('change', function () { if (themeChoice() === 'auto') themeApply('auto', true); });
+  setInterval(function () { if (themeChoice() === 'auto') themeApply('auto', true); }, 60000);
+  /* кнопки площадок из данных сервера: [{n — название, u — адрес перехода, c — цвет, i — цвет текста, l — логотип, k — код}] */
+  function mpHtml(list, short) {
+    return (list || []).map(function (m) {
+      var ic = m.l ? '<img class="mp-logo" src="' + esc(m.l) + '" alt="" width="22" height="22" loading="lazy">' : icon('bag');
+      return '<a class="btn btn-mp' + (short ? ' btn-mp-sm' : '') + '" style="--mp:' + esc(m.c) + ';--mp-ink:' + esc(m.i) + '" href="' + esc(m.u) + '" target="_blank" rel="nofollow noopener" data-goal="mp_' + esc(m.k) + '" data-mp="' + esc(m.k) + '" title="Купить на ' + esc(m.n) + '" aria-label="Купить на ' + esc(m.n) + '">' + ic + '<span class="mp-l">' + esc(m.n) + '</span><span class="mp-s" aria-hidden="true">' + esc(m.s || m.n) + '</span></a>';
+    }).join('');
+  }
+  window.avtomMp = mpHtml;
   function setConsent(v) { d.cookie = 'avtom_consent=' + v + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''); consent = v; }
   // плашка cookie встроена в нижнюю панель: появляется снизу, после выбора уезжает обратно под панель
   var cookieBox = $('#cookie'), cookieT;
@@ -339,7 +378,8 @@
       if (form.elements.phone.value.replace(/\D/g, '').length !== 11) { setErr(form, 'phone', 'Проверьте номер: нужно 10 цифр после +7.'); ok = false; }
       if (!form.elements.consent.checked) { setErr(form, 'consent', 'Нужно согласие на обработку персональных данных.'); ok = false; }
       if (form.elements.company && !form.elements.company.value.trim()) { setErr(form, 'company', 'Укажите компанию или сервис.'); ok = false; }
-      if (form.elements.vin && form.elements.kind.value === 'vin' && !form.elements.vin.value.trim()) { setErr(form, 'vin', 'Укажите VIN-номер или номер кузова — он есть в свидетельстве о регистрации.'); ok = false; }
+      if (form.elements.kind.value === 'support' && form.elements.comment && !form.elements.comment.value.trim()) { setErr(form, 'comment', 'Опишите, что случилось, — так поможем быстрее.'); ok = false; }
+      if (form.elements.vin && ['availability', 'cart', 'pick', 'vin', 'question'].indexOf(form.elements.kind.value) >= 0 && !form.elements.vin.value.trim()) { setErr(form, 'vin', 'Укажите VIN-номер или номер кузова — он есть в свидетельстве о регистрации (СТС).'); ok = false; }
       if (!ok) { var f = $('.is-err input, .is-err textarea', form); if (f) f.focus(); return; }
       var data = {}; new FormData(form).forEach(function (v, k) { data[k] = v; });
       data.consent = form.elements.consent.checked ? 1 : 0;
@@ -421,8 +461,14 @@
     $('[data-modal-body]', modal).hidden = false; $('[data-modal-done]', modal).hidden = true;
     form.elements.kind.value = kind;
     $('[data-modal-title]', modal).textContent = title || 'Заявка';
-    var leads = { availability: 'Спросите о наличии, сроках или совместимости. С VIN-номером или номером кузова проверим точно по каталогу.', pick: 'Напишите марку, модель и год или пришлите VIN-номер — подскажем, что подойдёт.', vin: 'Пришлите VIN-номер или номер кузова (FRAME) — подберём детали по каталогу производителя и перезвоним.', question: 'Задайте вопрос — ответим в рабочее время.' };
+    var leads = { availability: 'Спросите о наличии, сроках или совместимости. С VIN-номером или номером кузова проверим точно по каталогу.', pick: 'Напишите марку, модель и год или пришлите VIN-номер — подскажем, что подойдёт.', vin: 'Пришлите VIN-номер или номер кузова (FRAME) — подберём детали по каталогу производителя и перезвоним.', support: 'Вопрос по заказу, возврату, качеству или совместимости — опишите, что случилось, и оставьте телефон. Ответим в рабочее время.', question: 'Задайте вопрос — ответим в рабочее время.' };
     $('[data-modal-lead]', modal).textContent = leads[kind] || leads.question;
+    var support = kind === 'support', vf = $('[data-vin-field]', form);
+    if (vf) vf.hidden = support;
+    var cl = $('[data-comment-text]', form), co = $('[data-comment-opt]', form);
+    if (cl) cl.textContent = support ? 'Опишите ситуацию' : 'Комментарий';
+    if (co) co.hidden = support;
+    if (form.elements.comment) { form.elements.comment.required = support; form.elements.comment.placeholder = support ? 'Номер заказа, что купили и что случилось' : 'Что важно знать менеджеру'; }
     var itemsBox = $('[data-items]', form);
     form.elements.items.value = JSON.stringify(ids.map(function (i) { return { id: i, qty: 1 }; }));
     itemsBox.hidden = !ids.length; itemsBox.innerHTML = '';
@@ -613,8 +659,7 @@
       if (!cart.length) { renderCart(); return; }
       box.innerHTML = cart.map(function (x) {
         var p = byId[x.id];
-        var mp = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">Wildberries</a>' : '')
-          + (p.ozon ? '<a class="btn btn-ozon" href="' + p.ozon + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
+        var mp = mpHtml(p.mp);
         return '<article class="ci" data-ci="' + p.id + '">'
           + '<a class="ci-img" href="' + p.url + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="96" height="96">' : '') + '</a>'
           + '<div class="ci-body"><small>' + esc(p.brand) + ' · ' + esc(p.sku) + '</small><a class="ci-name" href="' + p.url + '">' + esc(p.name) + '</a>'
@@ -655,7 +700,7 @@
       rows.push(['В комплекте', function (p) { return p.kit || '—'; }]); rows.push(['Наличие', function (p) { return p.stock; }]);
       var h = '<div class="cmp-wrap"><table class="cmp"><thead><tr class="cmp-keep"><th scope="row"><span class="sr">Товар</span></th>' + items.map(function (p) {
         return '<td><div class="cmp-head">' + (p.img ? '<img src="' + p.img + '" alt="" loading="lazy">' : '<span class="sg-ph"></span>') + '<a href="' + p.url + '">' + esc(p.name) + '</a>'
-          + '<div class="mp-row">' + (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">WB</a>' : '') + (p.ozon ? '<a class="btn btn-ozon" href="' + p.ozon + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '') + '</div>'
+          + '<div class="mp-row">' + mpHtml(p.mp, true) + '</div>'
           + '<button class="btn btn-soft" type="button" data-cmp-del="' + p.id + '">' + icon('trash') + 'Убрать</button></div></td>';
       }).join('') + '</tr></thead><tbody>';
       rows.forEach(function (row) {

@@ -11,7 +11,7 @@ foreach (products_all() as $p) {
   $ph = product_photo($p);
   $list[] = ['id' => (int)$p['id'], 'n' => $p['name'], 'sku' => $p['sku'], 'u' => product_url($p), 'img' => $ph ? img_url($ph, 400) : '',
     'len' => (float)$p['attrs']['length'], 'f' => isset($p['attrs']['force']) ? (float)$p['attrs']['force'] : null, 'cp' => compat_short($p, 1),
-    'wb' => $p['wb_url'] ? '/go/wb/' . $p['id'] : '', 'oz' => $p['ozon_url'] ? '/go/ozon/' . $p['id'] : ''];
+    'mp' => mp_json($p)];
 }
 if (count($list) < 2) return;
 $lens = array_column($list, 'len');

@@ -1742,3 +1742,81 @@ h1, h2, h3 { hyphens: manual; }
 /* нижняя панель не закрывает кнопку «Показать N товаров» в шторке фильтров */
 .filters-on .dock { opacity: 0; transform: translateY(130%); pointer-events: none; transition: opacity var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease); }
 .filters-on .dock * { pointer-events: none !important; }
+.help-pick-panel { margin-top: 0; padding: 20px 22px; background: linear-gradient(135deg, var(--primary-soft), #f4f8ff); box-shadow: inset 0 0 0 1px rgba(10, 92, 255, .12); }
+.help-pick-ic { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 14px; background: #fff; color: var(--primary); }
+.help-pick-ic .i { width: 24px; height: 24px; }
+/* кнопки площадок: цвет и логотип задаются в админке */
+.btn-mp { background: var(--mp, var(--primary)); color: var(--mp-ink, #fff); gap: 8px; min-width: 0; }
+.btn-mp:hover { color: var(--mp-ink, #fff); filter: brightness(1.07) saturate(1.05); box-shadow: 0 8px 20px -10px var(--mp, var(--primary)); }
+.btn-mp > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn-mp .mp-logo { width: 22px; height: 22px; flex: none; border-radius: 6px; object-fit: contain; background: rgba(255, 255, 255, .92); padding: 2px; }
+.btn-mp .i { flex: none; }
+
+/* ---------- новости ---------- */
+.news-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.news-grid-main .news-card-big { grid-column: 1 / -1; }
+.news-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border-radius: 20px; background: var(--card); box-shadow: var(--sh-card, 0 0 0 1px var(--line)); transition: box-shadow var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease); }
+.news-card:hover { transform: translateY(-2px); box-shadow: var(--sh-lift, 0 18px 40px -22px rgba(10, 31, 77, .45)); }
+.news-card-img { display: block; aspect-ratio: 16 / 9; background: var(--bg); overflow: hidden; }
+.news-card-img img { width: 100%; height: 100%; object-fit: contain; background: #fff; transition: transform var(--dur-section) var(--ease); }
+.news-card:hover .news-card-img img { transform: scale(1.03); }
+.news-card-ph { display: grid; place-items: center; width: 100%; height: 100%; color: var(--muted); background: linear-gradient(135deg, var(--primary-soft), var(--bg)); }
+.news-card-ph .i { width: 40px; height: 40px; }
+.news-card-b { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 18px; flex: 1; }
+.news-card-b time { color: var(--muted); font-size: 14px; font-weight: 600; }
+.news-card-b h3 { font-size: 19px; line-height: 1.3; }
+.news-card-b h3 a { color: var(--ink); }
+.news-card-b h3 a::after { content: ""; position: absolute; inset: 0; }
+.news-card-b h3 a:hover { color: var(--primary); }
+.news-card-b p { color: var(--ink-2); line-height: 1.5; }
+.news-card-b .link-arrow { margin-top: auto; font-size: 15px; }
+@media (min-width: 900px) {
+  .news-card-big { flex-direction: row; }
+  .news-card-big .news-card-img { flex: 1.3; aspect-ratio: auto; min-height: 300px; }
+  .news-card-big .news-card-b { flex: 1; padding: 28px 30px; justify-content: center; }
+  .news-card-big .news-card-b h3 { font-size: 28px; }
+}
+.news-art { max-width: 860px; margin: 0 auto; display: grid; gap: 20px; }
+.news-art-head { display: grid; gap: 10px; }
+.news-art-head time { color: var(--muted); font-weight: 600; }
+.news-art-pic { border-radius: 22px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.news-art-pic img { width: 100%; height: auto; max-height: 460px; object-fit: contain; display: block; }
+.news-art-body { padding: 24px 26px; }
+@media (min-width: 900px) { .news-art-body { padding: 34px 40px; } }
+.home-news { margin-top: 8px; }
+
+/* ---------- поддержка ---------- */
+.support-grid { display: grid; gap: 20px; align-items: start; }
+@media (min-width: 900px) { .support-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); } }
+.support-form { padding: 22px; } @media (min-width: 900px) { .support-form { padding: 30px; } }
+.support-side { padding: 24px; display: grid; gap: 10px; }
+.support-side .sb-help-phone { color: var(--primary); font-size: 26px; font-weight: 800; }
+.support-tips { list-style: none; display: grid; gap: 12px; margin-top: 8px; }
+.support-tips li { display: flex; gap: 10px; line-height: 1.45; color: var(--ink-2); }
+.support-tips .i { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--primary); }
+.drawer-nav-sm a { font-size: 16px; }
+/* «Ваш автомобиль» в правой колонке главной: колонка узкая — поля в три столбца, кнопка на всю ширину; подписи в одну строку */
+@media (min-width: 900px) {
+  .pick2-main .picker-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pick2-main .picker-row .picker-go { grid-column: 2 / -1; width: 100%; }
+  .pick2-main .picker-row label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* кнопки площадок в узких местах: переносятся по две в ряд, длинное название меняется на короткое по ширине кнопки */
+.pc-btns:has(.btn-mp) { display: flex; flex-wrap: wrap; }
+.pc-btns:has(.btn-mp) > .btn { flex: 1 1 calc(50% - 3px); }
+.btn-mp { container-type: inline-size; }
+.btn-mp .mp-s { display: none; }
+@container (max-width: 118px) { .btn-mp .mp-l { display: none; } .btn-mp .mp-s { display: inline; } }
+.btn-mp > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-row:has(.btn-mp), .q-card-btns:has(.btn-mp), .ms-card-btns:has(.btn-mp) { display: flex; flex-wrap: wrap; gap: 6px; }
+.mp-row > .btn-mp, .q-card-btns > .btn-mp, .ms-card-btns > .btn-mp { flex: 1 1 auto; }
+.cmp .mp-row > .btn-mp { flex-basis: 100%; }
+@container (max-width: 76px) { .btn-mp .i, .btn-mp .mp-logo { display: none; } }
+/* телефон: панель над выдачей в две строки — «Найдено N» и «Фильтры» сверху, сортировка и вид снизу во всю ширину */
+@media (max-width: 559px) {
+  .toolbar .found { flex: 1 1 auto; }
+  .toolbar .sort { flex: 1 1 calc(100% - 110px); order: 3; min-width: 0; }
+  .toolbar .sort select { width: 100%; min-width: 0; }
+  .toolbar .viewsw { order: 4; }
+}

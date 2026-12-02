@@ -1,0 +1,24 @@
+/* ---------- админка в тёмной теме: токены и доработки ---------- */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1220; --card: #121b2d; --ink: #e7edf7; --ink2: #c4cfdf; --muted: #9aabc2; --line: #263249; --line2: #33415c;
+  --pri: #2f6bf0; --pri-h: #4a80ff; --soft: #16264a; --soft-h: #1c2f5a;
+  --ok: #4cd391; --ok-s: #12301f; --warn: #f0b44c; --warn-s: #33270d; --err: #ff8a7f; --err-s: #3a1714;
+  --link: #8ab4ff; --head-ink: #dbe6ff;
+}
+:root:not([data-theme="dark"]) { --link: var(--pri); --head-ink: var(--navy); }
+html[data-theme="dark"] body.adm { background: var(--bg); color: var(--ink); }
+html[data-theme="dark"] body.adm a { color: var(--link); }
+html[data-theme="dark"] body.adm :is(input, select, textarea) { background: #172238; color: var(--ink); border-color: #33415c; }
+html[data-theme="dark"] body.adm :is(input, textarea)::placeholder { color: #7f90a8; }
+html[data-theme="dark"] body.adm .a-btn-primary, html[data-theme="dark"] body.adm a.a-btn-primary { color: #fff; }
+html[data-theme="dark"] body.adm .a-btn-ghost { background: #172238; color: var(--ink); }
+html[data-theme="dark"] body.adm .a-btn-soft { background: var(--soft); color: var(--ink); }
+html[data-theme="dark"] body.adm img { filter: brightness(.94); }
+html[data-theme="dark"] body.adm .a-photo-prev img { background: #e9edf3; }
+.a-theme { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
+.a-theme:hover { background: var(--soft); }
+.a-theme .i { width: 20px; height: 20px; }
+.a-theme .th-sun { display: none; }
+html[data-theme="dark"] .a-theme .th-sun { display: block; }
+html[data-theme="dark"] .a-theme .th-moon { display: none; }

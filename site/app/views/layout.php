@@ -50,7 +50,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <?php endif; ?>
 <link rel="preload" href="/assets/fonts/onest-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/montserrat-cyrillic-800-italic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="<?= asset('css/site.css') ?>">
+<link rel="stylesheet" href="<?= asset('css/style.css') ?>">
 <script src="<?= asset('js/site.js') ?>" defer></script>
 <script src="<?= asset('js/interactive.js') ?>" defer></script>
 <?php foreach (array_merge([org_jsonld(), ['@context' => 'https://schema.org', '@type' => 'WebSite', 'url' => site_url('/'), 'name' => 'AVTO-M', 'inLanguage' => 'ru', 'potentialAction' => ['@type' => 'SearchAction', 'target' => site_url('/search?q={q}'), 'query-input' => 'required name=q']]], $M['jsonld'] ?? []) as $ld): ?>
@@ -94,6 +94,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
         <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?></button>
         <div class="suggest" id="suggest" role="listbox" hidden></div>
       </form>
+      <button class="hd-ic hd-ic-theme" type="button" data-theme-toggle aria-label="Тёмная тема" aria-pressed="false" title="Светлая или тёмная тема"><span class="th-ic th-ic-moon"><?= icon('moon') ?></span><span class="th-ic th-ic-sun"><?= icon('sun') ?></span><span class="th-l">Тема</span></button>
       <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение" title="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
       <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" title="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
       <a class="hb-btn hb-call" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click" aria-label="Позвонить: <?= h($s['phone']) ?>"><?= icon('phone') ?></a>
@@ -127,6 +128,8 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
           <a href="/about">О компании</a>
           <a href="/partners">Автосервисам</a>
           <a href="/how-to-buy">Как купить</a>
+          <a href="/novosti">Новости</a>
+          <a href="/podderzhka" data-lead="support" data-title="Обращение в поддержку">Обратиться в поддержку</a>
           <a href="/contacts">Контакты</a>
           <a href="/karta-sajta">Карта сайта</a>
         </nav>
@@ -136,6 +139,14 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
           <a href="mailto:<?= h($s['email']) ?>"><?= h($s['email']) ?></a>
           <span><?= h($s['address']) ?></span>
           <span><?= h($s['hours']) ?></span>
+          <div class="theme-pick" role="radiogroup" aria-label="Оформление сайта">
+            <span class="theme-pick-l">Оформление</span>
+            <div class="theme-seg">
+              <button type="button" role="radio" aria-checked="false" data-theme-set="auto" title="Как на устройстве, ночью — тёмная"><?= icon('auto') ?><span>Авто</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-set="light"><?= icon('sun') ?><span>Светлая</span></button>
+              <button type="button" role="radio" aria-checked="false" data-theme-set="dark"><?= icon('moon') ?><span>Тёмная</span></button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="ft-bottom">
@@ -190,6 +201,19 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       <p class="drawer-h">Покупателям</p>
       <nav class="drawer-nav" aria-label="Разделы сайта">
         <?php foreach ($sections as [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?>><?= $t ?><?= icon('chevron-r') ?></a><?php endforeach; ?>
+      </nav>
+
+      <div class="theme-pick theme-pick-drawer" role="radiogroup" aria-label="Оформление сайта">
+        <span class="theme-pick-l">Оформление</span>
+        <div class="theme-seg">
+          <button type="button" role="radio" aria-checked="false" data-theme-set="auto"><?= icon('auto') ?><span>Авто</span></button>
+          <button type="button" role="radio" aria-checked="false" data-theme-set="light"><?= icon('sun') ?><span>Светлая</span></button>
+          <button type="button" role="radio" aria-checked="false" data-theme-set="dark"><?= icon('moon') ?><span>Тёмная</span></button>
+        </div>
+      </div>
+      <nav class="drawer-nav drawer-nav-sm" aria-label="Ещё">
+        <a href="/novosti">Новости<?= icon('chevron-r') ?></a>
+        <a href="/podderzhka" data-lead="support" data-title="Обращение в поддержку">Обратиться в поддержку<?= icon('chevron-r') ?></a>
       </nav>
 
       <div class="drawer-contacts">

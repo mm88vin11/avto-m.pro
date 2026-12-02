@@ -1,0 +1,77 @@
+/* ---------- тёмная тема: токены и ручные доработки (дописываются в конец dark.css генератором) ---------- */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1220; --card: #121b2d; --ink: #e7edf7; --ink-2: #c4cfdf; --muted: #9aabc2; --line: #263249; --line-2: #33415c;
+  --primary: #2f6bf0; --primary-h: #4a80ff; --primary-ink: #fff; --primary-soft: #16264a; --primary-soft-h: #1c2f5a;
+  --link: #8ab4ff; --link-h: #b3cdff; --head-ink: #dbe6ff;
+  --ok: #4cd391; --ok-soft: #12301f; --warn: #f0b44c; --warn-soft: #33270d; --err: #ff8a7f; --err-soft: #3a1714;
+  --sh-1: 0 1px 2px rgba(0, 0, 0, .4);
+  --sh-2: 0 12px 30px -12px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .35);
+  --sh-3: 0 24px 60px -20px rgba(0, 0, 0, .75);
+  --glass: rgba(18, 27, 45, .78); --glass-line: rgba(255, 255, 255, .08);
+  --sh-card: 0 0 0 1px rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .35);
+  --sh-lift: 0 0 0 1px rgba(255, 255, 255, .09), 0 22px 44px -26px rgba(0, 0, 0, .8);
+}
+:root:not([data-theme="dark"]) { --link: var(--primary); --link-h: var(--primary-h); --head-ink: var(--navy-t, #0b2a6b); }
+html[data-theme="dark"] body { background: var(--bg); color: var(--ink); }
+html[data-theme="dark"] ::selection { background: #2f6bf0; color: #fff; }
+
+/* плавная смена темы: перетекание снимков страницы (только прозрачность) */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-section); animation-timing-function: var(--ease); }
+.theme-vt *, .theme-vt *::before, .theme-vt *::after { transition: none !important; }
+
+/* фото товаров на белом фоне: в темноте подложка чуть серее, а белое на фото «растворяется» в ней (multiply) —
+   карточки не светят белыми квадратами, сама деталь видна как есть */
+html[data-theme="dark"] :is(.pc-img, .gal-main, .gal-slide, .gal-thumb, .q-card-img, .ms-card-img, .ci-img, .news-card-img, .news-art-pic, .cmp-head, .recent-img, .sg-img) { background-color: #dfe4ec; }
+html[data-theme="dark"] :is(.pc-img img, .gal-slide img, .gal-thumb img, .q-card-img img, .ms-card-img img, .ci-img img, .news-card-img img, .news-art-pic img, .cmp-head img) { background-color: transparent; mix-blend-mode: multiply; }
+html[data-theme="dark"] .ph-empty { background: repeating-linear-gradient(135deg, #172238 0 14px, #131c2e 14px 28px); color: var(--muted); }
+
+/* логотип на тёмном — на светлой «табличке», чтобы металлический знак читался */
+html[data-theme="dark"] :is(.logo, .hb-logo) img { filter: drop-shadow(0 0 1px rgba(255, 255, 255, .5)) brightness(1.12); }
+
+/* поля ввода чуть светлее карточки */
+html[data-theme="dark"] :is(.field input, .field select, .field textarea, .range input, .search-big input, .fq input, .vin-form input) { background: #172238; border-color: #33415c; color: var(--ink); }
+html[data-theme="dark"] :is(.field input, .field textarea, .fq input)::placeholder { color: #7f90a8; }
+html[data-theme="dark"] :is(.field select:disabled, .field input:disabled) { background: #121b2d; color: #6f8099; }
+html[data-theme="dark"] select option { background: #121b2d; color: var(--ink); }
+
+/* чекбоксы и переключатели */
+html[data-theme="dark"] .check-box { background: #172238; border-color: #42516e; }
+
+/* панели, шапка-таблетка и подвал */
+html[data-theme="dark"] .hd { background: #0e1728; border-color: var(--line); }
+html[data-theme="dark"] .hd-slogan, html[data-theme="dark"] .hd-info { color: var(--ink-2); }
+html[data-theme="dark"] .hd-info small, html[data-theme="dark"] .hd-mail { color: var(--muted); }
+html[data-theme="dark"] .hd-phone { color: var(--ink); }
+
+/* кнопки-«стекло» и мягкие кнопки */
+html[data-theme="dark"] .btn-soft { background: #1a2742; color: var(--ink); }
+html[data-theme="dark"] .btn-soft:hover { background: #22325a; color: #fff; }
+html[data-theme="dark"] .btn-line { background: transparent; color: var(--link); box-shadow: inset 0 0 0 1.5px #3a5288; }
+html[data-theme="dark"] .btn-white { background: #f4f7fc; color: #0d1a2d; }
+
+/* текстовые блоки */
+html[data-theme="dark"] .prose a, html[data-theme="dark"] a.link-arrow { color: var(--link); }
+html[data-theme="dark"] .prose :is(h2, h3, b, strong) { color: var(--ink); }
+html[data-theme="dark"] code, html[data-theme="dark"] .oem { background: #1a2640; color: var(--ink); }
+
+/* модальные окна, шторки, подсказки поиска */
+html[data-theme="dark"] .modal-box, html[data-theme="dark"] .suggest, html[data-theme="dark"] .filters.is-open, html[data-theme="dark"] .drawer-panel { background: var(--card); color: var(--ink); }
+html[data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, .66); }
+
+/* выбор темы */
+.theme-pick { display: grid; gap: 8px; margin-top: 10px; }
+.theme-pick-l { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }
+.theme-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); width: max-content; max-width: 100%; }
+.theme-seg button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; opacity: .85; }
+.theme-seg button .i { width: 16px; height: 16px; }
+.theme-seg button[aria-checked="true"] { background: #fff; color: #0b2a6b; opacity: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.theme-seg button:hover { opacity: 1; }
+.theme-pick-drawer { margin: 6px 0 14px; }
+.theme-pick-drawer .theme-seg { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
+.theme-pick-drawer .theme-seg button[aria-checked="true"] { background: var(--primary); color: #fff; }
+.hd-ic-theme { border: 0; background: transparent; font: inherit; cursor: pointer; }
+.hd-ic-theme .th-ic { display: grid; place-items: center; }
+.hd-ic-theme .th-ic-sun { display: none; }
+html[data-theme="dark"] .hd-ic-theme .th-ic-sun { display: grid; }
+html[data-theme="dark"] .hd-ic-theme .th-ic-moon { display: none; }

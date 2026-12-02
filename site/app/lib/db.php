@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 8;
+const DB_SCHEMA_VERSION = 9;
 
 function db() {
   static $pdo = null;
@@ -31,6 +31,14 @@ function db() {
       $pdo->beginTransaction();
       try { seed_ozon($pdo); $pdo->commit(); }
       catch (Throwable $e) { $pdo->rollBack(); $pdo->exec('PRAGMA user_version = ' . max(1, $v)); throw $e; }
+    }
+    // v9: ссылки товаров из столбцов wb_url / ozon_url / avito_url — в общую таблицу площадок (и после начального наполнения)
+    if ($v < 9) {
+      $ids = array_column($pdo->query('SELECT code, id FROM marketplaces')->fetchAll(), 'id', 'code');
+      foreach (['wb' => 'wb_url', 'ozon' => 'ozon_url', 'avito' => 'avito_url'] as $code => $col)
+        if (isset($ids[$code])) $pdo->exec("INSERT OR IGNORE INTO product_links (product_id, mp_id, url) SELECT id, " . (int)$ids[$code] . ", $col FROM products WHERE COALESCE($col, '') != ''");
+      require_once APP_DIR . '/seed/news.php';
+      try { seed_news($pdo); } catch (Throwable $e) { log_err('seed news: ' . $e->getMessage()); }
     }
     // новая база: характеристики «для покупателя» по умолчанию (справа у цены)
     if ($v === 0) $pdo->exec("UPDATE attributes SET in_buy = 1 WHERE code IN ('force', 'length', 'volume')");
@@ -139,20 +147,44 @@ SQL);
     // VIN или номер кузова в заявке — отдельным полем
     $lcols = array_column($pdo->query('PRAGMA table_info(leads)')->fetchAll(), 'name');
     if (!in_array('vin', $lcols, true)) $pdo->exec('ALTER TABLE leads ADD COLUMN vin TEXT');
-    // сертификат, заведённый владельцем как характеристика, переносим в отдельное поле товара (с номером и ссылкой)
-    foreach ($pdo->query("SELECT id FROM attributes WHERE lower(name) LIKE '%сертификат%' OR lower(name) LIKE '%cертификат%'")->fetchAll() as $a) {
+    db_fix_attrs($pdo);
+  }
+  if ($from < 9) {
+    db_fix_attrs($pdo);   // ещё раз: характеристики «Сертификат» и коды, заведённые после 2.5
+    // v9: площадки (маркетплейсы) — свои кнопки из админки; ссылки товара на каждую площадку; новости
+    $pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS marketplaces (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '#0a5cff',
+  logo_id INTEGER, sort INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0, domains TEXT);
+CREATE TABLE IF NOT EXISTS product_links (product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE, mp_id INTEGER NOT NULL REFERENCES marketplaces(id) ON DELETE CASCADE,
+  url TEXT NOT NULL, PRIMARY KEY (product_id, mp_id));
+CREATE TABLE IF NOT EXISTS news (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, lead TEXT, body TEXT, photo_id INTEGER,
+  published INTEGER NOT NULL DEFAULT 1, published_at TEXT, created_at TEXT, updated_at TEXT, seo_title TEXT, seo_desc TEXT);
+CREATE INDEX IF NOT EXISTS news_pub ON news (published, published_at);
+SQL);
+    $ins = $pdo->prepare('INSERT OR IGNORE INTO marketplaces (code, name, color, sort, active, builtin, domains) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    foreach ([['wb', 'Wildberries', '#b02bc7', 10, 1, 1, 'wildberries.ru, wb.ru'], ['ozon', 'Ozon', '#005bff', 20, 1, 1, 'ozon.ru'],
+              ['avito', 'Авито', '#0aa5f0', 30, 1, 1, 'avito.ru'], ['ymarket', 'Яндекс Маркет', '#ffcc00', 40, 1, 1, 'market.yandex.ru, ya.cc']] as $m) $ins->execute($m);
+  }
+  $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
+  $pdo->commit();
+}
+
+/** Характеристика «Сертификат» → отдельное поле товара; коды (ТН ВЭД, штрихкод) — текстом, без пробелов между разрядами.
+ *  Названия сравниваем в PHP: SQLite не меняет регистр русских букв («Сертификат» ≠ «сертификат» для LIKE). */
+function db_fix_attrs(PDO $pdo) {
+  foreach ($pdo->query('SELECT id, name, type, unit FROM attributes')->fetchAll() as $a) {
+    $n = mb_strtolower((string)$a['name']);
+    if (str_contains($n, 'сертификат') || str_contains($n, 'декларац')) {
       $pdo->prepare("UPDATE products SET cert_no = (SELECT COALESCE(pa.value_text, CAST(pa.value_num AS TEXT)) FROM product_attrs pa WHERE pa.product_id = products.id AND pa.attribute_id = ?) WHERE COALESCE(cert_no, '') = '' AND EXISTS (SELECT 1 FROM product_attrs pa WHERE pa.product_id = products.id AND pa.attribute_id = ?)")->execute([$a['id'], $a['id']]);
       $pdo->prepare('DELETE FROM product_attrs WHERE attribute_id = ?')->execute([$a['id']]);
       $pdo->prepare('DELETE FROM attributes WHERE id = ?')->execute([$a['id']]);
+      continue;
     }
-    // коды (ТН ВЭД, штрихкод, артикулы) — это текст, а не число: без пробелов между разрядами
-    foreach ($pdo->query("SELECT id FROM attributes WHERE type = 'number' AND COALESCE(unit, '') = '' AND (lower(name) LIKE '%тн%вэд%' OR lower(name) LIKE '%штрих%' OR lower(name) LIKE '%ean%' OR lower(name) LIKE '%код%' OR lower(name) LIKE '%номер%')")->fetchAll() as $a) {
+    if ($a['type'] === 'number' && trim((string)$a['unit']) === '' && preg_match('~тн\s*вэд|штрих|ean|код|номер|артикул~u', $n)) {
       $pdo->prepare("UPDATE product_attrs SET value_text = printf('%d', value_num), value_num = NULL WHERE attribute_id = ? AND value_num IS NOT NULL")->execute([$a['id']]);
       $pdo->prepare("UPDATE attributes SET type = 'text', filter = 0 WHERE id = ?")->execute([$a['id']]);
     }
   }
-  $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
-  $pdo->commit();
 }
 
 /** Простой ограничитель частоты: не больше $max событий за $window секунд на ключ */

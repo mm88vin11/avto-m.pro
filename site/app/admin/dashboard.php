@@ -8,7 +8,7 @@ $clicks = q_all('SELECT mp, SUM(n) AS n FROM clicks WHERE day >= ? GROUP BY mp',
 $cl = ['wb' => 0, 'ozon' => 0]; foreach ($clicks as $c) $cl[$c['mp']] = (int)$c['n'];
 $prodPub = (int)q_val('SELECT COUNT(*) FROM products WHERE published = 1');
 $prodAll = (int)q_val('SELECT COUNT(*) FROM products');
-$noLinks = q_all("SELECT id, name, sku FROM products WHERE published = 1 AND COALESCE(wb_url,'') = '' AND COALESCE(ozon_url,'') = '' ORDER BY sort LIMIT 8");
+$noLinks = q_all("SELECT id, name, sku FROM products WHERE published = 1 AND NOT EXISTS (SELECT 1 FROM product_links pl WHERE pl.product_id = products.id) ORDER BY sort LIMIT 8");
 $noPhoto = q_all('SELECT id, name, sku FROM products p WHERE published = 1 AND NOT EXISTS (SELECT 1 FROM product_photos pp WHERE pp.product_id = p.id) ORDER BY sort LIMIT 8');
 $drafts = q_all("SELECT d.entity, d.entity_id, d.updated_at, p.name FROM drafts d LEFT JOIN products p ON d.entity = 'product' AND p.id = d.entity_id ORDER BY d.updated_at DESC LIMIT 8");
 $topClicks = q_all('SELECT c.product_id, p.name, p.sku, SUM(CASE WHEN mp = \'wb\' THEN n ELSE 0 END) AS wb, SUM(CASE WHEN mp = \'ozon\' THEN n ELSE 0 END) AS ozon, SUM(n) AS t FROM clicks c JOIN products p ON p.id = c.product_id WHERE day >= ? GROUP BY c.product_id ORDER BY t DESC LIMIT 6', [$since]);

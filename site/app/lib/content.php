@@ -49,6 +49,14 @@ function site_defaults() {
     'consent_version' => '2026-11-26',
   ];
 }
+/** Опубликованная новость по адресу (в предпросмотре из админки — и неопубликованная) */
+function news_by_slug($slug) {
+  $n = q_one('SELECT * FROM news WHERE slug = ?', [(string)$slug]);
+  if (!$n) return null;
+  if ($n['published'] && $n['published_at'] <= now()) return $n;
+  return function_exists('admin_user') && admin_user() ? $n : null;
+}
+
 function site($k = null) {
   static $s = null;
   if ($s === null) $s = array_replace(site_defaults(), setting_raw('site') ?: []);

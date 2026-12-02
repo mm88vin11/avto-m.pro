@@ -54,6 +54,7 @@ function products_all($includeHidden = false) {
     $at = $attrs[$a['attribute_id']];
     $list[$a['product_id']]['attrs'][$at['code']] = $a['value_num'] !== null ? (float)$a['value_num'] : $a['value_text'];
   }
+  product_links_load($list);
   foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort") as $p) {
     $list[$p['product_id']]['photos'][] = ['id' => (int)$p['id'], 'file' => $p['file'], 'ext' => $p['ext'], 'w' => $p['w'], 'h' => $p['h'], 'alt' => $p['alt']];
   }
@@ -90,6 +91,7 @@ function product_by_slug($slug) {
 /** Товар в виде для витрины из данных черновика (предпросмотр) */
 function product_from_draft($p, $d) {
   foreach (['name', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
+  if (isset($d['links']) && is_array($d['links'])) $p['links'] = array_filter($d['links'], fn($u) => trim((string)$u) !== '');
   if (isset($d['category_id'])) $p['category_id'] = $d['category_id'];
   if (isset($d['brand_id'])) $p['brand_id'] = $d['brand_id'];
   if (isset($d['attrs'])) {
@@ -475,7 +477,7 @@ function products_public_json($ids) {
       'id' => (int)$p['id'], 'name' => $p['name'], 'sku' => $p['sku'], 'url' => product_url($p),
       'img' => $ph ? img_url($ph, 400) : null, 'brand' => $b['name'] ?? '', 'category' => $c['name'] ?? '',
       'compat' => compat_short($p, 3), 'kit' => $p['kit'], 'stock' => stock_label($p['stock']), 'attrs' => $attrs,
-      'wb' => $p['wb_url'] ? '/go/wb/' . $p['id'] : '', 'ozon' => $p['ozon_url'] ? '/go/ozon/' . $p['id'] : '',
+      'mp' => mp_json($p),
       'oem' => $p['oem'], 'price' => $p['price_from'] ? fmt_price($p['price_from']) : '',
     ];
   }
@@ -488,4 +490,4 @@ function attr_value($a, $v) {
   return $v . ($a['unit'] ? ' ' . $a['unit'] : '');
 }
 /** Название характеристики без двоеточия на конце («Вес:» → «Вес») */
-function attr_name($a) { return rtrim(trim($a['name']), ':： '); }
+function attr_name($a) { return preg_replace('~[\s:：]+$~u', '', trim((string)$a['name'])); }

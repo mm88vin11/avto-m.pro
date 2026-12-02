@@ -109,6 +109,8 @@ function plural($n, $one, $few, $many) {
   if ($n1 == 1) return $one;
   return $many;
 }
+/** Число из поля формы: «1 000», «1 000» (неразрывный пробел), «0,6» → «1000», «0.6» */
+function num_clean($v) { return str_replace(',', '.', preg_replace('~[\s\x{00A0}\x{202F}\x{2009}]+~u', '', (string)$v)); }
 function fmt_num($n) { return rtrim(rtrim(number_format((float)$n, 1, ',', ' '), '0'), ','); }
 function fmt_price($n) { return number_format((int)$n, 0, ',', ' ') . ' ₽'; }
 function phone_href($p) { $d = preg_replace('~\D~', '', (string)$p); if (strlen($d) == 11 && $d[0] == '8') $d = '7' . substr($d, 1); return 'tel:+' . $d; }
@@ -181,8 +183,6 @@ function cert_url_ok($url) {
   $p = parse_url($url);
   return $p && ($p['scheme'] ?? '') === 'https' && !empty($p['host']);
 }
-/** Есть ли у товара хоть одна ссылка на маркетплейс */
-function has_mp($p) { return !empty($p['wb_url']) || !empty($p['ozon_url']) || !empty($p['avito_url']); }
 function mp_url_ok($url, $mp) {
   if ($url === '') return true;
   $p = parse_url($url);

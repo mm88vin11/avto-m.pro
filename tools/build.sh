@@ -7,13 +7,15 @@ ver=$(grep -oP "APP_VERSION', '\K[^']+" site/app/lib/bootstrap.php)
 out="dist/avto-m-site-${ver}-$(date +%Y%m%d).zip"
 mkdir -p dist
 rm -f "$out"
+# стили: основные + тёмная тема собираются в style.css / admin-style.css
+python3 tools/theme-dark.py >/dev/null
 php -l site/index.php >/dev/null
 for f in $(find site -name '*.php'); do php -l "$f" >/dev/null || { echo "Ошибка синтаксиса: $f"; exit 1; }; done
 # код первого входа в /admin: кладём в архив (app/data/setup-code.txt) и рядом с архивом — для владельца
 code=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')
 tmp=$(mktemp -d); mkdir -p "$tmp/app/data"; printf '%s\n' "$code" > "$tmp/app/data/setup-code.txt"
 (cd site && zip -qr9 "../$out" . \
-  -x 'app/config.php' -x 'app/data/*' -x 'uploads/p/*' -x '*.DS_Store' && \
+  -x 'app/config.php' -x 'app/data/*' -x 'uploads/p/*' -x '*.DS_Store' -x 'assets/css/dark-base.css' -x 'assets/css/admin-dark-base.css' && \
   zip -q "../$out" app/data/.htaccess)
 (cd "$tmp" && zip -q "$OLDPWD/$out" app/data/setup-code.txt)
 rm -rf "$tmp"

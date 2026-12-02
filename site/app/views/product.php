@@ -23,10 +23,6 @@ foreach (attributes_all() as $a) if (isset($p['attrs'][$a['code']])) {
 }
 $oems = list_split($p['oem']);
 $analogs = list_split($p['analogs'] ?? '');
-$showBodies = (bool)array_filter($p['compat'], fn($c) => $c['bodies']);
-$showEngines = (bool)array_filter($p['compat'], fn($c) => $c['engines']);
-$byMake = [];
-foreach ($p['compat'] as $c) $byMake[$c['make_name']][] = $c;
 // применимость коротко: модели без повторов, с годами
 $fits = [];
 foreach ($p['compat'] as $c) { $k = $c['make_name'] . ' ' . $c['model_name']; $fits[$k] ??= ['/avto/' . $c['make'] . '/' . $c['model'], years_label($c['year_from'], $c['year_to'])]; }
@@ -156,45 +152,8 @@ jsonld($ld);
           <?php if ($p['kit']): ?><div><dt>В комплекте</dt><dd><?= h($p['kit']) ?></dd></div><?php endif; ?>
           <?php if (!empty($p['cert_no'])): ?><div><dt>Сертификат</dt><dd class="nowrap-code"><?php if ($certUrl): ?><a href="<?= h($certUrl) ?>" target="_blank" rel="noopener" title="Открыть в реестре Росаккредитации"><?= h($p['cert_no']) ?><?= icon('external') ?></a><?php else: ?><?= h($p['cert_no']) ?><?php endif; ?></dd></div><?php endif; ?>
         </dl>
-        <?php if ($oems): ?><h3 class="oem-h">Оригинальные номера</h3><?= $chips($oems) ?><?php endif; ?>
-        <?php if ($analogs): ?><h3 class="oem-h">Номер производителя и аналоги</h3><?= $chips($analogs) ?><?php endif; ?>
-      </section>
-
-      <section class="panel pp-sec" aria-labelledby="sec-compat">
-        <h2 id="sec-compat">Совместимость</h2>
-        <div class="fitbox" data-fitbox>
-          <div class="fitbox-state" data-fit-state>
-            <span class="fitbox-ic"><?= icon('car') ?></span>
-            <div><b>Подойдёт ли к вашей машине?</b><small>Выберите автомобиль — проверим по данным производителя</small></div>
-          </div>
-          <button class="btn btn-soft" type="button" data-fit-open><?= icon('car') ?>Проверить мой автомобиль</button>
-          <div class="fitbox-form" data-fit-form hidden>
-            <?php partial('picker', ['id' => 'pf', 'embedded' => true]); ?>
-            <button class="btn btn-primary btn-block" type="button" data-fit-check>Проверить</button>
-          </div>
-        </div>
-        <script type="application/json" data-fit-compat><?= json_encode(array_map(fn($c) => ['mk' => $c['make'], 'md' => $c['model'], 'yf' => $c['year_from'], 'yt' => $c['year_to'], 'b' => $c['bodies'], 'e' => $c['engines']], $p['compat']), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?></script>
-        <?php if ($byMake): ?>
-        <div class="table-wrap">
-          <table class="ctable">
-            <thead><tr><th scope="col">Автомобиль</th><th scope="col">Годы</th><?php if ($showBodies): ?><th scope="col">Кузов</th><?php endif; ?><?php if ($showEngines): ?><th scope="col">Модификация, л</th><?php endif; ?></tr></thead>
-            <tbody>
-              <?php foreach ($byMake as $mk => $rows): foreach ($rows as $c): ?>
-                <tr>
-                  <th scope="row"><a href="/avto/<?= h($c['make']) ?>/<?= h($c['model']) ?>"><?= h($mk . ' ' . $c['model_name']) ?></a><?php if ($c['note']): ?><small class="ct-note"><?= h($c['note']) ?></small><?php endif; ?></th>
-                  <td data-l="Годы"><?= h(years_label($c['year_from'], $c['year_to']) ?: '—') ?></td>
-                  <?php if ($showBodies): ?><td data-l="Кузов"><?= h($c['bodies'] ? implode(', ', $c['bodies']) : 'уточняйте') ?></td><?php endif; ?>
-                  <?php if ($showEngines): ?><td data-l="Двигатель"><?= h($c['engines'] ? implode(', ', $c['engines']) : 'уточняйте') ?></td><?php endif; ?>
-                </tr>
-              <?php endforeach; endforeach; ?>
-            </tbody>
-          </table>
-        </div>
-        <?php else: ?><p class="muted">Совместимость уточняйте у менеджера.</p><?php endif; ?>
-        <div class="help-pick">
-          <div><b>Не уверены, что подойдёт?</b><span>Пришлите VIN-номер или номер кузова — проверим по каталогу производителя и перезвоним.</span></div>
-          <button class="btn btn-primary" type="button" data-lead="vin" data-product-id="<?= (int)$p['id'] ?>" data-title="Помогите подобрать"><?= icon('chat') ?>Помогите подобрать</button>
-        </div>
+        <?php if ($oems): ?><h3 class="oem-h">OEM-номер</h3><?= $chips($oems) ?><?php endif; ?>
+        <?php if ($analogs): ?><h3 class="oem-h">Альтернативные артикулы товара</h3><?= $chips($analogs) ?><?php endif; ?>
       </section>
 
       <?php if ($p['description']): ?>
@@ -203,6 +162,11 @@ jsonld($ld);
         <div class="prose"><?= md($p['description']) ?></div>
       </section>
       <?php endif; ?>
+      <section class="panel help-pick help-pick-panel" aria-label="Помощь с подбором">
+        <span class="help-pick-ic" aria-hidden="true"><?= icon('car') ?></span>
+        <div><b>Не уверены, что подойдёт?</b><span>Пришлите VIN-номер или номер кузова — проверим по каталогу производителя и перезвоним.</span></div>
+        <button class="btn btn-primary" type="button" data-lead="vin" data-product-id="<?= (int)$p['id'] ?>" data-title="Помогите подобрать"><?= icon('chat') ?>Помогите подобрать</button>
+      </section>
     </div>
   </div>
 

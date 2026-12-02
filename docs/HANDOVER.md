@@ -6,10 +6,11 @@
 | Доступ администратора | создаётся при первом запуске (`docs/DEPLOY.md`, шаг 6); пароль — отдельно, защищённым способом |
 | Исходный код сайта и панели управления с версией | этот репозиторий, версия — `APP_VERSION` в `site/app/lib/bootstrap.php` и тег git |
 | Архив для хостинга | `dist/avto-m-site-<версия>.zip` (`bash tools/build.sh`) |
-| Редактируемые макеты | `site/assets/css/site.css` (дизайн-система: токены в `:root`), шаблоны страниц `site/app/views/*.php`; утверждённые макеты — презентация «AUTO-M Предложение» |
+| Редактируемые макеты | `site/assets/css/site.css` (дизайн-система: токены в `:root`) и `dark-base.css` (тёмная тема); рабочий файл `style.css` собирает `python3 tools/theme-dark.py`, шаблоны страниц `site/app/views/*.php`; утверждённые макеты — презентация «AUTO-M Предложение» |
 | Графика | `assets-src/` (исходники), `site/assets/img`, `site/assets/icons`, `site/favicon.ico`; пересборка — `python3 tools/prepare-assets.py` |
 | Данные и фото для восстановления | `assets-src/assortment.xlsx`, `site/app/seed/` (начальное наполнение), резервные копии из админки |
 | Перечень сторонних компонентов | `docs/THIRD_PARTY.md` |
+| Запуск на домене | `docs/ZAPUSK.md` — чек-лист, `docs/DEPLOY.md`, `docs/POCHTA.md` |
 | Инструкция | `site/app/ADMIN_GUIDE.md` (она же в админке → «Инструкция»), `docs/DEPLOY.md`, `docs/MAIL.md` |
 | Юридический чек-лист | `docs/LEGAL.md` |
 

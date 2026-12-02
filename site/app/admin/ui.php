@@ -15,6 +15,7 @@ function a_nav() {
     ['/attributes', 'filter', 'Фильтры', null],
     ['/brands', 'shield', 'Марки деталей', null],
     ['/pages', 'clipboard', 'Страницы', null],
+    ['/news', 'list', 'Новости', null],
     ['/images', 'photo', 'Картинки сайта', null],
     ['/leads', 'chat', 'Заявки', $new ? ['new', $new] : null],
     ['/settings', 'wrench', 'Настройки', null],
@@ -28,7 +29,7 @@ function a_head($title, $active = '') {
   $u = admin_user();
   ?><!doctype html>
 <html lang="ru" data-base="<?= h(BASE) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title><?= h($title) ?> · Админка AVTO-M</title>
-<meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="<?= asset('css/admin.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script></head>
+<meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
 <?php require APP_DIR . '/views/_icons.php'; ?>
 <?php if ($u && ($nt = setting_raw('admin_notice'))) { q('DELETE FROM settings WHERE key = ?', ['admin_notice']); flash((string)$nt); } ?>
@@ -37,6 +38,7 @@ function a_head($title, $active = '') {
   <button class="a-burger" type="button" data-a-menu aria-label="Меню"><?= a_icon('menu') ?></button>
   <a class="a-logo" href="/admin"><img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68"><span>Управление</span></a>
   <div class="a-top-r">
+    <button class="a-theme" type="button" data-a-theme aria-label="Светлая или тёмная тема" title="Светлая или тёмная тема"><span class="th-moon"><?= a_icon('moon') ?></span><span class="th-sun"><?= a_icon('sun') ?></span></button>
     <a class="a-btn a-btn-ghost" href="/" target="_blank" rel="noopener" data-tour-id="open-site"><?= a_icon('external') ?><span>Открыть сайт</span></a>
     <a class="a-user" href="/admin/account" title="Мой профиль"><span><?= h(mb_substr($u['name'], 0, 1)) ?></span><b><?= h($u['name']) ?></b></a>
   </div>

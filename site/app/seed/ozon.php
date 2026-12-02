@@ -131,8 +131,9 @@ function ozon_photos_step(PDO $pdo, $max = 4) {
       $needsPhoto = $exists->fetchColumn();
       $exists->closeCursor();
       if ($needsPhoto && is_file($path)) {
-        $phId = image_import($path, basename($path));
-        $link->execute([$pid, $phId, $alt]);
+        // одно битое фото не должно останавливать остальные и повторяться на каждом открытии
+        try { $phId = image_import($path, basename($path)); $link->execute([$pid, $phId, $alt]); }
+        catch (Throwable $e) { log_err('seed photo ' . $file . ': ' . $e->getMessage()); }
       }
       array_shift($list);
     }

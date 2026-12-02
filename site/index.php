@@ -44,6 +44,12 @@ try {
     case 'partners': page('partners'); break;
     case 'contacts': page('contacts'); break;
     case 'how-to-buy': page('howto'); break;
+    case 'novosti':
+      if (count($seg) === 1) page('news');
+      elseif (count($seg) === 2 && ($n = news_by_slug($seg[1]))) page('news', ['n' => $n]);
+      else not_found();
+      break;
+    case 'podderzhka': count($seg) === 1 ? page('support') : not_found(); break;
     case 'karta-sajta': page('sitemap'); break;
     case 'legal':
       $map = ['privacy' => 'legal_privacy', 'consent' => 'legal_consent', 'cookies' => 'legal_cookies', 'terms' => 'legal_terms'];
@@ -53,8 +59,9 @@ try {
       // переход на маркетплейс: считаем клик (без персональных данных) и уводим на карточку
       $mp = $seg[1] ?? ''; $id = (int)($seg[2] ?? 0);
       $p = products_all()[$id] ?? null;
-      $url = $p && in_array($mp, ['wb', 'ozon', 'avito'], true) ? (string)($p[$mp . '_url'] ?? '') : '';
-      if (!$url || !mp_url_ok($url, $mp)) not_found();
+      $mps = marketplaces_all(true);
+      $url = $p && isset($mps[$mp]) ? (string)(product_links($p)[$mp] ?? '') : '';
+      if (!$url || !mp_link_ok($url, $mp)) not_found();
       if (!preg_match('~bot|crawl|spider|preview~i', $_SERVER['HTTP_USER_AGENT'] ?? '')) {
         try { q('INSERT INTO clicks (day, product_id, mp, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, product_id, mp) DO UPDATE SET n = n + 1', [date('Y-m-d'), $id, $mp]); } catch (Throwable $e) {}
       }

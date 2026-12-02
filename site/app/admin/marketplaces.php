@@ -6,8 +6,35 @@ require_once APP_DIR . '/lib/marketplace.php';
 $cfg = mp_api_settings();
 $report = null;
 if (a_require_post()) {
-  if (!is_owner()) { flash('Ключи маркетплейсов меняет только владелец.', 'err'); redirect('/admin/products/mp'); }
   $act = $_POST['action'] ?? '';
+  /* --- кнопки площадок: название, цвет, логотип, домены, порядок, вкл/выкл; своя площадка --- */
+  if ($act === 'stores_save' || $act === 'store_delete') {
+    if ($act === 'store_delete') {
+      $sid = (int)($_POST['store_id'] ?? 0);
+      $row = q_one('SELECT * FROM marketplaces WHERE id = ?', [$sid]);
+      if ($row && !$row['builtin']) { q('DELETE FROM marketplaces WHERE id = ?', [$sid]); flash('Площадка «' . h($row['name']) . '» удалена вместе со ссылками товаров на неё.'); }
+      else flash('Встроенную площадку нельзя удалить — её можно выключить.', 'err');
+      redirect('/admin/products/mp#stores');
+    }
+    $n = 0;
+    foreach ((array)($_POST['store'] ?? []) as $sid => $r) {
+      $name = trim(mb_substr((string)($r['name'] ?? ''), 0, 40));
+      $color = mp_color_ok($r['color'] ?? '') ? strtolower($r['color']) : '#0a5cff';
+      $doms = implode(', ', array_filter(array_map(fn($x) => strtolower(preg_replace('~^https?://|/.*$~', '', trim($x))), list_split((string)($r['domains'] ?? '')))));
+      $row = ['name' => $name, 'color' => $color, 'domains' => $doms, 'logo_id' => (int)($r['logo_id'] ?? 0) ?: null, 'sort' => (int)($r['sort'] ?? 0), 'active' => !empty($r['active']) ? 1 : 0];
+      if ($sid === 'new') {
+        if ($name === '') continue;
+        $code = slugify($name); $base = $code; $k = 2;
+        while (q_val('SELECT id FROM marketplaces WHERE code = ?', [$code])) $code = $base . '-' . $k++;
+        q_ins('marketplaces', array_merge($row, ['code' => $code, 'builtin' => 0, 'sort' => (int)q_val('SELECT COALESCE(MAX(sort), 0) + 10 FROM marketplaces'), 'active' => 1]));
+        $n++;
+      } elseif ($name !== '') { q_upd('marketplaces', $row, (int)$sid); $n++; }
+    }
+    version_add('marketplaces', 'all', q_all('SELECT * FROM marketplaces'), 'publish', 'Кнопки площадок');
+    flash('Кнопки площадок сохранены — уже на сайте.');
+    redirect('/admin/products/mp#stores');
+  }
+  if (!is_owner()) { flash('Ключи маркетплейсов меняет только владелец.', 'err'); redirect('/admin/products/mp'); }
   if ($act === 'save' || $act === 'check' || $act === 'sync') {
     $new = $cfg;
     foreach (['ozon_client_id', 'ozon_api_key', 'wb_token'] as $k) {
@@ -32,7 +59,8 @@ $labels = ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'pr
 a_head('Маркетплейсы', '/products');
 ?>
 <div class="a-page-head"><div><a class="a-back" href="/admin/products"><?= a_icon('arrow-left') ?>Товары</a><h1>Маркетплейсы</h1>
-  <p class="a-muted">Подгрузка ссылок на карточки, цен и наличия с Ozon и Wildberries по API. Товары связываются по артикулу: артикул на сайте = артикул продавца на маркетплейсе.</p></div></div>
+  <p class="a-muted">Подгрузка ссылок, цен и наличия с Ozon и Wildberries по API и кнопки площадок на сайте. Товары связываются по артикулу: артикул на сайте = артикул продавца на маркетплейсе.</p></div>
+  <div class="a-head-btns"><a class="a-btn a-btn-ghost" href="#stores"><?= a_icon('bag') ?><span>Кнопки площадок</span></a></div></div>
 
 <?php if ($report): ?>
 <section class="a-card<?= $report['errors'] ? ' a-warn' : '' ?>">
@@ -84,10 +112,41 @@ a_head('Маркетплейсы', '/products');
     <?php if ($last && !$report): ?><p class="a-hint">Последняя подгрузка: <?= h(ru_date($last['at'])) ?> — обновлено <?= count($last['changed'] ?? []) ?>, совпало <?= (int)($last['matched'] ?? 0) ?><?= !empty($last['errors']) ? ', есть ошибки: ' . h(implode('; ', $last['errors'])) : '' ?>.</p><?php endif; ?>
   </section>
 </form>
+<form class="a-card" id="stores" method="post" data-dirty-guard>
+  <?= csrf_field() ?>
+  <h2>Кнопки площадок</h2>
+  <p class="a-step-hint">Какие кнопки «Купить на …» показывать в карточках товаров. Цвет кнопки — ваш, текст на ней сам станет тёмным или белым, чтобы читался. Логотип — квадратная картинка (PNG с прозрачным фоном или JPG). Выключенная площадка пропадает с сайта, ссылки товаров на неё сохраняются. «Домены» — с каких адресов принимать ссылки (пусто — любые https).</p>
+  <div class="a-stores">
+    <div class="a-store a-store-h"><span>Логотип</span><span>Название и домены</span><span>Цвет</span><span>Порядок</span><span>Показывать</span><span></span></div>
+    <?php foreach (marketplaces_all() as $code => $m): $cnt = (int)q_val('SELECT COUNT(*) FROM product_links WHERE mp_id = ?', [$m['id']]); ?>
+    <div class="a-store">
+      <div class="a-store-logo"><?= a_photo_pick('store[' . (int)$m['id'] . '][logo_id]', (int)$m['logo_id'], 'Логотип') ?></div>
+      <div class="a-store-main">
+        <input name="store[<?= (int)$m['id'] ?>][name]" value="<?= h($m['name']) ?>" aria-label="Название" required maxlength="40">
+        <input name="store[<?= (int)$m['id'] ?>][domains]" value="<?= h($m['domains']) ?>" aria-label="Домены" placeholder="market.yandex.ru">
+        <small class="a-muted">Ссылок у товаров: <?= $cnt ?><?= $m['builtin'] ? ' · встроенная' : '' ?></small>
+      </div>
+      <label class="a-store-color"><input type="color" name="store[<?= (int)$m['id'] ?>][color]" value="<?= h($m['color']) ?>" aria-label="Цвет кнопки"><span class="btn btn-mp a-store-prev" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>"><?= h($m['name']) ?></span></label>
+      <input class="a-store-sort" name="store[<?= (int)$m['id'] ?>][sort]" value="<?= (int)$m['sort'] ?>" inputmode="numeric" aria-label="Порядок">
+      <label class="a-switch a-switch-sm"><input type="checkbox" name="store[<?= (int)$m['id'] ?>][active]" value="1"<?= $m['active'] ? ' checked' : '' ?>><span class="a-sw"></span><span class="a-sr-m">Показывать</span></label>
+      <?php if (!$m['builtin']): ?><button class="a-icon-btn" type="submit" name="action" value="store_delete" formnovalidate onclick="this.form.querySelector('[name=store_id]').value='<?= (int)$m['id'] ?>'" data-confirm="Удалить площадку «<?= h($m['name']) ?>»? Ссылки товаров на неё тоже удалятся." aria-label="Удалить"><?= a_icon('trash') ?></button><?php else: ?><span></span><?php endif; ?>
+    </div>
+    <?php endforeach; ?>
+    <div class="a-store a-store-new">
+      <div class="a-store-logo"><?= a_photo_pick('store[new][logo_id]', 0, 'Логотип') ?></div>
+      <div class="a-store-main"><input name="store[new][name]" placeholder="Новая площадка: например, Мегамаркет" aria-label="Название новой площадки" maxlength="40"><input name="store[new][domains]" placeholder="megamarket.ru" aria-label="Домены новой площадки"></div>
+      <label class="a-store-color"><input type="color" name="store[new][color]" value="#0a5cff" aria-label="Цвет кнопки"></label>
+      <span></span><span></span><span></span>
+    </div>
+  </div>
+  <input type="hidden" name="store_id" value="">
+  <div class="a-bar"><button class="a-btn a-btn-primary" type="submit" name="action" value="stores_save">Сохранить кнопки</button></div>
+</form>
+
 <section class="a-card">
   <h2>Без API — таблицей</h2>
   <p>Скачайте из личного кабинета Ozon или Wildberries выгрузку товаров (Excel) и загрузите её: «Товары» → <a href="/admin/products/import">«Загрузить таблицу»</a>. Ссылки построятся по колонкам «SKU» (Ozon) и «Артикул WB», цена — из «Предельной цены» или «Цены». У товаров, которые уже есть на сайте, названия не меняются.</p>
-  <p class="a-hint">Авито: ссылку вставьте в карточке товара («Цена и где купить»). Открытого API для этого у Авито нет.</p>
+  <p class="a-hint">Авито, Яндекс Маркет и свои площадки: ссылку вставьте в карточке товара («Цена и где купить») или таблицей — столбец «Ссылка Название площадки».</p>
 </section>
 <?php
 a_foot();

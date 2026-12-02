@@ -9,8 +9,12 @@ function lead_kinds() {
     'vin' => 'Подбор по VIN или номеру кузова',
     'question' => 'Вопрос',
     'partner' => 'Сотрудничество',
+    'support' => 'Обращение в поддержку',
   ];
 }
+
+/** Виды заявок, где VIN или номер кузова обязателен */
+function lead_vin_kinds() { return ['availability', 'cart', 'pick', 'vin', 'question']; }
 
 /** VIN (17 знаков) или номер кузова японских машин (FRAME, например GX110-6012345): заглавными, без пробелов. null — неверный */
 function vin_norm($s) {
@@ -52,8 +56,10 @@ function lead_create(array $in) {
   if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Проверьте адрес почты.';
   if (empty($in['consent'])) $errors['consent'] = 'Нужно согласие на обработку персональных данных.';
   if ($kind === 'partner' && $company === '') $errors['company'] = 'Укажите компанию или сервис.';
+  if ($kind === 'support' && $comment === '') $errors['comment'] = 'Опишите, что случилось, — так поможем быстрее.';
   if ($vin === null) $errors['vin'] = 'VIN — 17 латинских букв и цифр (без I, O, Q). Номер кузова — как в документах, например GX110-6012345.';
-  if ($kind === 'vin' && $vin === '') $errors['vin'] = 'Укажите VIN-номер или номер кузова — он есть в свидетельстве о регистрации.';
+  // VIN или номер кузова обязателен во всех заявках про детали (решение заказчика 02.12): без него не проверить применимость
+  if (in_array($kind, lead_vin_kinds(), true) && $vin === '') $errors['vin'] = 'Укажите VIN-номер или номер кузова — он есть в свидетельстве о регистрации (СТС).';
   if ($kind === 'pick' && $carText === '' && $comment === '' && !$vin) $errors['car'] = 'Напишите марку, модель и год или VIN-номер.';
 
   // состав запроса: только существующие опубликованные товары

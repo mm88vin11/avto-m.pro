@@ -154,8 +154,8 @@
     };
     function hasBodies() { var m = models(st.cat, st.make).filter(function (x) { return x.s === st.model; })[0]; return m && Object.keys(m.b).length > 0; }
     function miniCard(it) {
-      var buy = (it.wb ? '<a class="btn btn-wb" href="' + it.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">' + icon('bag') + 'Wildberries</a>' : '') + (it.oz ? '<a class="btn btn-ozon" href="' + it.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">' + icon('bag') + 'Ozon</a>' : '');
-      if (!buy) buy = '<button type="button" class="btn btn-primary" data-lead="availability" data-product-id="' + it.id + '" data-title="Уточнить наличие">' + icon('chat') + 'Уточнить наличие</button>';
+      var buy = window.avtomMp ? window.avtomMp(it.mp) : '';
+      if (!buy) buy = '<button type="button" class="btn btn-primary" data-lead="availability" data-product-id="' + it.id + '" data-title="Задать вопрос">' + icon('chat') + 'Задать вопрос</button>';
       return '<article class="q-card"><a class="q-card-img" href="' + it.u + '">' + (it.img ? '<img src="' + it.img + '" alt="" width="96" height="96" loading="lazy">' : ART.box) + '</a><div class="q-card-b"><small>' + esc(it.sku) + (it.kit ? ' · ' + esc(it.kit) : '') + '</small><a class="q-card-n" href="' + it.u + '">' + esc(it.n) + '</a>' + (it.sp.length ? '<span class="q-card-sp">' + esc(it.sp.join(' · ')) + '</span>' : '') + '<div class="q-card-btns">' + buy + '<button type="button" class="btn btn-soft btn-add" data-cart="' + it.id + '" aria-pressed="false">' + icon('plus') + '<span>В корзину</span></button></div></div></article>';
     }
     function saveCar(label) {
@@ -240,7 +240,7 @@
     }
     function cardEl(p) {
       if (cache[p.id]) return cache[p.id];
-      var buy = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">WB</a>' : '') + (p.oz ? '<a class="btn btn-ozon" href="' + p.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
+      var buy = window.avtomMp ? window.avtomMp(p.mp, true) : '';
       var tmp = d.createElement('div');
       tmp.innerHTML = '<article class="ms-card"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" decoding="async">' : '') + '</a><div class="ms-card-b"><span class="fit"></span><a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : '') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
       var el = tmp.firstChild; el.setAttribute('data-id', p.id); cache[p.id] = el; return el;

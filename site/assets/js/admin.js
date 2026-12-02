@@ -301,3 +301,12 @@
     $('input[type=hidden]', w).value = ''; $('.a-photo-prev', w).innerHTML = '<svg class="i"><use href="#i-photo"/></svg>'; clr.hidden = true; w.closest('form').dispatchEvent(new Event('change'));
   });
 })();
+
+/* светлая и тёмная тема в админке: тот же выбор, что и на сайте (cookie avtom_theme) */
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-a-theme]'); if (!b) return;
+  var h = document.documentElement, t = h.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.cookie = 'avtom_theme=' + t + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+  var go = function () { h.setAttribute('data-theme', t); h.setAttribute('data-theme-choice', t); };
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
+});

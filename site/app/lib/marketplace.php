@@ -159,9 +159,21 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
     $rep['changed'][] = ['id' => (int)$p['id'], 'sku' => $p['sku'], 'name' => $p['name'], 'fields' => $upd];
     if ($dry) continue;
     q_upd('products', $upd + ['updated_at' => now()], (int)$p['id']);
+    // ссылки — и в общую таблицу площадок (по ней строятся кнопки)
+    if (isset($upd['wb_url']) || isset($upd['ozon_url'])) {
+      $one = [(int)$p['id'] => ['id' => (int)$p['id']]]; product_links_load($one); $links = $one[(int)$p['id']]['links'];
+      if (isset($upd['wb_url'])) $links['wb'] = $upd['wb_url'];
+      if (isset($upd['ozon_url'])) $links['ozon'] = $upd['ozon_url'];
+      product_links_save((int)$p['id'], $links);
+    }
     // черновик с прежними значениями не должен откатить подгруженное при публикации
     $dr = draft_get('product', (int)$p['id']);
-    if ($dr) { foreach ($upd as $c => $v) $dr[$c] = $v; draft_save('product', (int)$p['id'], $dr); }
+    if ($dr) {
+      foreach ($upd as $c => $v) $dr[$c] = $v;
+      if (isset($upd['wb_url'])) $dr['links']['wb'] = $upd['wb_url'];
+      if (isset($upd['ozon_url'])) $dr['links']['ozon'] = $upd['ozon_url'];
+      draft_save('product', (int)$p['id'], $dr);
+    }
     version_add('product', (int)$p['id'], product_snapshot((int)$p['id']), 'publish', $who . ': ' . implode(', ', array_map(fn($c) => ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'price_from' => 'стоимость', 'stock' => 'наличие'][$c] ?? $c, array_keys($upd))));
   }
   if (!$dry) setting_save('mp_api_last', $rep);
