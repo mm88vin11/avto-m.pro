@@ -346,19 +346,24 @@ document.addEventListener('click', function (e) {
   const ru = "йцукенгшщзхъфывапролджэячсмитьбю";
   function show() {
     const raw = box.value.toLowerCase();
-    const tokens = words(raw).filter(w=>!ignore.has(w));
+    const tokens = words(raw).filter(w=>!ignore.has(w)).slice(0,12);
     const alternate = words(Array.from(raw,c=>en.includes(c) ? ru[en.indexOf(c)] : c).join(''));
     const matches = index.map(({a,title,text})=>{
+      const intent = Object.entries(synonyms).reduce((total,[main,aliases]) => {
+        if (!title.includes(main) && !aliases.some(alias=>title.includes(alias))) return total;
+        return total + (tokens.some(t=>[main,...aliases].some(alias=>near(t,alias))) ? 8 : 0);
+      },0);
       const score=tokens.reduce((sum,t,i)=>{
         const options=[t,alternate[i]].filter(Boolean);
         for (const [main,aliases] of Object.entries(synonyms)) {
           if ([main,...aliases].some(w=>near(w,t))) options.push(main,...aliases);
         }
-        if(title.includes(t))return sum+10;
-        if(title.some(w=>options.some(x=>near(x,w))))return sum+6;
+        if (title.includes(t)) return sum+10;
+        if (title.some(w=>options.slice(1).includes(w))) return sum+9;
+        if (title.some(w=>options.some(x=>near(x,w)))) return sum+7;
         return sum+(text.some(w=>options.some(x=>near(x,w)))?2:0);
       },0);
-      return {a,score};
+      return {a,score:score+intent};
     }).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,7);
     links.forEach(a=>a.hidden=true);
     matches.forEach(({a})=>{a.hidden=false;results.insertBefore(a,results.lastElementChild);});
