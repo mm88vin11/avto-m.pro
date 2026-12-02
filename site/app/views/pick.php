@@ -7,15 +7,20 @@ $attrsF = array_filter(attributes_all(), fn($a) => $a['filter'] && $a['type'] ==
 ?>
 <div class="wrap">
   <?= breadcrumbs([['Подбор', null]]) ?>
-  <div class="page-head"><h1>Подбор деталей</h1><p class="lead">По машине, по размерам или по старому упору.</p></div>
+  <div class="page-head"><h1>Подбор деталей</h1><p class="lead">По машине, по VIN-номеру, по размерам или по старому упору.</p></div>
 
   <section class="panel pick-block" aria-labelledby="pk1">
     <div class="pick-block-h"><span class="num">1</span><h2 id="pk1">По автомобилю</h2></div>
     <?php partial('picker', ['id' => 'pp', 'compact' => true]); ?>
   </section>
 
+  <section class="panel pick-block" id="vin" aria-labelledby="pkv">
+    <div class="pick-block-h"><span class="num">2</span><div><h2 id="pkv">По VIN или номеру кузова</h2><p class="muted">Самый точный способ: менеджер подберёт детали по каталогу производителя и перезвонит.</p></div></div>
+    <?php partial('vin_form', ['id' => 'pv']); ?>
+  </section>
+
   <section class="panel pick-block" aria-labelledby="pk2">
-    <div class="pick-block-h"><span class="num">2</span><h2 id="pk2">По размерам детали</h2></div>
+    <div class="pick-block-h"><span class="num">3</span><h2 id="pk2">По размерам детали</h2></div>
     <form class="picker picker-row" action="/catalog" method="get" data-param-form>
       <div class="field sel"><label for="pr-cat">Тип детали</label>
         <select id="pr-cat" data-cat-select>

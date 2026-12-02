@@ -135,7 +135,8 @@ function md($text) {
     $lines = explode("\n", $b);
     if (preg_match('~^#{2,3}\s+~', $b)) {
       $lvl = strpos($b, '###') === 0 ? 3 : 2;
-      $out .= "<h$lvl>" . md_inline(preg_replace('~^#{2,3}\s+~', '', $lines[0])) . "</h$lvl>";
+      $ht = preg_replace('~^#{2,3}\s+~', '', $lines[0]);
+      $out .= "<h$lvl id=\"" . h(slugify($ht)) . "\">" . md_inline($ht) . "</h$lvl>";
       if (count($lines) > 1) $out .= md(implode("\n", array_slice($lines, 1)));
       continue;
     }
@@ -172,12 +173,22 @@ function md_plain($text, $len = 160) {
 }
 
 /** Проверка адреса маркетплейса: только https и только домены WB/Ozon */
+/** Ссылка на сертификат: только реестр Росаккредитации (pub.fsa.gov.ru) или другой адрес по https */
+/** Номер сертификата без случайных пробелов вокруг точек, дефисов и косой черты */
+function cert_clean($s) { $s = trim(preg_replace('~\s+~u', ' ', (string)$s)); return preg_replace('~\s*([./-])\s*~u', '$1', $s); }
+function cert_url_ok($url) {
+  if ($url === '') return true;
+  $p = parse_url($url);
+  return $p && ($p['scheme'] ?? '') === 'https' && !empty($p['host']);
+}
+/** Есть ли у товара хоть одна ссылка на маркетплейс */
+function has_mp($p) { return !empty($p['wb_url']) || !empty($p['ozon_url']) || !empty($p['avito_url']); }
 function mp_url_ok($url, $mp) {
   if ($url === '') return true;
   $p = parse_url($url);
   if (!$p || ($p['scheme'] ?? '') !== 'https' || empty($p['host'])) return false;
   $host = strtolower($p['host']);
-  $allowed = $mp === 'wb' ? ['wildberries.ru', 'wb.ru'] : ['ozon.ru'];
+  $allowed = ['wb' => ['wildberries.ru', 'wb.ru'], 'ozon' => ['ozon.ru'], 'avito' => ['avito.ru']][$mp] ?? [];
   foreach ($allowed as $d) if ($host === $d || substr($host, -strlen('.' . $d)) === '.' . $d) return true;
   return false;
 }

@@ -1,6 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 $sub = $a[1] ?? '';
+if ($sub === 'mp') { require __DIR__ . '/marketplaces.php'; return; }
 
 /* ================= список ================= */
 if ($sub === '') {
@@ -18,12 +19,13 @@ if ($sub === '') {
   if ($fs === 'pub') $rows = array_filter($rows, fn($p) => $p['published'] && !$p['draft_at']);
   if ($fs === 'draft') $rows = array_filter($rows, fn($p) => $p['draft_at']);
   if ($fs === 'hidden') $rows = array_filter($rows, fn($p) => !$p['published']);
-  if ($fs === 'nolinks') $rows = array_filter($rows, fn($p) => !$p['wb_url'] && !$p['ozon_url']);
+  if ($fs === 'nolinks') $rows = array_filter($rows, fn($p) => !has_mp($p));
   $cats = categories_all(false);
   a_head('Товары', '/products');
   ?>
   <div class="a-page-head"><div><h1>Товары</h1><p class="a-muted"><?= count($rows) ?> <?= plural(count($rows), 'товар', 'товара', 'товаров') ?></p></div>
     <div class="a-head-btns">
+      <a class="a-btn a-btn-ghost" href="/admin/products/mp"><?= a_icon('bag') ?><span>Маркетплейсы</span></a>
       <a class="a-btn a-btn-ghost" href="/admin/products/export"><?= a_icon('external') ?><span>Выгрузить в Excel</span></a>
       <a class="a-btn a-btn-soft" href="/admin/products/import"><?= a_icon('plus') ?><span>Загрузить таблицу</span></a>
       <a class="a-btn a-btn-primary" href="/admin/products/new"><?= a_icon('plus') ?>Добавить товар</a>
@@ -68,13 +70,13 @@ if ($sub === 'export') {
   header('Content-Disposition: attachment; filename="avto-m-tovary-' . date('Y-m-d') . '.csv"');
   $out = fopen('php://output', 'w');
   fwrite($out, "\xEF\xBB\xBF");
-  $head = ['Артикул', 'Название', 'Категория', 'Производитель', 'Оригинальные номера', 'Аналоги', 'В комплекте', 'Ссылка Wildberries', 'Ссылка Ozon', 'Цена от', 'Наличие', 'На сайте'];
+  $head = ['Артикул', 'Название', 'Категория', 'Производитель', 'Оригинальные номера', 'Аналоги', 'В комплекте', 'Ссылка Wildberries', 'Ссылка Ozon', 'Ссылка Авито', 'Сертификат', 'Ссылка на сертификат', 'Стоимость', 'Наличие', 'На сайте'];
   foreach ($attrs as $at) $head[] = $at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '');
   $head[] = 'Совместимость';
   fputcsv($out, $head, ';');
   $cats = categories_all(false); $brands = brands_all(false);
   foreach (products_all(true) as $p) {
-    $row = [$p['sku'], $p['name'], $cats[$p['category_id']]['name'] ?? '', $brands[$p['brand_id']]['name'] ?? '', $p['oem'], $p['analogs'] ?? '', $p['kit'], $p['wb_url'], $p['ozon_url'], $p['price_from'], stock_label($p['stock']), $p['published'] ? 'да' : 'нет'];
+    $row = [$p['sku'], $p['name'], $cats[$p['category_id']]['name'] ?? '', $brands[$p['brand_id']]['name'] ?? '', $p['oem'], $p['analogs'] ?? '', $p['kit'], $p['wb_url'], $p['ozon_url'], $p['avito_url'] ?? '', $p['cert_no'] ?? '', $p['cert_url'] ?? '', $p['price_from'], stock_label($p['stock']), $p['published'] ? 'да' : 'нет'];
     foreach ($attrs as $at) $row[] = isset($p['attrs'][$at['code']]) ? (is_numeric($p['attrs'][$at['code']]) ? fmt_num($p['attrs'][$at['code']]) : $p['attrs'][$at['code']]) : '';
     $row[] = implode('; ', array_map(fn($c) => trim($c['make_name'] . ' ' . $c['model_name'] . ' ' . years_label($c['year_from'], $c['year_to']) . ' ' . implode('/', $c['bodies']) . ' ' . implode('/', $c['engines'])), $p['compat']));
     fputcsv($out, $row, ';');
@@ -87,23 +89,43 @@ if ($sub === 'import') {
   $report = null;
   if (a_require_post()) {
     $f = $_FILES['csv']['tmp_name'] ?? '';
-    if (!$f || !is_uploaded_file($f)) flash('Выберите файл CSV.', 'err');
+    $ue = (int)($_FILES['csv']['error'] ?? UPLOAD_ERR_NO_FILE);
+    if (in_array($ue, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) flash('Файл больше, чем разрешает хостинг (' . ini_get('upload_max_filesize') . '). Сохраните таблицу без лишних листов или как CSV.', 'err');
+    elseif (!$f || !is_uploaded_file($f)) flash('Выберите файл Excel (.xlsx) или CSV.', 'err');
     else {
       $raw = file_get_contents($f);
-      if (!mb_check_encoding($raw, 'UTF-8')) $raw = mb_convert_encoding($raw, 'UTF-8', 'Windows-1251');
-      $raw = preg_replace('~^\xEF\xBB\xBF~', '', $raw);
-      $lines = array_map(fn($l) => str_getcsv($l, substr_count($raw, ';') >= substr_count($raw, ',') ? ';' : ','), preg_split("~\r?\n~", trim($raw)));
-      $head = array_map(fn($x) => mb_strtolower(trim($x)), array_shift($lines));
+      try {
+        if (substr($raw, 0, 2) === 'PK') {
+          // Excel: выгрузки Ozon («Шаблон»), Wildberries и своя таблица
+          require_once APP_DIR . '/lib/xlsx.php';
+          [$head, $lines] = table_with_header(xlsx_rows($f, ['Шаблон', 'Товары', 'Лист1', 'Sheet1']));
+        } else {
+          if (!mb_check_encoding($raw, 'UTF-8')) $raw = mb_convert_encoding($raw, 'UTF-8', 'Windows-1251');
+          $raw = preg_replace('~^\xEF\xBB\xBF~', '', $raw);
+          $lines = array_map(fn($l) => str_getcsv($l, substr_count($raw, ';') >= substr_count($raw, ',') ? ';' : ','), preg_split("~\r?\n~", trim($raw)));
+          $head = array_map(fn($x) => trim(mb_strtolower(str_replace('*', '', $x))), array_shift($lines));
+        }
+      } catch (Throwable $ex) { flash($ex->getMessage(), 'err'); redirect('/admin/products/import'); }
       $col = function ($row, $names) use ($head) { foreach ($names as $n) { $i = array_search($n, $head, true); if ($i !== false) return trim((string)($row[$i] ?? '')); } return null; };
       $upd = 0; $new = 0; $errs = [];
       foreach ($lines as $n => $row) {
         if (!array_filter($row)) continue;
-        $sku = $col($row, ['артикул', 'sku']);
+        $sku = $col($row, ['артикул', 'артикул продавца', 'offer_id', 'артикул товара']);
+        if ($sku !== null && preg_match('~^обнулить\s~ui', $sku)) continue;   // строки, помеченные в выгрузке на удаление
         if (!$sku) { $errs[] = 'Строка ' . ($n + 2) . ': нет артикула'; continue; }
         $id = q_val('SELECT id FROM products WHERE sku = ?', [$sku]);
         $d = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['sku' => $sku, 'name' => '', 'category_id' => null, 'attrs' => [], 'photos' => [], 'compat' => [], 'published' => 0, 'stock' => 'request'];
-        $map = ['name' => ['название', 'наименование'], 'oem' => ['оригинальные номера', 'оем', 'oem'], 'analogs' => ['аналоги', 'номер производителя и аналоги'], 'kit' => ['в комплекте'], 'wb_url' => ['ссылка wildberries', 'ссылка wb', 'cсылка wb', 'wb'], 'ozon_url' => ['ссылка ozon', 'ozon'], 'price_from' => ['цена от', 'цена']];
-        foreach ($map as $k => $names) { $v = $col($row, $names); if ($v !== null && $v !== '') $d[$k] = in_array($k, ['wb_url', 'ozon_url'], true) ? mp_clean($v) : $v; }
+        $map = ['name' => ['название', 'наименование', 'название товара'], 'oem' => ['оригинальные номера', 'оем', 'oem', 'oem-номер'], 'analogs' => ['аналоги', 'номер производителя и аналоги', 'альтернативные артикулы товара'], 'kit' => ['в комплекте'], 'wb_url' => ['ссылка wildberries', 'ссылка wb', 'cсылка wb', 'wb'], 'ozon_url' => ['ссылка ozon', 'ozon'], 'avito_url' => ['ссылка авито', 'авито', 'avito'], 'cert_no' => ['сертификат', 'декларация', 'номер сертификата'], 'cert_url' => ['ссылка на сертификат'], 'price_from' => ['стоимость', 'цена от', 'цена', 'цена, руб.', 'цена, ₽', 'предельная цена, руб.', 'предельная цена, руб.*', 'цена до скидки', 'текущая цена с учетом скидки, ₽']];
+        // выгрузка маркетплейса: у товаров, которые уже есть на сайте, название и номера не трогаем — только ссылки, цену, наличие
+        $mpExport = in_array('ндс, %', $head, true) || in_array('предельная цена, руб.', $head, true) || in_array('артикул wb', $head, true);
+        foreach ($map as $k => $names) { if ($mpExport && $id && in_array($k, ['name', 'oem', 'analogs', 'kit'], true)) continue; $v = $col($row, $names); if ($v !== null && $v !== '') $d[$k] = in_array($k, ['wb_url', 'ozon_url', 'avito_url'], true) ? mp_clean($v) : $v; }
+        // номера товаров на маркетплейсах → ссылки на карточки
+        $oz = $col($row, ['ozon sku id', 'sku ozon', 'ozon sku', 'fbo ozon sku id', 'fbs ozon sku id', 'sku']);
+        if ($oz && preg_match('~^\d{5,}$~', $oz) && empty($d['ozon_url'])) $d['ozon_url'] = 'https://www.ozon.ru/product/' . $oz . '/';
+        $nm = $col($row, ['артикул wb', 'nm id', 'nmid', 'код номенклатуры', 'артикул wildberries']);
+        if ($nm && preg_match('~^\d{5,}$~', $nm) && empty($d['wb_url'])) $d['wb_url'] = 'https://www.wildberries.ru/catalog/' . $nm . '/detail.aspx';
+        if (isset($d['price_from'])) $d['price_from'] = (string)(int)round((float)str_replace([' ', ','], ['', '.'], (string)$d['price_from'])) ?: '';
+        if (isset($d['oem'])) $d['oem'] = implode(', ', list_split($d['oem']));
         $cv = $col($row, ['категория']); if ($cv) { $cid = q_val('SELECT id FROM categories WHERE name = ? COLLATE NOCASE', [$cv]); if ($cid) $d['category_id'] = $cid; }
         $bv = $col($row, ['производитель', 'бренд']); if ($bv) { $bid = q_val('SELECT id FROM brands WHERE name = ? COLLATE NOCASE', [$bv]); if ($bid) $d['brand_id'] = $bid; }
         $sv = mb_strtolower((string)$col($row, ['наличие'])); if ($sv) $d['stock'] = strpos($sv, 'налич') === 0 && strpos($sv, 'запрос') === false ? 'in' : (strpos($sv, 'заказ') !== false ? 'order' : 'request');
@@ -114,7 +136,7 @@ if ($sub === 'import') {
           $id = q_ins('products', ['slug' => slugify($d['name'] . ' ' . $sku), 'sku' => $sku, 'sku_norm' => norm_code($sku), 'name' => $d['name'], 'category_id' => $d['category_id'], 'published' => 0, 'sort' => 1000, 'created_at' => now(), 'updated_at' => now()]);
           $new++;
         } else $upd++;
-        $e = product_validate($id, $d);
+        $e = product_validate($id, $d); unset($e['cert_no']);
         if ($e) { $errs[] = "$sku: " . implode(' ', $e); }
         draft_save('product', $id, $d);
       }
@@ -132,16 +154,16 @@ if ($sub === 'import') {
   <div class="a-grid2">
     <form class="a-card" method="post" enctype="multipart/form-data">
       <?= csrf_field() ?>
-      <h2>Файл CSV</h2>
-      <p>Сохраните таблицу из Excel как «CSV UTF-8 (разделитель — точка с запятой)». Товары ищутся по артикулу: найденные обновятся, новые создадутся скрытыми.</p>
-      <label class="a-drop"><input type="file" name="csv" accept=".csv,text/csv" required><?= a_icon('plus') ?><span>Выберите файл</span></label>
+      <h2>Таблица Excel или CSV</h2>
+      <p>Подходит файл Excel (.xlsx) — в том числе выгрузка товаров из личного кабинета Ozon или Wildberries — или CSV. Товары ищутся по артикулу: найденные обновятся, новые создадутся скрытыми.</p>
+      <label class="a-drop"><input type="file" name="csv" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required><?= a_icon('plus') ?><span>Выберите файл Excel или CSV</span></label>
       <button class="a-btn a-btn-primary" type="submit">Загрузить</button>
       <p class="a-hint">Все изменения попадают в черновики — на сайте ничего не поменяется, пока вы не опубликуете товары.</p>
     </form>
     <div class="a-card">
       <h2>Какие столбцы понимает</h2>
       <p>Первая строка — заголовки. Обязателен только «Артикул».</p>
-      <ul class="a-mini"><li>Артикул, Название, Категория, Производитель</li><li>Оригинальные номера, Аналоги, В комплекте</li><li>Ссылка Wildberries, Ссылка Ozon, Цена от, Наличие</li><?php foreach (attributes_all() as $at): ?><li><?= h($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')) ?></li><?php endforeach; ?></ul>
+      <ul class="a-mini"><li>Артикул, Название, Категория, Производитель</li><li>Оригинальные номера, Аналоги, В комплекте</li><li>Ссылка Wildberries, Ссылка Ozon, Ссылка Авито, Стоимость, Наличие</li><li>Сертификат, Ссылка на сертификат</li><li>Из выгрузки Ozon: «Артикул», «Название товара», «Предельная цена», «OEM-номер», «SKU» (станет ссылкой на Ozon); из Wildberries — «Артикул WB» (станет ссылкой на WB)</li><?php foreach (attributes_all() as $at): ?><li><?= h($at['name'] . ($at['unit'] ? ', ' . $at['unit'] : '')) ?></li><?php endforeach; ?></ul>
       <p class="a-hint">Удобно начать с выгрузки: <a href="/admin/products/export">скачайте текущую таблицу</a>, поправьте и загрузите обратно. Совместимость с автомобилями правится в карточке товара.</p>
     </div>
   </div>
@@ -201,8 +223,9 @@ if (a_require_post()) {
   // данные формы → массив черновика
   $P = $_POST;
   $d = [];
-  foreach (['name', 'slug', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc'] as $f) $d[$f] = trim((string)($P[$f] ?? ''));
-  $d['wb_url'] = mp_clean($d['wb_url']); $d['ozon_url'] = mp_clean($d['ozon_url']);
+  foreach (['name', 'slug', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc'] as $f) $d[$f] = trim((string)($P[$f] ?? ''));
+  $d['wb_url'] = mp_clean($d['wb_url']); $d['ozon_url'] = mp_clean($d['ozon_url']); $d['avito_url'] = mp_clean($d['avito_url']);
+  $d['cert_no'] = cert_clean($d['cert_no']); $d['delivery'] = !empty($P['delivery']) ? 1 : 0;
   $d['price_from'] = preg_replace('~\D~', '', $d['price_from']);
   $d['category_id'] = (int)($P['category_id'] ?? 0);
   $d['brand_id'] = (int)($P['brand_id'] ?? 0);
@@ -220,6 +243,7 @@ if (a_require_post()) {
   if ($act === 'publish' || $act === 'unpublish') $d['published'] = $act === 'publish' ? 1 : 0;
 
   $errors = product_validate($id, $d);
+  if ($act !== 'publish') unset($errors['cert_no']);   // сертификат обязателен для публикации; черновик и снятие с сайта — без него
   if (!$errors || ($act === 'save' && !isset($errors['sku']) && ($id || !isset($errors['name'])))) {
     if (!$id) {
       $id = q_ins('products', ['slug' => $d['slug'] ?: slugify($d['name'] . ' ' . $d['sku']), 'sku' => $d['sku'], 'sku_norm' => norm_code($d['sku']), 'name' => $d['name'], 'category_id' => $d['category_id'] ?: null, 'published' => 0, 'sort' => (int)$d['sort'] ?: 1000, 'created_at' => now(), 'updated_at' => now()]);
@@ -239,7 +263,7 @@ if (a_require_post()) {
   $row = $id ? q_one('SELECT * FROM products WHERE id = ?', [$id]) : null;
   $data = $d;
 } else {
-  $data = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['name' => '', 'slug' => '', 'sku' => '', 'category_id' => (int)($_GET['cat'] ?? 0), 'brand_id' => 0, 'short' => '', 'description' => '', 'oem' => '', 'analogs' => '', 'kit' => '', 'wb_url' => '', 'ozon_url' => '', 'price_from' => '', 'stock' => 'request', 'badge' => '', 'sort' => 1000, 'seo_title' => '', 'seo_desc' => '', 'published' => 1, 'attrs' => [], 'photos' => [], 'compat' => []];
+  $data = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['name' => '', 'slug' => '', 'sku' => '', 'category_id' => (int)($_GET['cat'] ?? 0), 'brand_id' => 0, 'short' => '', 'description' => '', 'oem' => '', 'analogs' => '', 'kit' => '', 'wb_url' => '', 'ozon_url' => '', 'avito_url' => '', 'cert_no' => '', 'cert_url' => '', 'delivery' => 1, 'price_from' => '', 'stock' => 'request', 'badge' => '', 'sort' => 1000, 'seo_title' => '', 'seo_desc' => '', 'published' => 1, 'attrs' => [], 'photos' => [], 'compat' => []];
 }
 $dInfo = $id ? draft_info('product', $id) : null;
 $cats = categories_all(false);
@@ -282,6 +306,10 @@ a_head($title, '/products');
           <?= a_field('oem', 'Оригинальные номера', $data['oem'], ['type' => 'textarea', 'rows' => 3, 'optional' => true, 'hint' => 'Через запятую. По ним работает поиск.']) ?>
           <?= a_field('kit', 'В комплекте', $data['kit'], ['optional' => true, 'placeholder' => '2 шт.']) ?>
         </div>
+        <div class="a-row2">
+          <?= a_field('cert_no', 'Сертификат или декларация', $data['cert_no'] ?? '', ['required' => true, 'error' => $errors['cert_no'] ?? '', 'placeholder' => 'ЕАЭС RU С-AE.НА72.В.00863/24', 'hint' => 'Номер покажем в характеристиках. Обязательное поле.']) ?>
+          <?= a_field('cert_url', 'Ссылка на сертификат в реестре', $data['cert_url'] ?? '', ['type' => 'url', 'optional' => true, 'error' => $errors['cert_url'] ?? '', 'placeholder' => 'https://pub.fsa.gov.ru/rss/certificate/view/…/baseInfo', 'hint' => 'Найдите сертификат на pub.fsa.gov.ru и скопируйте адрес страницы. Номер на сайте станет ссылкой.']) ?>
+        </div>
         <?= a_field('analogs', 'Номер производителя и аналоги', $data['analogs'] ?? '', ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'hint' => 'Номера этой детали в каталогах других производителей, через точку с запятой. Поиск находит товар и по ним.']) ?>
       </section>
 
@@ -299,14 +327,18 @@ a_head($title, '/products');
 
       <section class="a-card a-step" id="mp">
         <h2><span class="a-step-n">3</span>Цена и где купить</h2>
-        <p class="a-step-hint">Вставьте ссылки на товар на Wildberries и Ozon — на сайте появятся кнопки. Метки рекламы из ссылок убираются сами.</p>
+        <p class="a-step-hint">Вставьте ссылки на товар на Wildberries, Ozon и Авито — на сайте появятся кнопки. Ссылки и цены можно подтянуть автоматически: «Товары» → «Маркетплейсы». Метки рекламы из ссылок убираются сами.</p>
         <div class="a-row2">
           <?= a_field('wb_url', 'Ссылка на Wildberries', $data['wb_url'], ['type' => 'url', 'optional' => true, 'placeholder' => 'https://www.wildberries.ru/catalog/…/detail.aspx', 'error' => $errors['wb_url'] ?? '', 'attrs' => ' data-mp-url="wb"']) ?>
           <?= a_field('ozon_url', 'Ссылка на Ozon', $data['ozon_url'], ['type' => 'url', 'optional' => true, 'placeholder' => 'https://www.ozon.ru/product/…', 'error' => $errors['ozon_url'] ?? '', 'attrs' => ' data-mp-url="ozon"']) ?>
         </div>
+        <div class="a-row2">
+          <?= a_field('avito_url', 'Ссылка на Авито', $data['avito_url'] ?? '', ['type' => 'url', 'optional' => true, 'placeholder' => 'https://www.avito.ru/…', 'error' => $errors['avito_url'] ?? '']) ?>
+          <?= a_check('delivery', 'Показывать «Доставка по России»', !isset($data['delivery']) || !empty($data['delivery']), 'Строка в карточке со ссылкой на страницу «Доставка и оплата». Выключите, если этот товар не отправляем.') ?>
+        </div>
         <div class="a-row3">
           <?= a_field('stock', 'Наличие', $data['stock'], ['type' => 'select', 'options' => ['request' => 'По запросу', 'in' => 'В наличии', 'order' => 'Под заказ']]) ?>
-          <?= a_field('price_from', 'Цена от, ₽', $data['price_from'], ['optional' => true, 'attrs' => ' inputmode="numeric"', 'hint' => 'Пусто — цена не показывается.']) ?>
+          <?= a_field('price_from', 'Стоимость, ₽', $data['price_from'], ['optional' => true, 'attrs' => ' inputmode="numeric"', 'hint' => 'Пусто — цена не показывается.']) ?>
           <?= a_field('badge', 'Метка на фото', $data['badge'], ['optional' => true, 'placeholder' => 'Новинка', 'attrs' => ' list="badges"']) ?>
           <datalist id="badges"><option value="Новинка"><option value="Хит продаж"><option value="Скоро в продаже"></datalist>
         </div>

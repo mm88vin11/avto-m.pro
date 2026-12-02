@@ -153,12 +153,23 @@ if ($kind === 'attributes') {
     $act = $_POST['action'] ?? '';
     if ($act === 'delete') { $aid = (int)$_POST['id']; $used = (int)q_val('SELECT COUNT(*) FROM product_attrs WHERE attribute_id = ?', [$aid]); q('DELETE FROM attributes WHERE id = ?', [$aid]); flash('Характеристика удалена' . ($used ? " (была заполнена у $used " . plural($used, 'товара', 'товаров', 'товаров') . ')' : '') . '.'); redirect('/admin/attributes'); }
     foreach ((array)($_POST['attr'] ?? []) as $aid => $r) {
-      $row = ['name' => trim($r['name'] ?? ''), 'unit' => trim($r['unit'] ?? ''), 'filter' => !empty($r['filter']) ? 1 : 0, 'in_card' => !empty($r['in_card']) ? 1 : 0];
+      $row = ['name' => rtrim(trim($r['name'] ?? ''), ': '), 'unit' => trim($r['unit'] ?? ''), 'filter' => !empty($r['filter']) ? 1 : 0, 'in_card' => !empty($r['in_card']) ? 1 : 0, 'in_buy' => !empty($r['in_buy']) ? 1 : 0];
       if ($row['name'] === '') continue;
       if ($aid === 'new') {
         $code = slugify($row['name']); $base = $code; $k = 2; while (q_val('SELECT id FROM attributes WHERE code = ?', [$code])) $code = $base . '-' . $k++;
         q_ins('attributes', $row + ['code' => $code, 'type' => ($r['type'] ?? 'number') === 'text' ? 'text' : 'number', 'sort' => (int)q_val('SELECT COALESCE(MAX(sort),0)+10 FROM attributes')]);
-      } else q_upd('attributes', $row, (int)$aid);
+      } else {
+        // смена типа: число ↔ текст (коды вроде ТН ВЭД и штрихкода — текст, чтобы не было пробелов между цифрами)
+        $old = q_one('SELECT * FROM attributes WHERE id = ?', [(int)$aid]);
+        $type = ($r['type'] ?? '') === 'text' ? 'text' : (($r['type'] ?? '') === 'number' ? 'number' : ($old['type'] ?? 'number'));
+        if ($old && $type !== $old['type']) {
+          if ($type === 'text') q("UPDATE product_attrs SET value_text = CASE WHEN value_num = CAST(value_num AS INTEGER) THEN printf('%d', value_num) ELSE CAST(value_num AS TEXT) END, value_num = NULL WHERE attribute_id = ? AND value_num IS NOT NULL", [(int)$aid]);
+          else q("UPDATE product_attrs SET value_num = CAST(REPLACE(REPLACE(value_text, ' ', ''), ',', '.') AS REAL), value_text = NULL WHERE attribute_id = ? AND value_text IS NOT NULL", [(int)$aid]);
+          $row['type'] = $type;
+          if ($type === 'text') $row['filter'] = 0;
+        }
+        q_upd('attributes', $row, (int)$aid);
+      }
     }
     version_add('attributes', 'all', q_all('SELECT * FROM attributes'), 'publish', 'Сохранено');
     flash('Характеристики сохранены.'); redirect('/admin/attributes');
@@ -168,26 +179,27 @@ if ($kind === 'attributes') {
   <div class="a-page-head"><div><h1>Фильтры и характеристики</h1><p class="a-muted">Характеристики заполняются в карточке товара. Числовые можно включить фильтром «от — до» в каталоге: он появится в категориях, где у товаров есть это значение.</p></div></div>
   <form method="post" data-dirty-guard><?= csrf_field() ?>
     <div class="a-card a-card-flush">
-      <div class="a-attr a-attr-h"><span></span><span>Название</span><span>Ед. изм.</span><span>Тип</span><span>Фильтр в каталоге</span><span>В карточке</span><span></span></div>
+      <div class="a-attr a-attr-h"><span></span><span>Название</span><span>Ед. изм.</span><span>Тип</span><span>Фильтр в каталоге</span><span>В карточке</span><span>Справа у цены</span><span></span></div>
       <ul class="a-plist" data-sortable="attributes">
         <?php foreach (attributes_all() as $at): $n = (int)q_val('SELECT COUNT(*) FROM product_attrs WHERE attribute_id = ?', [$at['id']]); ?>
         <li class="a-attr" data-id="<?= (int)$at['id'] ?>">
           <span class="a-drag" aria-hidden="true"><?= a_icon('dots') ?></span>
           <input name="attr[<?= (int)$at['id'] ?>][name]" value="<?= h($at['name']) ?>" aria-label="Название">
           <input name="attr[<?= (int)$at['id'] ?>][unit]" value="<?= h($at['unit']) ?>" aria-label="Единица" placeholder="мм">
-          <span class="a-muted"><?= $at['type'] === 'number' ? 'число' : 'текст' ?> · <?= $n ?> тов.</span>
+          <span class="a-attr-type"><select name="attr[<?= (int)$at['id'] ?>][type]" aria-label="Тип"><option value="number"<?= $at['type'] === 'number' ? ' selected' : '' ?>>число</option><option value="text"<?= $at['type'] === 'text' ? ' selected' : '' ?>>текст</option></select><small class="a-muted"><?= $n ?> тов.</small></span>
           <label class="a-switch a-switch-sm"><input type="checkbox" name="attr[<?= (int)$at['id'] ?>][filter]" value="1"<?= $at['filter'] ? ' checked' : '' ?><?= $at['type'] !== 'number' ? ' disabled' : '' ?>><span class="a-sw"></span><span class="a-sr-m">Фильтр</span></label>
           <label class="a-switch a-switch-sm"><input type="checkbox" name="attr[<?= (int)$at['id'] ?>][in_card]" value="1"<?= $at['in_card'] ? ' checked' : '' ?>><span class="a-sw"></span><span class="a-sr-m">В карточке</span></label>
+          <label class="a-switch a-switch-sm" title="Показывать в правом блоке карточки товара, рядом с ценой и кнопками покупки"><input type="checkbox" name="attr[<?= (int)$at['id'] ?>][in_buy]" value="1"<?= !empty($at['in_buy']) ? ' checked' : '' ?>><span class="a-sw"></span><span class="a-sr-m">Справа у цены</span></label>
           <button class="a-icon-btn" type="submit" name="action" value="delete" formnovalidate onclick="this.form.querySelector('[name=id]').value='<?= (int)$at['id'] ?>'" data-confirm="Удалить характеристику «<?= h($at['name']) ?>»? Значения у товаров пропадут." aria-label="Удалить"><?= a_icon('trash') ?></button>
         </li>
         <?php endforeach; ?>
       </ul>
       <input type="hidden" name="id" value="">
-      <div class="a-attr a-attr-new"><span><?= a_icon('plus') ?></span><input name="attr[new][name]" placeholder="Новая: например, Ход штока" aria-label="Название новой характеристики"><input name="attr[new][unit]" placeholder="мм" aria-label="Единица"><select name="attr[new][type]" aria-label="Тип"><option value="number">число</option><option value="text">текст</option></select><label class="a-switch a-switch-sm"><input type="checkbox" name="attr[new][filter]" value="1"><span class="a-sw"></span><span class="a-sr-m">Фильтр</span></label><label class="a-switch a-switch-sm"><input type="checkbox" name="attr[new][in_card]" value="1" checked><span class="a-sw"></span><span class="a-sr-m">В карточке</span></label><span></span></div>
+      <div class="a-attr a-attr-new"><span><?= a_icon('plus') ?></span><input name="attr[new][name]" placeholder="Новая: например, Ход штока" aria-label="Название новой характеристики"><input name="attr[new][unit]" placeholder="мм" aria-label="Единица"><select name="attr[new][type]" aria-label="Тип"><option value="number">число</option><option value="text">текст</option></select><label class="a-switch a-switch-sm"><input type="checkbox" name="attr[new][filter]" value="1"><span class="a-sw"></span><span class="a-sr-m">Фильтр</span></label><label class="a-switch a-switch-sm"><input type="checkbox" name="attr[new][in_card]" value="1" checked><span class="a-sw"></span><span class="a-sr-m">В карточке</span></label><label class="a-switch a-switch-sm"><input type="checkbox" name="attr[new][in_buy]" value="1"><span class="a-sw"></span><span class="a-sr-m">Справа у цены</span></label><span></span></div>
     </div>
     <div class="a-bar"><button class="a-btn a-btn-primary" type="submit" name="action" value="save">Сохранить</button></div>
   </form>
-  <div class="a-card"><h2>Какие фильтры есть в каталоге</h2><ul class="a-mini"><li><b>Автомобиль</b> — марка, модель, год, кузов, двигатель. Берётся из совместимости товаров и справочника «Автомобили».</li><li><b>Производитель</b> — из раздела «Марки деталей».</li><li><b>Числовые характеристики</b> с включённым фильтром — диапазон «от — до».</li></ul></div>
+  <div class="a-card"><h2>Какие фильтры есть в каталоге</h2><ul class="a-mini"><li><b>Автомобиль</b> — марка, модель, год, кузов, двигатель. Берётся из совместимости товаров и справочника «Автомобили».</li><li><b>Производитель</b> — из раздела «Марки деталей».</li><li><b>Числовые характеристики</b> с включённым фильтром — диапазон «от — до».</li><li><b>Название детали</b> — поле поиска по названию в фильтре каталога.</li></ul><h2>Где видны характеристики</h2><ul class="a-mini"><li><b>В карточке</b> — две первые числовые видны в плитке каталога, все — в разделе «Характеристики» на странице товара.</li><li><b>Справа у цены</b> — главное для покупателя (например, длина и сила упора): показываются в правом блоке рядом со стоимостью и кнопками покупки. Остальное — только в «Характеристиках», без повторов.</li><li><b>Коды</b> (ТН ВЭД, штрихкод, номер сертификата) ставьте с типом «текст» — тогда цифры не разбиваются пробелами. Сертификат — отдельное поле в карточке товара, со ссылкой на реестр.</li></ul></div>
   <?php
   a_foot(); return;
 }

@@ -276,7 +276,7 @@ a.a-stat:hover { color: var(--ink); box-shadow: 0 10px 30px -14px rgba(10, 31, 7
 .a-move .a-icon-btn { width: 34px; height: 34px; color: var(--ink2); }
 .a-move .a-icon-btn:hover { background: #fff; color: var(--pri); }
 .a-move [data-move="-1"] .i { transform: rotate(180deg); }
-.a-attr { display: grid; grid-template-columns: 24px 1.6fr .7fr 1fr 110px 110px 40px; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.a-attr { display: grid; grid-template-columns: 24px 1.6fr .7fr 1fr 110px 110px 110px 40px; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .a-attr-h { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; padding-top: 14px; }
 .a-attr-new { background: #fafcff; border-bottom: 0; }
 .a-attr-new > span:first-child { color: var(--pri); display: grid; place-items: center; }
@@ -449,3 +449,5 @@ button[name="action"][value="restore_product"] { background: #e4f6ec !important;
 .a-uedit[open] > summary { display: none; }
 .a-uedit-f { display: grid; gap: 10px; padding: 12px 0 6px; }
 .a-uedit-f .a-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.a-attr-type { display: flex; gap: 8px; align-items: center; } .a-attr-type select { min-width: 96px; }
+.a-details summary { cursor: pointer; font-weight: 600; margin-top: 12px; } .a-details p { margin-top: 6px; }

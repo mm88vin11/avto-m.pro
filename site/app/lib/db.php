@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 7;
+const DB_SCHEMA_VERSION = 8;
 
 function db() {
   static $pdo = null;
@@ -32,6 +32,8 @@ function db() {
       try { seed_ozon($pdo); $pdo->commit(); }
       catch (Throwable $e) { $pdo->rollBack(); $pdo->exec('PRAGMA user_version = ' . max(1, $v)); throw $e; }
     }
+    // новая база: характеристики «для покупателя» по умолчанию (справа у цены)
+    if ($v === 0) $pdo->exec("UPDATE attributes SET in_buy = 1 WHERE code IN ('force', 'length', 'volume')");
   }
   // фото начального наполнения догружаются порциями (см. seed/ozon.php)
   static $photosChecked = false;
@@ -123,10 +125,31 @@ SQL);
     // Снимаем только обложки из первоначального наполнения; свою обложку из админки владелец может поставить снова
     $pdo->exec("UPDATE categories SET cover_id = NULL WHERE cover_id IN (SELECT id FROM photos WHERE orig_name IN ('cover-tailgate.jpg', 'cover-hood.jpg', 'cover-tanks.jpg', 'cover-brackets.jpg', 'photo-hood.jpg', 'photo-side-hood.jpg'))");
   }
-  if ($from < 7) {
-    // v7: номер производителя и аналоги у товара
+  if ($from < 8) {
+    // v7–v8: номер производителя и аналоги, Авито, сертификат, доставка у товара; «для покупателя» у характеристик; VIN в заявке
     $cols = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('analogs', $cols, true)) $pdo->exec('ALTER TABLE products ADD COLUMN analogs TEXT');
+    foreach (['analogs TEXT', 'avito_url TEXT', 'cert_no TEXT', 'cert_url TEXT', 'delivery INTEGER NOT NULL DEFAULT 1'] as $col)
+      if (!in_array(strtok($col, ' '), $cols, true)) $pdo->exec('ALTER TABLE products ADD COLUMN ' . $col);
+    // характеристика «для покупателя» — показывается в правом блоке карточки рядом с ценой
+    $acols = array_column($pdo->query('PRAGMA table_info(attributes)')->fetchAll(), 'name');
+    if (!in_array('in_buy', $acols, true)) {
+      $pdo->exec('ALTER TABLE attributes ADD COLUMN in_buy INTEGER NOT NULL DEFAULT 0');
+      $pdo->exec("UPDATE attributes SET in_buy = 1 WHERE code IN ('force', 'length', 'volume')");
+    }
+    // VIN или номер кузова в заявке — отдельным полем
+    $lcols = array_column($pdo->query('PRAGMA table_info(leads)')->fetchAll(), 'name');
+    if (!in_array('vin', $lcols, true)) $pdo->exec('ALTER TABLE leads ADD COLUMN vin TEXT');
+    // сертификат, заведённый владельцем как характеристика, переносим в отдельное поле товара (с номером и ссылкой)
+    foreach ($pdo->query("SELECT id FROM attributes WHERE lower(name) LIKE '%сертификат%' OR lower(name) LIKE '%cертификат%'")->fetchAll() as $a) {
+      $pdo->prepare("UPDATE products SET cert_no = (SELECT COALESCE(pa.value_text, CAST(pa.value_num AS TEXT)) FROM product_attrs pa WHERE pa.product_id = products.id AND pa.attribute_id = ?) WHERE COALESCE(cert_no, '') = '' AND EXISTS (SELECT 1 FROM product_attrs pa WHERE pa.product_id = products.id AND pa.attribute_id = ?)")->execute([$a['id'], $a['id']]);
+      $pdo->prepare('DELETE FROM product_attrs WHERE attribute_id = ?')->execute([$a['id']]);
+      $pdo->prepare('DELETE FROM attributes WHERE id = ?')->execute([$a['id']]);
+    }
+    // коды (ТН ВЭД, штрихкод, артикулы) — это текст, а не число: без пробелов между разрядами
+    foreach ($pdo->query("SELECT id FROM attributes WHERE type = 'number' AND COALESCE(unit, '') = '' AND (lower(name) LIKE '%тн%вэд%' OR lower(name) LIKE '%штрих%' OR lower(name) LIKE '%ean%' OR lower(name) LIKE '%код%' OR lower(name) LIKE '%номер%')")->fetchAll() as $a) {
+      $pdo->prepare("UPDATE product_attrs SET value_text = printf('%d', value_num), value_num = NULL WHERE attribute_id = ? AND value_num IS NOT NULL")->execute([$a['id']]);
+      $pdo->prepare("UPDATE attributes SET type = 'text', filter = 0 WHERE id = ?")->execute([$a['id']]);
+    }
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

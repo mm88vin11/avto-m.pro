@@ -6,9 +6,21 @@ function lead_kinds() {
     'availability' => 'Уточнить наличие',
     'cart' => 'Заявка из корзины',
     'pick' => 'Помощь с подбором',
+    'vin' => 'Подбор по VIN или номеру кузова',
     'question' => 'Вопрос',
     'partner' => 'Сотрудничество',
   ];
+}
+
+/** VIN (17 знаков) или номер кузова японских машин (FRAME, например GX110-6012345): заглавными, без пробелов. null — неверный */
+function vin_norm($s) {
+  $v = strtoupper(preg_replace('~[\s]+~u', '', (string)$s));
+  $v = strtr($v, ['А' => 'A', 'В' => 'B', 'Е' => 'E', 'К' => 'K', 'М' => 'M', 'Н' => 'H', 'О' => 'O', 'Р' => 'P', 'С' => 'C', 'Т' => 'T', 'Х' => 'X', 'У' => 'Y']);
+  $v = str_replace(['а', 'в', 'е', 'к', 'м', 'н', 'о', 'р', 'с', 'т', 'х', 'у'], ['A', 'B', 'E', 'K', 'M', 'H', 'O', 'P', 'C', 'T', 'X', 'Y'], $v);
+  if ($v === '') return '';
+  if (preg_match('~^[A-HJ-NPR-Z0-9]{17}$~', $v)) return $v;              // VIN
+  if (preg_match('~^[A-Z0-9]{2,9}-?[0-9]{4,8}$~', $v)) return $v;        // номер кузова (FRAME)
+  return null;
 }
 
 /** Телефон в виде +7 XXX XXX-XX-XX или null */
@@ -33,13 +45,16 @@ function lead_create(array $in) {
   $comment = trim(mb_substr(strip_tags((string)($in['comment'] ?? '')), 0, 2000));
   $carText = trim(mb_substr(strip_tags((string)($in['car'] ?? '')), 0, 200));
   $company = trim(mb_substr(strip_tags((string)($in['company'] ?? '')), 0, 120));
+  $vin = vin_norm($in['vin'] ?? '');
 
   if ($name === '') $errors['name'] = 'Как к вам обращаться?';
   if (!$phone) $errors['phone'] = 'Проверьте номер: нужно 10 цифр после +7.';
   if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Проверьте адрес почты.';
   if (empty($in['consent'])) $errors['consent'] = 'Нужно согласие на обработку персональных данных.';
   if ($kind === 'partner' && $company === '') $errors['company'] = 'Укажите компанию или сервис.';
-  if ($kind === 'pick' && $carText === '' && $comment === '') $errors['car'] = 'Напишите марку, модель и год или VIN-номер.';
+  if ($vin === null) $errors['vin'] = 'VIN — 17 латинских букв и цифр (без I, O, Q). Номер кузова — как в документах, например GX110-6012345.';
+  if ($kind === 'vin' && $vin === '') $errors['vin'] = 'Укажите VIN-номер или номер кузова — он есть в свидетельстве о регистрации.';
+  if ($kind === 'pick' && $carText === '' && $comment === '' && !$vin) $errors['car'] = 'Напишите марку, модель и год или VIN-номер.';
 
   // состав запроса: только существующие опубликованные товары
   $all = products_all();
@@ -72,7 +87,7 @@ function lead_create(array $in) {
   $spam = spam_score([$comment, $carText], $name) >= 3;
   if ($spam) $comment = '[Похоже на спам — проверено автоматически] ' . $comment;
   $id = q_ins('leads', [
-    'kind' => $kind, 'status' => $spam ? 'cancel' : 'new', 'name' => $name, 'phone' => $phone, 'email' => $email, 'car' => $carText, 'comment' => $comment,
+    'kind' => $kind, 'status' => $spam ? 'cancel' : 'new', 'name' => $name, 'phone' => $phone, 'email' => $email, 'car' => $carText, 'vin' => $vin ?: null, 'comment' => $comment,
     'items' => json_encode(array_values($items), JSON_UNESCAPED_UNICODE), 'page' => mb_substr((string)($in['page'] ?? ''), 0, 300),
     'utm' => $utm ? json_encode($utm, JSON_UNESCAPED_UNICODE) : null, 'ip_hash' => ip_hash(), 'ua' => mb_substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 250),
     'consent_at' => now(), 'consent_version' => site('consent_version'), 'created_at' => now(), 'updated_at' => now(),
@@ -101,7 +116,7 @@ function lead_notify($id) {
     . '<h2 style="margin:0 0 4px;font-size:20px">' . h($kinds[$l['kind']] ?? 'Заявка') . ' · №' . $id . '</h2>'
     . '<p style="margin:0 0 16px;color:#5b6b82">' . h(ru_date($l['created_at'])) . '</p><table style="border-collapse:collapse">'
     . $row('Имя', h($l['name'])) . $row('Телефон', '<a href="' . h(phone_href($l['phone'])) . '">' . h($l['phone']) . '</a>')
-    . $row('Почта', h($l['email'])) . $row('Автомобиль', h($l['car'])) . $row('Комментарий', nl2br(h($l['comment'])))
+    . $row('Почта', h($l['email'])) . $row('Автомобиль', h($l['car'])) . $row('VIN / кузов', h($l['vin'] ?? '')) . $row('Комментарий', nl2br(h($l['comment'])))
     . ($list ? $row('Детали', '<ul style="margin:0;padding-left:18px">' . $list . '</ul>') : '') . $row('Страница', h($l['page']))
     . '</table><p style="margin:20px 0 0"><a href="' . h($admin) . '" style="display:inline-block;background:#0a5cff;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none">Открыть в админке</a></p></div>';
   $subj = ($kinds[$l['kind']] ?? 'Заявка') . ' №' . $id . ' — ' . $l['name'] . ', ' . $l['phone'];

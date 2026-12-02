@@ -89,7 +89,7 @@ function product_by_slug($slug) {
 
 /** Товар в виде для витрины из данных черновика (предпросмотр) */
 function product_from_draft($p, $d) {
-  foreach (['name', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
+  foreach (['name', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
   if (isset($d['category_id'])) $p['category_id'] = $d['category_id'];
   if (isset($d['brand_id'])) $p['brand_id'] = $d['brand_id'];
   if (isset($d['attrs'])) {
@@ -263,6 +263,19 @@ function filters_from_query() {
     if ($min !== null || $max !== null) $f['a'][$code] = ['min' => $min, 'max' => $max];
   }
   return $f;
+}
+
+/** Подсказки для поля «Название детали»: типы деталей из названий товаров раздела (до слов «для», марки) */
+function name_suggestions($catId = null) {
+  $out = [];
+  foreach (products_all() as $p) {
+    if ($catId && $p['category_id'] != $catId) continue;
+    $t = trim(preg_split('~\s+(для|[A-Z][A-Za-z-]+)\b~u', $p['name'])[0]);
+    if ($t !== '' && mb_strlen($t) > 3) $out[mb_strtolower($t)] = $t;
+  }
+  foreach (categories_visible() as $c) if (!$catId || $c['id'] == $catId) $out[mb_strtolower($c['name'])] = $c['name'];
+  ksort($out);
+  return array_slice(array_values($out), 0, 40);
 }
 
 /** Применяет фильтры. Возвращает ['items' => [...товар + match], 'facets' => ...] */
@@ -468,4 +481,11 @@ function products_public_json($ids) {
   }
   return $out;
 }
-function attr_value($a, $v) { return (is_numeric($v) ? fmt_num($v) : $v) . ($a['unit'] ? ' ' . $a['unit'] : ''); }
+function attr_value($a, $v) {
+  // коды и номера (ТН ВЭД, штрихкод) — как есть, без пробелов между разрядами
+  if (is_numeric($v) && ($a['type'] !== 'number' || (!$a['unit'] && abs((float)$v) >= 100000))) $v = preg_match('~^-?\d+(\.0+)?$~', (string)$v) ? (string)(int)round((float)$v) : (string)$v;
+  elseif (is_numeric($v)) $v = fmt_num($v);
+  return $v . ($a['unit'] ? ' ' . $a['unit'] : '');
+}
+/** Название характеристики без двоеточия на конце («Вес:» → «Вес») */
+function attr_name($a) { return rtrim(trim($a['name']), ':： '); }

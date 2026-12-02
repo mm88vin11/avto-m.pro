@@ -119,6 +119,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
           <p class="ft-h">Каталог</p>
           <?php foreach ($cats as $c): ?><a href="/catalog/<?= h($c['slug']) ?>"><?= h($c['name']) ?></a><?php endforeach; ?>
           <a href="/podbor">Подбор по автомобилю</a>
+          <a href="/podbor#vin">Подбор по VIN-номеру</a>
           <a href="/catalog">Весь каталог</a>
         </nav>
         <nav class="ft-col" aria-label="Покупателям">
@@ -181,6 +182,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       </div>
       <a class="drawer-wide" href="/catalog"><?= icon('catalog') ?><span>Весь каталог</span><?= icon('chevron-r') ?></a>
       <a class="drawer-wide" href="/podbor"><?= icon('car') ?><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a>
+      <a class="drawer-wide" href="/podbor#vin"><?= icon('hash') ?><span>Подбор по VIN-номеру</span><?= icon('chevron-r') ?></a>
       <?php $tree = car_tree(); if ($tree): ?>
       <div class="drawer-makes"><?php foreach ($tree as $mk): ?><a href="/avto/<?= h($mk['slug']) ?>"><?= h($mk['name']) ?></a><?php endforeach; ?></div>
       <?php endif; ?>

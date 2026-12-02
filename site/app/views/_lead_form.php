@@ -40,6 +40,13 @@ $commentLabel = $commentLabel ?? 'Комментарий';
     <p class="field-err" hidden></p>
   </div>
   <?php endif; ?>
+  <?php if (!empty($withVin) || !empty($withCar)): ?>
+  <div class="field">
+    <label for="<?= $id ?>-vin">VIN-номер или номер кузова (FRAME) <span class="opt"><?= ($kind ?? '') === 'vin' ? 'из свидетельства о регистрации' : 'необязательно — так подберём точнее' ?></span></label>
+    <input id="<?= $id ?>-vin" name="vin" type="text" maxlength="24" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XW8ZZZ1KZ8G123456 или GX110-6012345" data-vin<?= ($kind ?? '') === 'vin' ? ' required' : '' ?>>
+    <p class="field-err" hidden></p>
+  </div>
+  <?php endif; ?>
   <div class="field">
     <label for="<?= $id ?>-comment"><?= h($commentLabel) ?> <span class="opt">необязательно</span></label>
     <textarea id="<?= $id ?>-comment" name="comment" rows="3" maxlength="2000" placeholder="Что важно знать менеджеру"></textarea>

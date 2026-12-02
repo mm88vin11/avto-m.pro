@@ -53,7 +53,7 @@ try {
       // переход на маркетплейс: считаем клик (без персональных данных) и уводим на карточку
       $mp = $seg[1] ?? ''; $id = (int)($seg[2] ?? 0);
       $p = products_all()[$id] ?? null;
-      $url = $p ? ($mp === 'wb' ? $p['wb_url'] : ($mp === 'ozon' ? $p['ozon_url'] : '')) : '';
+      $url = $p && in_array($mp, ['wb', 'ozon', 'avito'], true) ? (string)($p[$mp . '_url'] ?? '') : '';
       if (!$url || !mp_url_ok($url, $mp)) not_found();
       if (!preg_match('~bot|crawl|spider|preview~i', $_SERVER['HTTP_USER_AGENT'] ?? '')) {
         try { q('INSERT INTO clicks (day, product_id, mp, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, product_id, mp) DO UPDATE SET n = n + 1', [date('Y-m-d'), $id, $mp]); } catch (Throwable $e) {}
@@ -64,7 +64,13 @@ try {
     case 'sitemap.xml': require APP_DIR . '/lib/seo_files.php'; sitemap_xml(); break;
     case 'site.webmanifest': require APP_DIR . '/lib/seo_files.php'; webmanifest(); break;
     case 'cron':
-      if (cfg('cron_key') && hash_equals((string)cfg('cron_key'), (string)($_GET['key'] ?? ''))) { $b = backup_auto(); echo $b ? "backup: $b" : 'ok'; }
+      if (cfg('cron_key') && hash_equals((string)cfg('cron_key'), (string)($_GET['key'] ?? ''))) {
+        $b = backup_auto(); echo $b ? "backup: $b" : 'ok';
+        // подгрузка с маркетплейсов раз в сутки, если включена в «Товары → Маркетплейсы»
+        require_once APP_DIR . '/lib/marketplace.php';
+        $mc = mp_api_settings(); $ml = setting_raw('mp_api_last');
+        if ($mc['auto'] === '1' && (!$ml || strtotime($ml['at']) < time() - 20 * 3600)) { $r = mp_sync(false, 'Автоподгрузка'); echo "\nmarketplaces: " . count($r['changed']) . ' updated' . ($r['errors'] ? ', errors: ' . implode('; ', $r['errors']) : ''); }
+      }
       else not_found();
       break;
     default: not_found();

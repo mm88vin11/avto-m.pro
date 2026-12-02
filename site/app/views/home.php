@@ -38,6 +38,7 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
       <ul>
         <?php foreach ($cats as $cat): ?><li><a href="/catalog/<?= h($cat['slug']) ?>"><span><?= h($cat['name']) ?></span><small><?= (int)$cat['cnt'] ?></small><?= icon('chevron-r') ?></a></li><?php endforeach; ?>
         <li><a href="/podbor"><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a></li>
+        <li><a href="/podbor#vin" data-vin-open><span>Подбор по VIN-номеру</span><?= icon('chevron-r') ?></a></li>
         <li><a href="/catalog"><span>Весь каталог</span><?= icon('chevron-r') ?></a></li>
       </ul>
     </nav>
@@ -131,7 +132,12 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
       <div><h2 id="pick-title"><?= h($c['picker']['title']) ?></h2><p><?= h($c['picker']['lead']) ?></p></div>
       <div class="garage-inline" data-garage-inline hidden></div>
     </div>
-    <?php partial('picker', ['id' => 'hp', 'compact' => true]); ?>
+    <div class="pick-tabs" role="tablist" aria-label="Как искать">
+      <button type="button" role="tab" id="pt-car" aria-controls="pp-car" aria-selected="true" data-pick-tab="car"><?= icon('car') ?>По марке и модели</button>
+      <button type="button" role="tab" id="pt-vin" aria-controls="pick-vin" aria-selected="false" tabindex="-1" data-pick-tab="vin"><?= icon('hash') ?>По VIN или номеру кузова</button>
+    </div>
+    <div class="pick-pane" id="pp-car" role="tabpanel" aria-labelledby="pt-car"><?php partial('picker', ['id' => 'hp', 'compact' => true]); ?></div>
+    <div class="pick-pane" id="pick-vin" role="tabpanel" aria-labelledby="pt-vin" hidden><?php partial('vin_form', ['id' => 'hv']); ?></div>
   </section>
   <?php endif; ?>
   </div>
@@ -146,7 +152,12 @@ case 'picker': if (!empty($pickerInMain)) break; ?>
     <div><h2 id="pick-title"><?= h($c['picker']['title']) ?></h2><p><?= h($c['picker']['lead']) ?></p></div>
     <div class="garage-inline" data-garage-inline hidden></div>
   </div>
-  <?php partial('picker', ['id' => 'hp', 'compact' => true]); ?>
+  <div class="pick-tabs" role="tablist" aria-label="Как искать">
+    <button type="button" role="tab" id="pt-car" aria-controls="pp-car" aria-selected="true" data-pick-tab="car"><?= icon('car') ?>По марке и модели</button>
+    <button type="button" role="tab" id="pt-vin" aria-controls="pick-vin" aria-selected="false" tabindex="-1" data-pick-tab="vin"><?= icon('hash') ?>По VIN или номеру кузова</button>
+  </div>
+  <div class="pick-pane" id="pp-car" role="tabpanel" aria-labelledby="pt-car"><?php partial('picker', ['id' => 'hp', 'compact' => true]); ?></div>
+  <div class="pick-pane" id="pick-vin" role="tabpanel" aria-labelledby="pt-vin" hidden><?php partial('vin_form', ['id' => 'hv']); ?></div>
 </section>
 <?php break;
 

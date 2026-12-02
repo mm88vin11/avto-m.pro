@@ -87,6 +87,7 @@ function mp_buttons($p, $size = '') {
   $out = '';
   if ($p['wb_url']) $out .= '<a class="btn btn-wb ' . $size . '" href="/go/wb/' . (int)$p['id'] . '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">' . icon('bag') . '<span>Wildberries</span></a>';
   if ($p['ozon_url']) $out .= '<a class="btn btn-ozon ' . $size . '" href="/go/ozon/' . (int)$p['id'] . '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">' . icon('bag') . '<span>Ozon</span></a>';
+  if (!empty($p['avito_url'])) $out .= '<a class="btn btn-avito ' . $size . '" href="/go/avito/' . (int)$p['id'] . '" target="_blank" rel="nofollow noopener" data-goal="mp_avito" data-mp="avito">' . icon('bag') . '<span>Авито</span></a>';
   return $out;
 }
 

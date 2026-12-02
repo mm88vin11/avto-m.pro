@@ -51,10 +51,15 @@ console.log('  предпросмотр: кнопка WB', await pv.locator('.pp
 const anon = await browser.newContext(); const ap = await anon.newPage();
 await ap.goto(base + '/product/gazovye-upory-bagazhnika-liftautopro-dlya-ford-focus-ii-hetchbek-lap-10262');
 console.log('  посетитель до публикации: кнопка WB', await ap.locator('.pp-buy .btn-wb').count());
+// без сертификата опубликовать нельзя
+await page.fill('#f_cert_no', ''); await page.click('button[value=publish]'); await page.waitForSelector('.a-flash-err');
+console.log('  без сертификата: ошибка у поля', await page.locator('#f_cert_no').evaluate(el => !!el.closest('.a-field')?.querySelector('.a-err')));
+await page.fill('#f_cert_no', 'ЕАЭС RU С-AE.НА72.В.00866/24'); await page.fill('#f_cert_url', 'https://pub.fsa.gov.ru/rss/certificate/view/3425364/baseInfo');
 await page.click('button[value=publish]');
 await page.waitForSelector('.a-flash-ok'); step('опубликовано');
 await ap.reload();
 console.log('  посетитель после публикации: кнопка WB', await ap.locator('.pp-buy .btn-wb').count(), '→', await ap.locator('.pp-buy .btn-wb').getAttribute('href'));
+console.log('  сертификат на сайте — ссылка:', await ap.locator('.nowrap-code a').getAttribute('href'));
 // откат, чтобы не оставлять образцовые ссылки
 await page.goto(base + '/admin/products'); await page.click('text=LAP-10262');
 await page.fill('#f_wb_url', ''); await page.fill('#f_ozon_url', '');

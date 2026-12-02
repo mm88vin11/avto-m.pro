@@ -1659,3 +1659,86 @@ h1, h2, h3 { hyphens: manual; }
 .ms-card-b .fit .i { flex: none; width: 14px; height: 14px; }
 .ms-card-n { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-height: calc(1.3em * 2); }
 .ms-card { will-change: transform; }
+
+/* ---------- карточка товара 2.5: правый блок покупки и раскрывающиеся списки ---------- */
+.btn-avito { background: #00aaff; color: #fff; }
+.btn-avito:hover { color: #fff; filter: brightness(1.06); box-shadow: 0 8px 20px -10px #00aaff; }
+.buy-price { display: flex; flex-direction: column; gap: 2px; }
+.buy-l { color: var(--muted); font-size: 15px; font-weight: 600; }
+.buy-sum { font: 800 34px/1.1 var(--head-font, inherit); letter-spacing: -.01em; color: var(--ink); }
+.buy-sum-ask { font-size: 22px; color: var(--ink-2); }
+.buy-mp { display: grid; gap: 10px; }
+.buy-mp .buy-h { margin: 0; }
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 8px; }
+.mp-grid .btn { width: 100%; justify-content: center; font-size: 16px; padding: 0 12px; }
+.buy-mp .buy-note { margin: 0; }
+.buy-facts { list-style: none; display: grid; gap: 2px; margin: 0; padding: 4px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.buy-facts li { display: flex; gap: 12px; align-items: center; padding: 10px 0; }
+.buy-facts li + li { border-top: 1px dashed var(--line); }
+.buy-facts li > span:last-child { display: flex; flex-direction: column; gap: 1px; line-height: 1.35; min-width: 0; }
+.buy-facts small { color: var(--muted); font-size: 14px; }
+.buy-facts a { display: inline-flex; align-items: center; gap: 2px; font-size: 14px; font-weight: 600; color: var(--primary); }
+.buy-facts a .i { width: 15px; height: 15px; }
+.bf-ic { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--bg); color: var(--primary); }
+.bf-ic .i { width: 20px; height: 20px; }
+.bf-ok .bf-ic { background: var(--ok-soft); color: var(--ok); } .bf-ok b { color: var(--ok); }
+.bf-warn .bf-ic { background: var(--warn-soft); color: var(--warn); }
+.specs-buy { padding-top: 2px; font-size: 15px; }
+.specs-buy > div { padding: 8px 0; }
+.specs dd a { color: var(--primary); }
+.nowrap-code a, .nowrap-code { overflow-wrap: anywhere; }
+.nowrap-code a { display: inline-flex; align-items: center; gap: 6px; text-decoration: underline; text-decoration-color: rgba(10, 92, 255, .35); text-underline-offset: 3px; }
+.nowrap-code .i { width: 15px; height: 15px; flex: none; }
+.spec-fit dd, .spec-brand dd { text-align: right; }
+.fit-list { display: inline-block; line-height: 1.6; }
+.fit-list small { color: var(--muted); font-weight: 500; }
+.more-list summary { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; color: var(--primary); font-weight: 650; font-size: 15px; cursor: pointer; list-style: none; }
+.more-list summary::-webkit-details-marker { display: none; }
+.more-list .ml-close, .more-list[open] .ml-open { display: none; }
+.more-list[open] .ml-close { display: inline; }
+.more-list[open] > summary { order: 2; }
+.more-list[open] { display: flex; flex-direction: column; }
+.more-list[open] > .oems { margin-top: 8px; }
+.more-inline summary { margin-top: 2px; font-size: 14px; }
+.brand-pop { display: inline-block; text-align: left; }
+.brand-pop > summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none; color: var(--primary); font-weight: 700; }
+.brand-pop > summary::-webkit-details-marker { display: none; }
+.brand-pop > summary .i { width: 16px; height: 16px; transition: transform var(--dur-ui) var(--ease); }
+.brand-pop[open] > summary .i { transform: rotate(180deg); }
+.spec-brand { flex-wrap: wrap; }
+.spec-brand:has(.brand-pop[open]) dd { flex-basis: 100%; text-align: left; }
+.brand-pop-box { display: grid; gap: 12px; margin-top: 12px; padding: 16px; border-radius: 14px; background: var(--bg); font-weight: 400; color: var(--ink-2); line-height: 1.5; animation: fade var(--dur-ui) var(--ease); }
+.brand-pop-box .brand-facts { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.pp-sec .fitbox { margin-bottom: 16px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.pp-sec .fitbox-form { grid-column: 1 / -1; }
+@media (max-width: 640px) { .pp-sec .fitbox { grid-template-columns: minmax(0, 1fr); } }
+.ct-note { display: block; color: var(--muted); font-weight: 500; font-size: 13px; }
+.help-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-top: 16px; padding: 16px 18px; border-radius: 16px; background: var(--primary-soft); }
+.help-pick > div { display: flex; flex-direction: column; gap: 2px; min-width: min(100%, 260px); flex: 1; line-height: 1.4; }
+.help-pick span { color: var(--ink-2); font-size: 15px; }
+@media (prefers-reduced-motion: reduce) { .brand-pop-box { animation: none; } }
+.fq { position: relative; }
+.fq .i { position: absolute; left: 12px; top: 50%; width: 18px; height: 18px; margin-top: -9px; color: var(--muted); pointer-events: none; }
+.fq input { width: 100%; min-height: 48px; padding: 10px 14px 10px 40px; border: 1.5px solid var(--line-2); border-radius: var(--r-s); background: #fff; font-size: 16px; transition: border-color var(--dur-ui) var(--ease), box-shadow var(--dur-ui) var(--ease); }
+.fq input:hover { border-color: #b8c4d6; }
+.fq input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 4px rgba(10, 92, 255, .14); }
+.fq input::placeholder { color: #8a97ab; }
+.fgroup-name legend label { cursor: pointer; }
+/* подбор: вкладки и форма по VIN */
+.pick-tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 14px; background: rgba(255, 255, 255, .7); box-shadow: inset 0 0 0 1px var(--line); }
+.pick-tabs button { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border: 0; border-radius: 11px; background: transparent; color: var(--ink-2); font: inherit; font-weight: 650; font-size: 15px; cursor: pointer; transition: background var(--dur-ui) var(--ease), color var(--dur-ui) var(--ease); }
+.pick-tabs button .i { width: 18px; height: 18px; }
+.pick-tabs button[aria-selected="true"] { background: #fff; color: var(--primary); box-shadow: 0 1px 2px rgba(11, 42, 107, .08), 0 6px 16px -10px rgba(11, 42, 107, .35); }
+.pick-tabs button:hover { color: var(--primary); }
+.vin-form { display: grid; gap: 10px; }
+.vin-row { display: grid; gap: 10px; grid-template-columns: 1fr; align-items: end; }
+@media (min-width: 760px) { .vin-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto; } }
+.vin-form [data-vin] { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: .04em; }
+.vin-form [data-vin]::placeholder { font-family: inherit; letter-spacing: 0; }
+.vin-form .form-note { margin: 0; color: var(--muted); font-size: 14px; }
+.vin-form .field-check { margin: 0; }
+.vin-go { white-space: nowrap; }
+.vin-form .form-note { text-align: left; }
+/* нижняя панель не закрывает кнопку «Показать N товаров» в шторке фильтров */
+.filters-on .dock { opacity: 0; transform: translateY(130%); pointer-events: none; transition: opacity var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease); }
+.filters-on .dock * { pointer-events: none !important; }

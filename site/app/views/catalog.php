@@ -25,11 +25,12 @@ meta('body_class', 'page-catalog');
 $h1 = $cat ? ($cat['h1'] ?: $cat['name']) : 'Каталог';
 $crumbs = $cat ? [['Каталог', '/catalog'], [$cat['name'], null]] : [['Каталог', null]];
 $checkCount = count(array_filter($items, fn($p) => ($p['match'] ?? '') === 'check'));
-$activeCount = ($car ? 1 : 0) + count($f['brand']) + count($f['a']);
+$activeCount = ($car ? 1 : 0) + count($f['brand']) + count($f['a']) + ($f['q'] !== '' ? 1 : 0);
 
 // активные фильтры — снимаются по одному
 $chips = [];
 if ($car) $chips[] = [car_label($car), qs_without(['make', 'model', 'year', 'body', 'engine'])];
+if ($f['q'] !== '') $chips[] = ['«' . $f['q'] . '»', qs_without(['q'])];
 foreach ($f['brand'] as $bs) { $bn = $facets['brands'][$bs]['name'] ?? $bs; $q = $_GET; $q['brand'] = array_values(array_diff((array)$q['brand'], [$bs])); $chips[] = [$bn, '?' . http_build_query(array_filter($q))]; }
 foreach ($f['a'] as $code => $rg) { $a = attribute_by_code($code); $q = $_GET; unset($q['a'][$code]); $lbl = $a['name'] . ': ' . ($rg['min'] !== null ? 'от ' . fmt_num($rg['min']) . ' ' : '') . ($rg['max'] !== null ? 'до ' . fmt_num($rg['max']) . ' ' : '') . $a['unit']; $chips[] = [trim($lbl), '?' . http_build_query(array_filter($q))]; }
 $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' => $v]);
@@ -74,7 +75,11 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
         <div class="filters-scroll">
           <input type="hidden" name="sort" value="<?= $f['sort'] === 'popular' ? '' : h($f['sort']) ?>">
           <input type="hidden" name="view" value="<?= $f['view'] === 'grid' ? '' : h($f['view']) ?>">
-          <?php if ($f['q'] !== ''): ?><input type="hidden" name="q" value="<?= h($f['q']) ?>"><?php endif; ?>
+          <fieldset class="fgroup fgroup-name">
+            <legend><label for="f-q">Название детали</label></legend>
+            <div class="fq"><?= icon('search') ?><input id="f-q" type="search" name="q" value="<?= h($f['q']) ?>" maxlength="80" placeholder="Например, упор капота" list="f-q-list" autocomplete="off" enterkeyhint="search" data-name-filter></div>
+            <datalist id="f-q-list"><?php foreach (name_suggestions($cat['id'] ?? null) as $sg): ?><option value="<?= h($sg) ?>"><?php endforeach; ?></datalist>
+          </fieldset>
           <fieldset class="fgroup" id="f-car">
             <legend>Автомобиль</legend>
             <?php partial('picker', ['id' => 'fc', 'car' => $car, 'action' => $base, 'embedded' => true]); ?>

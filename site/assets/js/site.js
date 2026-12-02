@@ -339,6 +339,7 @@
       if (form.elements.phone.value.replace(/\D/g, '').length !== 11) { setErr(form, 'phone', 'Проверьте номер: нужно 10 цифр после +7.'); ok = false; }
       if (!form.elements.consent.checked) { setErr(form, 'consent', 'Нужно согласие на обработку персональных данных.'); ok = false; }
       if (form.elements.company && !form.elements.company.value.trim()) { setErr(form, 'company', 'Укажите компанию или сервис.'); ok = false; }
+      if (form.elements.vin && form.elements.kind.value === 'vin' && !form.elements.vin.value.trim()) { setErr(form, 'vin', 'Укажите VIN-номер или номер кузова — он есть в свидетельстве о регистрации.'); ok = false; }
       if (!ok) { var f = $('.is-err input, .is-err textarea', form); if (f) f.focus(); return; }
       var data = {}; new FormData(form).forEach(function (v, k) { data[k] = v; });
       data.consent = form.elements.consent.checked ? 1 : 0;
@@ -367,6 +368,39 @@
     });
   }
   $$('[data-lead-form]').forEach(bindLeadForm);
+  /* ---------- подбор: вкладки «По марке» / «По VIN» ---------- */
+  function pickTab(name, focus) {
+    var tabs = $$('[data-pick-tab]'); if (!tabs.length) return false;
+    tabs.forEach(function (t) {
+      var on = t.getAttribute('data-pick-tab') === name, pane = d.getElementById(t.getAttribute('aria-controls'));
+      t.setAttribute('aria-selected', on ? 'true' : 'false'); t.tabIndex = on ? 0 : -1; if (pane) pane.hidden = !on;
+    });
+    if (focus) { var inp = name === 'vin' ? $('#pick-vin [data-vin]') : $('#pp-car select'); if (inp) inp.focus({ preventScroll: true }); }
+    return true;
+  }
+  d.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-pick-tab]');
+    if (t) { pickTab(t.getAttribute('data-pick-tab'), false); return; }
+    var v = e.target.closest('[data-vin-open]');
+    if (v) {
+      var box = $('#pick-vin');
+      if (box) { e.preventDefault(); pickTab('vin', true); box.closest('section').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); }
+    }
+  });
+  d.addEventListener('keydown', function (e) {
+    var t = e.target.closest && e.target.closest('[data-pick-tab]'); if (!t || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+    var all = $$('[data-pick-tab]'), i = all.indexOf(t), n = all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
+    pickTab(n.getAttribute('data-pick-tab'), false); n.focus();
+  });
+  if (location.hash === '#vin' || location.hash === '#pick-vin') pickTab('vin', false);
+  // VIN и номер кузова — заглавными латинскими, без пробелов, пока человек печатает
+  d.addEventListener('input', function (e) {
+    if (!e.target.matches || !e.target.matches('[data-vin]')) return;
+    var el = e.target, pos = el.selectionStart, v = el.value, map = { 'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X', 'У': 'Y' };
+    var nv = v.toUpperCase().replace(/[АВЕКМНОРСТХУ]/g, function (c) { return map[c]; }).replace(/\s+/g, '');
+    if (nv !== v) { el.value = nv; try { el.setSelectionRange(Math.min(pos, nv.length), Math.min(pos, nv.length)); } catch (x) {} }
+  });
+
   function onLeadDone(form, id) {
     store.set('avtom-lead-sent', Date.now());
     var modal = form.closest('dialog');
@@ -387,7 +421,7 @@
     $('[data-modal-body]', modal).hidden = false; $('[data-modal-done]', modal).hidden = true;
     form.elements.kind.value = kind;
     $('[data-modal-title]', modal).textContent = title || 'Заявка';
-    var leads = { availability: 'Оставьте телефон — менеджер проверит наличие и совместимость и перезвонит.', pick: 'Напишите марку, модель и год или VIN-номер — подскажем, что подойдёт.', question: 'Задайте вопрос — ответим в рабочее время.' };
+    var leads = { availability: 'Спросите о наличии, сроках или совместимости. С VIN-номером или номером кузова проверим точно по каталогу.', pick: 'Напишите марку, модель и год или пришлите VIN-номер — подскажем, что подойдёт.', vin: 'Пришлите VIN-номер или номер кузова (FRAME) — подберём детали по каталогу производителя и перезвоним.', question: 'Задайте вопрос — ответим в рабочее время.' };
     $('[data-modal-lead]', modal).textContent = leads[kind] || leads.question;
     var itemsBox = $('[data-items]', form);
     form.elements.items.value = JSON.stringify(ids.map(function (i) { return { id: i, qty: 1 }; }));
@@ -431,8 +465,8 @@
 
   /* ---------- каталог: фильтры ---------- */
   var filters = $('#filters'), backdrop = $('.filters-backdrop');
-  function openFilters(focusCar) { if (!filters) return; filters.classList.add('is-open'); if (backdrop) backdrop.hidden = false; body.style.overflow = 'hidden'; if (focusCar) { var m = $('[data-pk="make"]', filters); if (m) setTimeout(function () { m.focus(); }, 300); } }
-  function closeFilters() { if (!filters || !filters.classList.contains('is-open')) return; filters.classList.remove('is-open'); if (backdrop) backdrop.hidden = true; body.style.overflow = ''; }
+  function openFilters(focusCar) { if (!filters) return; filters.classList.add('is-open'); html.classList.add('filters-on'); if (backdrop) backdrop.hidden = false; body.style.overflow = 'hidden'; if (focusCar) { var m = $('[data-pk="make"]', filters); if (m) setTimeout(function () { m.focus(); }, 300); } }
+  function closeFilters() { if (!filters || !filters.classList.contains('is-open')) return; filters.classList.remove('is-open'); html.classList.remove('filters-on'); if (backdrop) backdrop.hidden = true; body.style.overflow = ''; }
   window.closeFilters = closeFilters;
   var isDesktop = function () { return window.matchMedia('(min-width: 1000px)').matches; };
   d.addEventListener('click', function (e) {
@@ -445,6 +479,7 @@
     p.forEach(function (v, k) { if (v !== '') out.append(k, v); });
     return out.toString();
   }
+  var refocusName = false;
   function bindCatalog(root) {
     var form = $('[data-filters]', root); if (!form) return;
     $$('[data-picker]', form).forEach(pickerInit);
@@ -462,7 +497,8 @@
           var keepOpen = filters && filters.classList.contains('is-open');
           root.replaceWith(fresh); root = fresh; filters = $('#filters'); backdrop = $('.filters-backdrop');
           if (keepOpen) openFilters();
-          bindCatalog(fresh); counts(); reveal(fresh, true); d.title = doc.title; d.dispatchEvent(new CustomEvent('avtom:swap', { detail: fresh }));
+          bindCatalog(fresh); counts(); reveal(fresh, true);
+          if (refocusName) { var ni = $('[data-name-filter]', fresh); if (ni) { ni.focus({ preventScroll: true }); try { ni.setSelectionRange(ni.value.length, ni.value.length); } catch (er) {} } refocusName = false; } d.title = doc.title; d.dispatchEvent(new CustomEvent('avtom:swap', { detail: fresh }));
         };
         if (d.startViewTransition && !reduce) d.startViewTransition(swap); else swap();
         if (push) history.pushState({ catalog: 1 }, '', url);
@@ -474,6 +510,12 @@
       clearTimeout(t);
       if (isDesktop()) t = setTimeout(function () { load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); }, 250);
       else t = setTimeout(liveCount, 200);
+    });
+    // «Название детали»: ищем по мере ввода (на компьютере — сразу в выдаче, на телефоне — в счётчике кнопки)
+    var nameIn = $('[data-name-filter]', form);
+    if (nameIn) nameIn.addEventListener('input', function () {
+      clearTimeout(t);
+      t = setTimeout(function () { if (isDesktop()) { refocusName = true; load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); } else liveCount(); }, 450);
     });
     form.addEventListener('submit', function (e) { e.preventDefault(); closeFilters(); load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); });
     root.addEventListener('click', function (e) {

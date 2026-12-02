@@ -34,6 +34,7 @@ if ($sub !== '' && ctype_digit($sub)) {
           <div><small>Телефон</small><b><a href="<?= h(phone_href($l['phone'])) ?>"><?= h($l['phone']) ?></a></b></div>
           <?php if ($l['email']): ?><div><small>Почта</small><b><a href="mailto:<?= h($l['email']) ?>"><?= h($l['email']) ?></a></b></div><?php endif; ?>
           <?php if ($l['car']): ?><div><small>Автомобиль</small><b><?= h($l['car']) ?></b></div><?php endif; ?>
+          <?php if (!empty($l['vin'])): ?><div><small>VIN / номер кузова</small><b><?= h($l['vin']) ?> <button class="a-icon-btn" type="button" data-copy="<?= h($l['vin']) ?>" aria-label="Скопировать"><?= a_icon('copy') ?></button></b></div><?php endif; ?>
         </div>
         <div class="a-btns"><a class="a-btn a-btn-primary" href="<?= h(phone_href($l['phone'])) ?>"><?= a_icon('phone') ?>Позвонить</a><button class="a-btn a-btn-soft" type="button" data-copy="<?= h($l['phone']) ?>"><?= a_icon('copy') ?>Скопировать номер</button></div>
         <?php if ($l['comment']): ?><h3 class="a-sub">Комментарий</h3><p class="a-quote"><?= nl2br(h($l['comment'])) ?></p><?php endif; ?>
@@ -77,7 +78,7 @@ $st = (string)($_GET['status'] ?? '');
 $qs = trim((string)($_GET['q'] ?? ''));
 $where = []; $p = [];
 if (isset($statuses[$st])) { $where[] = 'status = ?'; $p[] = $st; }
-if ($qs !== '') { $where[] = '(name LIKE ? OR phone LIKE ? OR items LIKE ? OR car LIKE ?)'; $lk = '%' . $qs . '%'; array_push($p, $lk, '%' . preg_replace('~\D~', '', $qs) . '%', $lk, $lk); }
+if ($qs !== '') { $where[] = '(name LIKE ? OR phone LIKE ? OR items LIKE ? OR car LIKE ? OR vin LIKE ?)'; $lk = '%' . $qs . '%'; array_push($p, $lk, '%' . preg_replace('~\D~', '', $qs) . '%', $lk, $lk, $lk); }
 $rows = q_all('SELECT * FROM leads' . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY id DESC LIMIT 300', $p);
 $cnt = array_column(q_all('SELECT status, COUNT(*) AS n FROM leads GROUP BY status'), 'n', 'status');
 a_head('Заявки', '/leads');

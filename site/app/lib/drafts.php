@@ -36,7 +36,7 @@ function product_snapshot($id) {
   $p = q_one('SELECT * FROM products WHERE id = ?', [$id]);
   if (!$p) return null;
   $d = [];
-  foreach (['name', 'slug', 'sku', 'category_id', 'brand_id', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc', 'published'] as $f) $d[$f] = $p[$f] ?? '';
+  foreach (['name', 'slug', 'sku', 'category_id', 'brand_id', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc', 'published'] as $f) $d[$f] = $p[$f] ?? '';
   $d['attrs'] = [];
   foreach (q_all('SELECT a.code, pa.value_num, pa.value_text FROM product_attrs pa JOIN attributes a ON a.id = pa.attribute_id WHERE pa.product_id = ?', [$id]) as $a)
     $d['attrs'][$a['code']] = $a['value_num'] !== null ? (float)$a['value_num'] : $a['value_text'];
@@ -59,6 +59,9 @@ function product_validate($id, array $d) {
   if (empty($d['category_id']) || !q_val('SELECT id FROM categories WHERE id = ?', [(int)$d['category_id']])) $e['category_id'] = 'Выберите категорию.';
   if (!mp_url_ok($d['wb_url'] ?? '', 'wb')) $e['wb_url'] = 'Нужна ссылка вида https://www.wildberries.ru/catalog/…';
   if (!mp_url_ok($d['ozon_url'] ?? '', 'ozon')) $e['ozon_url'] = 'Нужна ссылка вида https://www.ozon.ru/product/…';
+  if (!mp_url_ok($d['avito_url'] ?? '', 'avito')) $e['avito_url'] = 'Нужна ссылка вида https://www.avito.ru/…';
+  if (trim((string)($d['cert_no'] ?? '')) === '') $e['cert_no'] = 'Укажите номер сертификата или декларации — поле обязательное.';
+  if (!cert_url_ok(trim((string)($d['cert_url'] ?? '')))) $e['cert_url'] = 'Нужна ссылка вида https://pub.fsa.gov.ru/…';
   foreach ($d['compat'] ?? [] as $i => $c) {
     if (!q_val('SELECT id FROM models WHERE id = ?', [(int)($c['model_id'] ?? 0)])) { $e['compat'] = 'В строке ' . ($i + 1) . ' совместимости не выбрана модель.'; break; }
     $yf = (int)($c['year_from'] ?? 0); $yt = (int)($c['year_to'] ?? 0);
@@ -84,7 +87,8 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
       'category_id' => (int)$d['category_id'] ?: null, 'brand_id' => (int)($d['brand_id'] ?? 0) ?: null,
       'short' => trim((string)($d['short'] ?? '')), 'description' => trim((string)($d['description'] ?? '')),
       'oem' => $oem, 'analogs' => $analogs, 'oem_norm' => implode(' ', array_unique(array_filter(array_map('norm_code', array_merge(list_split($oem), list_split($analogs)))))), 'kit' => trim((string)($d['kit'] ?? '')),
-      'wb_url' => mp_clean($d['wb_url'] ?? ''), 'ozon_url' => mp_clean($d['ozon_url'] ?? ''),
+      'wb_url' => mp_clean($d['wb_url'] ?? ''), 'ozon_url' => mp_clean($d['ozon_url'] ?? ''), 'avito_url' => mp_clean($d['avito_url'] ?? ''),
+      'cert_no' => cert_clean($d['cert_no'] ?? ''), 'cert_url' => trim((string)($d['cert_url'] ?? '')), 'delivery' => !isset($d['delivery']) || !empty($d['delivery']) ? 1 : 0,
       'price_from' => ($d['price_from'] ?? '') !== '' && $d['price_from'] !== null ? (int)$d['price_from'] : null,
       'stock' => in_array($d['stock'] ?? '', ['in', 'order', 'request'], true) ? $d['stock'] : 'request',
       'badge' => trim((string)($d['badge'] ?? '')), 'sort' => (int)($d['sort'] ?? 0),
