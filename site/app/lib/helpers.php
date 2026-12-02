@@ -4,7 +4,7 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 function h($s) { return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function now() { return date('Y-m-d H:i:s'); }
 function is_https() { return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') || (($_SERVER['SERVER_PORT'] ?? '') == 443); }
-function site_url($path = '') { return rtrim(cfg('site_url'), '/') . $path; }
+function site_url($path = '') { if (str_starts_with($path, 'https://') && mp_photo_url_ok($path)) return $path; return rtrim(cfg('site_url'), '/') . $path; }
 function asset($path) {
   $f = WEB_DIR . '/assets/' . $path;
   $v = is_file($f) ? substr(md5((string)filemtime($f)), 0, 8) : APP_VERSION;
@@ -112,7 +112,7 @@ function plural($n, $one, $few, $many) {
 /** Число из поля формы: «1 000», «1 000» (неразрывный пробел), «0,6» → «1000», «0.6» */
 function num_clean($v) { return str_replace(',', '.', preg_replace('~[\s\x{00A0}\x{202F}\x{2009}]+~u', '', (string)$v)); }
 function fmt_num($n) { return rtrim(rtrim(number_format((float)$n, 1, ',', ' '), '0'), ','); }
-function fmt_price($n) { return number_format((int)$n, 0, ',', ' ') . ' ₽'; }
+function fmt_price($n) { return number_format((float)$n, (float)$n == (int)$n ? 0 : 2, ',', ' ') . ' ₽'; }
 function phone_href($p) { $d = preg_replace('~\D~', '', (string)$p); if (strlen($d) == 11 && $d[0] == '8') $d = '7' . substr($d, 1); return 'tel:+' . $d; }
 function ru_date($dt, $time = true) {
   if (!$dt) return '';

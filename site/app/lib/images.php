@@ -4,17 +4,33 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 const IMG_WIDTHS = [400, 800, 1400];
 const IMG_MAX_BYTES = 20 * 1024 * 1024;
 
+const MP_PHOTO_DOMAINS = ['wbbasket.ru','wb.ru','wbcontent.net','wb-basket.ru','ozone.ru','ozonusercontent.com'];
+
+function mp_photo_url_ok($url) {
+  if (!is_string($url) || strlen($url) > 2048 || preg_match('~[\s|\\\\]~', $url)) return false;
+  $p = parse_url($url);
+  if (($p['scheme'] ?? '') !== 'https' || isset($p['port']) || isset($p['user']) || empty($p['path'])) return false;
+  $host = strtolower($p['host'] ?? '');
+  foreach (MP_PHOTO_DOMAINS as $domain) if ($host === $domain || str_ends_with($host, '.' . $domain)) return true;
+  return false;
+}
+
+function mp_photo_csp() {
+  return implode(' ', array_map(fn($d) => "https://$d https://*.$d", MP_PHOTO_DOMAINS));
+}
+
 function uploads_dir() { $d = WEB_DIR . '/uploads/p'; if (!is_dir($d)) @mkdir($d, 0755, true); return $d; }
 
 /** Адрес варианта фото нужной ширины. $ph — строка photos или массив с file/ext. */
 function img_url($ph, $w = 800) {
   if (!$ph) return '';
+  if (($ph['ext'] ?? '') === 'cdn') return mp_photo_url_ok($ph['file']) ? $ph['file'] : '';
   $w = in_array($w, IMG_WIDTHS) ? $w : 800;
   return '/uploads/p/' . $ph['file'] . '-' . $w . '.' . ($ph['ext'] ?? 'webp');
 }
-function img_srcset($ph) { return implode(', ', array_map(fn($w) => img_url($ph, $w) . ' ' . $w . 'w', IMG_WIDTHS)); }
+function img_srcset($ph) { if (($ph['ext'] ?? '') === 'cdn') return img_url($ph); return implode(', ', array_map(fn($w) => img_url($ph, $w) . ' ' . $w . 'w', IMG_WIDTHS)); }
 /** Большой JPEG для соцсетей и разметки Product */
-function img_og($ph) { return $ph ? '/uploads/p/' . $ph['file'] . '-og.jpg' : ''; }
+function img_og($ph) { if (($ph['ext'] ?? '') === 'cdn') return img_url($ph); return $ph ? '/uploads/p/' . $ph['file'] . '-og.jpg' : ''; }
 
 /**
  * Принимает файл (путь), проверяет, что это изображение, пересохраняет в нужные размеры (EXIF и прочие метаданные удаляются).
@@ -94,6 +110,7 @@ function photo_delete_if_orphan($id) {
   if ($used) return false;
   $ph = q_one('SELECT * FROM photos WHERE id = ?', [$id]);
   if (!$ph) return false;
+  if ($ph['ext'] === 'cdn') { q('DELETE FROM photos WHERE id = ?', [$id]); return; }
   foreach (glob(uploads_dir() . '/' . $ph['file'] . '-*') as $f) @unlink($f);
   files_forget('p', $ph['file'] . '-*');
   q('DELETE FROM photos WHERE id = ?', [$id]);

@@ -31,7 +31,7 @@ $bc = $badge === '' ? '' : (str_contains($badge, 'нов') ? ' b-new' : (str_con
   </a>
   <button class="pc-cmp" type="button" data-compare="<?= (int)$p['id'] ?>" aria-pressed="false" aria-label="Добавить к сравнению"><?= icon('compare') ?></button>
   <div class="pc-body">
-    <?php if ($p['price_from']): ?><p class="pc-price">от <?= h(fmt_price($p['price_from'])) ?></p><?php endif; ?>
+    <?php if (!empty($p['mp_prices'])): ?><div class="pc-mp-prices"><?php include __DIR__.'/_mp_prices.php'; ?></div><?php elseif ($p['price_from']): ?><p class="pc-price">от <?= h(fmt_price($p['price_from'])) ?></p><?php endif; ?>
     <h3 class="pc-title"><a href="<?= h($url) ?>" title="<?= h($p['name']) ?>"><?= h($title) ?></a></h3>
     <p class="pc-meta">Арт. <?= h($p['sku']) ?></p>
     <?php if ($match === 'yes'): ?><p class="pc-fit ok"><?= icon('check-circle') ?>Подходит к вашей машине</p>

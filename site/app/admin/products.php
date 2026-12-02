@@ -3,6 +3,26 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 $sub = $a[1] ?? '';
 if ($sub === 'mp') { require __DIR__ . '/marketplaces.php'; return; }
 
+require_once APP_DIR.'/lib/product_list_edit.php';
+if ($sub === 'list-edit' && a_require_post()) {
+  $db=db();
+  try {
+    $db->beginTransaction();
+    if (isset($_POST['remove'])) {
+      $ids=array_unique(array_map('intval',(array)($_POST['ids'] ?? [])));
+      if (!$ids) throw new DomainException('Выберите товары для удаления.');
+      foreach ($ids as $id) list_delete_product($id);
+      $message='Удалено товаров: '.count($ids);
+    } else {
+      $id=(int)($_POST['id'] ?? 0);
+      if (!hash_equals((string)($_POST['stamp'] ?? ''), (string)q_val('SELECT updated_at FROM products WHERE id=?',[$id]))) throw new DomainException('Товар изменился. Обновите страницу.');
+      list_edit_product($id,trim($_POST['sku'] ?? ''),list_edit_price($_POST['price'] ?? ''));
+      $message='Изменения сохранены.';
+    }
+    $db->commit();flash($message);
+  } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); flash($e instanceof DomainException ? h($e->getMessage()) : 'Не удалось сохранить изменения.', 'err'); }
+  redirect('/admin/products');
+}
 /* ================= список ================= */
 if ($sub === '') {
   $qs = trim((string)($_GET['q'] ?? ''));
@@ -39,14 +59,20 @@ if ($sub === '') {
   <?php if (!$rows): ?><div class="a-card a-empty"><p>Ничего не нашли.</p><a class="a-btn a-btn-primary" href="/admin/products/new">Добавить товар</a></div>
   <?php else: ?>
   <div class="a-card a-card-flush">
+    <form id="bulk-remove" action="/admin/products/list-edit" method="post"><?= csrf_field() ?><button class="a-btn a-btn-ghost" name="remove" value="1" data-confirm="Удалить все отмеченные товары?">Удалить выбранные</button></form>
     <ul class="a-plist" data-sortable="products">
       <?php foreach ($rows as $p): [$pf, $pe] = $p['ph'] ? explode('|', $p['ph']) : [null, null]; ?>
       <li class="a-prow" data-id="<?= (int)$p['id'] ?>">
+        <input form="bulk-remove" name="ids[]" value="<?= (int)$p['id'] ?>" type="checkbox" aria-label="Выбрать <?= h($p['sku']) ?>">
         <span class="a-drag" title="Перетащите, чтобы изменить порядок" aria-hidden="true"><?= a_icon('dots') ?></span>
         <a class="a-prow-img" href="/admin/products/<?= (int)$p['id'] ?>"><?php if ($pf): ?><img src="<?= h(img_url(['file' => $pf, 'ext' => $pe], 400)) ?>" alt="" loading="lazy"><?php else: ?><?= a_icon('photo') ?><?php endif; ?></a>
         <a class="a-prow-main" href="/admin/products/<?= (int)$p['id'] ?>"><b><?= h($p['name']) ?></b><small><?= h($p['sku']) ?> · <?= h($cats[$p['category_id']]['name'] ?? 'без категории') ?> · <?= (int)$p['nc'] ?> <?= plural($p['nc'], 'авто', 'авто', 'авто') ?></small></a>
         <?php $pl = $plinks[$p['id']] ?? []; ?><span class="a-prow-mp"><?php foreach (marketplaces_all(true) as $code => $m): ?><span class="a-mp<?= !empty($pl[$code]) ? ' on' : '' ?>" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>" title="<?= !empty($pl[$code]) ? 'Есть ссылка: ' : 'Нет ссылки: ' ?><?= h($m['name']) ?>"><?= h(mb_strtoupper(mb_substr($m['name'], 0, 2))) ?></span><?php endforeach; ?></span>
         <?= a_status_badge($p, (bool)$p['draft_at']) ?>
+        <details class="quick-edit"><summary>Изменить</summary><form method="post" action="/admin/products/list-edit">
+        <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>">
+        <label>Артикул<input name="sku" required value="<?= h($p['sku']) ?>"></label><label>Цена сайта, ₽<input name="price" inputmode="decimal" value="<?= h($p['price_from']) ?>"></label>
+        <button class="a-btn a-btn-primary">Сохранить</button></form></details>
       </li>
       <?php endforeach; ?>
     </ul>
@@ -111,6 +137,22 @@ if ($sub === 'import') {
         }
       } catch (Throwable $ex) { flash($ex->getMessage(), 'err'); redirect('/admin/products/import'); }
       $col = function ($row, $names) use ($head) { foreach ($names as $n) { $i = array_search($n, $head, true); if ($i !== false) return trim((string)($row[$i] ?? '')); } return null; };
+      if (!empty($_POST['prices_only'])) {
+        $db=db();$db->beginTransaction();
+        try {
+          $total=0;
+          foreach ($lines as $n=>$line) {
+            if (!array_filter($line)) continue;
+            $sku=$col($line,['артикул','артикул продавца','offer_id','sku']);
+            $raw=$col($line,['цена','стоимость','цена сайта','цена, руб.']);
+            $id=q_val('SELECT id FROM products WHERE sku=?',[$sku]);
+            if (!$id || $raw===null || $raw==='') throw new DomainException('Проверьте артикул и цену в строке '.($n+2));
+            list_edit_product($id,$sku,list_edit_price($raw));$total++;
+          }
+          $db->commit();flash('Обновлено цен: '.$total);
+        } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); flash($e instanceof DomainException ? h($e->getMessage()) : 'Не удалось применить цены.', 'err'); }
+        redirect('/admin/products/import');
+      }
       $upd = 0; $new = 0; $errs = [];
       foreach ($lines as $n => $row) {
         if (!array_filter($row)) continue;
@@ -166,6 +208,7 @@ if ($sub === 'import') {
       <?= csrf_field() ?>
       <h2>Таблица Excel или CSV</h2>
       <p>Подходит файл Excel (.xlsx) — в том числе выгрузка товаров из личного кабинета Ozon или Wildberries — или CSV. Товары ищутся по артикулу: найденные обновятся, новые создадутся скрытыми.</p>
+      <label><input type="checkbox" name="prices_only" value="1"> Только цены · сразу применить к существующим товарам. Столбцы «Артикул» и «Цена».</label>
       <label class="a-drop"><input type="file" name="csv" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required><?= a_icon('plus') ?><span>Выберите файл Excel или CSV</span></label>
       <button class="a-btn a-btn-primary" type="submit">Загрузить</button>
       <p class="a-hint">Все изменения попадают в черновики — на сайте ничего не поменяется, пока вы не опубликуете товары.</p>
@@ -212,10 +255,8 @@ $errors = [];
 if (a_require_post()) {
   $act = (string)($_POST['action'] ?? 'save');
   if ($act === 'delete' && $id) {
-    $snap = product_snapshot($id);
-    version_add('product', $id, $snap, 'delete', 'Удалён');
-    q('DELETE FROM products WHERE id = ?', [$id]);
-    draft_drop('product', $id);
+    db()->beginTransaction();
+    try { list_delete_product($id); db()->commit(); } catch (Throwable $e) { db()->rollBack(); throw $e; }
     flash('Товар «' . h($row['name']) . '» удалён. Копия осталась в истории правок.');
     redirect('/admin/products');
   }

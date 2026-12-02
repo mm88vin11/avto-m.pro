@@ -16,6 +16,16 @@ if (a_require_post()) {
       else flash('Встроенную площадку нельзя удалить — её можно выключить.', 'err');
       redirect('/admin/products/mp#stores');
     }
+    $shopUrls=setting_raw('shop_urls') ?: [];
+    foreach ((array)($_POST['store'] ?? []) as $sid=>$store) {
+      if (!isset($store['shop_url'])) continue;
+      $url=trim($store['shop_url']);
+      if ($url!=='' && (!filter_var($url,FILTER_VALIDATE_URL) || parse_url($url,PHP_URL_SCHEME)!=='https')) {
+        flash('Ссылка на магазин должна начинаться с https://','err'); redirect('/admin/products/mp#stores');
+      }
+      $shopUrls[(int)$sid]=$url;
+    }
+    setting_save('shop_urls',$shopUrls);
     $n = 0;
     foreach ((array)($_POST['store'] ?? []) as $sid => $r) {
       $name = trim(mb_substr((string)($r['name'] ?? ''), 0, 40));
@@ -83,7 +93,7 @@ a_head('Маркетплейсы', '/products');
   </tbody></table>
   <?php endif; ?>
   <?php foreach ($report['missing'] as $mp => $list): ?>
-    <details class="a-details"><summary>Есть на <?= $mp === 'wb' ? 'Wildberries' : 'Ozon' ?>, но нет на сайте — <?= count($list) ?></summary><p class="a-muted"><?= h(implode(', ', array_slice($list, 0, 300))) ?></p><p class="a-hint">Добавьте эти товары на сайт — проще всего таблицей: «Товары» → «Загрузить таблицу», подойдёт выгрузка из личного кабинета.</p></details>
+    <details class="a-details"><summary>Есть на <?= $mp === 'wb' ? 'Wildberries' : 'Ozon' ?>, но нет на сайте — <?= count($list) ?></summary><p class="a-muted"><?= h(implode(', ', array_slice($list, 0, 300))) ?></p><p class="a-hint">Для публикации новых товаров с названием и фото запустите импорт в блоке «Фото, описание и характеристики».</p></details>
   <?php endforeach; ?>
   <?php if ($report['dry'] && $report['changed']): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="sync">
     <?php foreach (['links', 'price'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($cfg[$k]) ?>"><?php endforeach; ?><?php if ($cfg['stock'] === '1'): ?><input type="hidden" name="stock" value="1"><?php endif; ?><?php if ($cfg['auto'] === '1'): ?><input type="hidden" name="auto" value="1"><?php endif; ?>
@@ -95,7 +105,7 @@ a_head('Маркетплейсы', '/products');
 <?php if (is_owner()): $contentLast = setting_raw('mp_content_last'); ?>
 <section class="a-card" id="card-content">
   <h2>Фото, описание и характеристики</h2>
-  <p>Импорт по артикулу продавца для существующих товаров. Заполняются пустые описания, галереи и недостающие характеристики. Товары с черновиками пропускаются. Сначала проверяется Wildberries, затем Ozon.</p>
+  <p>Новые артикулы с названием и фото публикуются сразу. В существующие галереи добавляются недостающие снимки. Описания и характеристики заполняются по свободным полям. Товары с черновиками пропускаются. Сначала проверяется Wildberries, затем Ozon.</p>
   <form method="post">
     <?= csrf_field() ?>
     <?= a_check('content_auto', 'Загружать ежедневно', setting_raw('mp_content_auto') !== false, 'Используются сохранённые ниже ключи.') ?>
@@ -104,7 +114,7 @@ a_head('Маркетплейсы', '/products');
   </form>
   <?php if (setting_raw('mp_content_requested')): ?><p>Запрос принят планировщиком. Обновите страницу через несколько минут.</p><?php endif; ?>
   <?php if ($contentLast): ?><p>Последняя обработка · <?= h($contentLast['at']) ?></p>
-  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · совпало <?= (int)$st['matched'] ?>, обновлено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>.</p><?php endforeach; ?>
+  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · совпало <?= (int)$st['matched'] ?>, создано <?= (int)($st['created'] ?? 0) ?>, пропущено без названия или фото <?= (int)($st['incomplete'] ?? 0) ?>, изменено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>.</p><?php endforeach; ?>
   <?php foreach (array_slice($contentLast['errors'],0,12) as $error): ?><p class="a-err"><?= h($error) ?></p><?php endforeach; endif; ?>
 </section>
 <?php endif; ?>
@@ -147,6 +157,7 @@ a_head('Маркетплейсы', '/products');
       <div class="a-store-main">
         <input name="store[<?= (int)$m['id'] ?>][name]" value="<?= h($m['name']) ?>" aria-label="Название" required maxlength="40">
         <input name="store[<?= (int)$m['id'] ?>][domains]" value="<?= h($m['domains']) ?>" aria-label="Домены" placeholder="market.yandex.ru">
+        <input name="store[<?= (int)$m['id'] ?>][shop_url]" type="url" aria-label="Ссылка на магазин" placeholder="https://… — магазин продавца" value="<?= h((setting_raw('shop_urls') ?: [])[$m['id']] ?? '') ?>">
         <small class="a-muted">Ссылок у товаров: <?= $cnt ?><?= $m['builtin'] ? ' · встроенная' : '' ?></small>
       </div>
       <label class="a-store-color"><input type="color" name="store[<?= (int)$m['id'] ?>][color]" value="<?= h($m['color']) ?>" aria-label="Цвет кнопки"><span class="btn btn-mp a-store-prev" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>"><?= h($m['name']) ?></span></label>

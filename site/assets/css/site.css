@@ -1820,3 +1820,8 @@ h1, h2, h3 { hyphens: manual; }
   .toolbar .sort select { width: 100%; min-width: 0; }
   .toolbar .viewsw { order: 4; }
 }
+
+.mp-price-line{display:flex;align-items:baseline;gap:.45em;flex-wrap:wrap}.mp-price-line small,.mp-price-line del{font-size:.8em;font-weight:400}.mp-price-line del{opacity:.7}.buy-price .mp-price-line strong{font-size:1.55em}
+
+.seller-hub{padding-block:26px}.seller-hub h2{margin-bottom:14px}.seller-hub>div{display:flex;flex-wrap:wrap;gap:10px}.seller-hub .btn{min-width:118px}
+@media(min-width:900px){.vin-row{grid-template-columns:repeat(4,minmax(0,1fr)) auto}}

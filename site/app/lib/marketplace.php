@@ -9,6 +9,8 @@
  */
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
+require_once __DIR__ . '/mp_prices.php';
+
 function mp_api_settings() {
   return array_replace(['ozon_client_id' => '', 'ozon_api_key' => '', 'wb_token' => '', 'links' => 'empty', 'price' => '', 'stock' => '0', 'auto' => '0'], setting_raw('mp_api') ?: []);
 }
@@ -155,7 +157,7 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
       $u = $byMp[$mp]['url'] ?? '';
       if ($u && $u !== $p[$col] && ($cfg['links'] === 'all' || (string)$p[$col] === '')) $upd[$col] = $u;
     }
-    if ($cfg['price']) {
+    if ($cfg['price'] && !setting_raw('manual_price.'.$p['id'])) {
       $cand = array_filter([$byMp['ozon']['price'] ?? null, $byMp['wb']['price'] ?? null]);
       $price = $cfg['price'] === 'min' ? ($cand ? min($cand) : null) : ($byMp[$cfg['price']]['price'] ?? null);
       if ($price && (int)$price !== (int)$p['price_from']) $upd['price_from'] = (int)$price;
@@ -185,6 +187,6 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
     }
     version_add('product', (int)$p['id'], product_snapshot((int)$p['id']), 'publish', $who . ': ' . implode(', ', array_map(fn($c) => ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'price_from' => 'стоимость', 'stock' => 'наличие'][$c] ?? $c, array_keys($upd))));
   }
-  if (!$dry) setting_save('mp_api_last', $rep);
+  if (!$dry) { mp_refresh_prices($cfg,$rep['errors']); setting_save('mp_api_last', $rep); }
   return $rep;
 }

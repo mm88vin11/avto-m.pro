@@ -37,6 +37,7 @@ function a_head($title, $active = '') {
 <header class="a-top">
   <button class="a-burger" type="button" data-a-menu aria-label="Меню"><?= a_icon('menu') ?></button>
   <a class="a-logo" href="/admin"><img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68"><span>Управление</span></a>
+  <?php require __DIR__.'/setting_search.php'; ?>
   <div class="a-top-r">
     <button class="a-theme" type="button" data-a-theme aria-label="Светлая или тёмная тема" title="Светлая или тёмная тема"><span class="th-moon"><?= a_icon('moon') ?></span><span class="th-sun"><?= a_icon('sun') ?></span></button>
     <a class="a-btn a-btn-ghost" href="/" target="_blank" rel="noopener" data-tour-id="open-site"><?= a_icon('external') ?><span>Открыть сайт</span></a>

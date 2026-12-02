@@ -4,6 +4,7 @@ require dirname(__DIR__) . '/lib/bootstrap.php';
 require_once APP_DIR . '/lib/mp_content.php';
 $last = setting_raw('mp_content_last');
 $requested = setting_raw('mp_content_requested');
-if (!$requested && (setting_raw('mp_content_auto') === false || strtotime($last['at'] ?? '1970-01-01') > time() - 86400)) exit;
+if (!$requested && setting_raw('mp_content_auto') === false) exit;
+if (!$requested && isset($last['catalog_import']) && strtotime($last['at']) > time() - 86400) exit;
 $report = mp_import_content();
 if ($requested && $report['status'] !== 'busy') q('DELETE FROM settings WHERE key=? AND value=?', ['mp_content_requested', json_encode($requested)]);

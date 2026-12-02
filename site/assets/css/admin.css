@@ -462,3 +462,5 @@ button[name="action"][value="restore_product"] { background: #e4f6ec !important;
 .a-store-logo .a-photo-prev { width: 64px; height: 64px; }
 .a-store-new { background: #fafcff; border-bottom: 0; }
 @media (max-width: 860px) { .a-store { grid-template-columns: 90px 1fr; } .a-store-h { display: none; } }
+
+.setting-finder{position:relative;min-width:0;max-width:22rem;flex:1;margin:0 12px}.setting-finder input,.quick-edit input{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:8px}.setting-results{position:absolute;z-index:60;top:100%;width:min(80vw,22rem);padding:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);box-shadow:0 8px 26px #16213230;border-radius:10px}.setting-results a:not([hidden]){display:block;padding:7px}.quick-edit summary{cursor:pointer;color:var(--pri)}.quick-edit form{display:grid;gap:6px;max-width:12rem}.quick-edit{flex-shrink:0}#bulk-remove{padding:10px}.a-prow:has(.quick-edit[open]){flex-wrap:wrap}@media(max-width:600px){.setting-finder{margin:0 3px}.a-prow .quick-edit[open]{width:100%}}

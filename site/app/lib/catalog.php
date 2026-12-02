@@ -55,6 +55,22 @@ function products_all($includeHidden = false) {
     $list[$a['product_id']]['attrs'][$at['code']] = $a['value_num'] !== null ? (float)$a['value_num'] : $a['value_text'];
   }
   product_links_load($list);
+  $savedPrices = setting_raw('mp_display_prices') ?: [];
+  $priceSettings = setting_raw('mp_api') ?: [];
+  $manual=array_flip(array_column(q_all("SELECT substr(key,14) AS id FROM settings WHERE key LIKE 'manual_price.%' AND value='true'"),'id'));
+  foreach ($list as &$entry) {
+    $entry['mp_prices'] = [];
+    foreach ($savedPrices as $code => $snapshot) {
+      $pair = $snapshot['items'][$entry['sku']] ?? null;
+      if ($pair && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
+    }
+    $entry['manual_price']=isset($manual[$entry['id']]);
+    if ($entry['manual_price']) continue;
+    $mode=$priceSettings['price'] ?? '';
+    if (isset($entry['mp_prices'][$mode])) $entry['price_from']=$entry['mp_prices'][$mode]['current'];
+    elseif ($mode==='min' && $entry['mp_prices']) $entry['price_from']=min(array_column($entry['mp_prices'],'current'));
+  }
+  unset($entry);
   foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort") as $p) {
     $list[$p['product_id']]['photos'][] = ['id' => (int)$p['id'], 'file' => $p['file'], 'ext' => $p['ext'], 'w' => $p['w'], 'h' => $p['h'], 'alt' => $p['alt']];
   }
@@ -264,6 +280,7 @@ function filters_from_query() {
     $max = isset($r['max']) && $r['max'] !== '' ? (float)str_replace(',', '.', $r['max']) : null;
     if ($min !== null || $max !== null) $f['a'][$code] = ['min' => $min, 'max' => $max];
   }
+  $f['store']=is_string($_GET['store'] ?? null) ? $_GET['store'] : '';
   return $f;
 }
 
@@ -288,6 +305,7 @@ function catalog_query($catId, $f) {
   $brands = brands_all();
   $items = [];
   foreach ($base as $p) {
+    if (!empty($f['store']) && empty($p['links'][$f['store']])) continue;
     if ($f['brand']) { $b = $brands[$p['brand_id']] ?? null; if (!$b || !in_array($b['slug'], $f['brand'], true)) continue; }
     $ok = true;
     foreach ($f['a'] as $code => $r) {

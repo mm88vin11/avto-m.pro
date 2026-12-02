@@ -310,3 +310,28 @@ document.addEventListener('click', function (e) {
   var go = function () { h.setAttribute('data-theme', t); h.setAttribute('data-theme-choice', t); };
   if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
 });
+
+(() => {
+  const box = document.querySelector('[data-setting-search]');
+  if (!box) return;
+  const results = box.nextElementSibling;
+  const links = Array.from(results.querySelectorAll('a'));
+  const words = s => s.toLowerCase().replace(/ё/g,'е').match(/[а-яa-z0-9]+/g) || [];
+  const stem = s => s.length > 4 ? s.slice(0, Math.max(4,s.length-2)) : s;
+  function show() {
+    const terms = words(box.value).filter(w => !['как','где','мне','на','для','хочу','можно','и','в'].includes(w)).map(stem);
+    const matches = links.map(a => {
+      const title=words(a.textContent), text=words(a.dataset.terms);
+      const score=terms.reduce((n,t)=>n+(title.some(w=>w.startsWith(t))?4:text.some(w=>w.startsWith(t))?1:0),0);
+      return {a,score};
+    }).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,7);
+    links.forEach(a=>a.hidden=true);
+    matches.forEach(({a})=>{a.hidden=false;results.insertBefore(a,results.lastElementChild);});
+    results.lastElementChild.hidden=matches.length>0;
+    results.hidden=!terms.length;
+  }
+  box.addEventListener('input',show);box.addEventListener('focus',show);
+  box.addEventListener('keydown',e=>{if(e.key==='Escape')results.hidden=true;
+    if(e.key==='Enter' && !results.hidden){const a=results.querySelector('a:not([hidden])');if(a)a.click();}});
+  document.addEventListener('click',e=>{if(!box.parentElement.contains(e.target))results.hidden=true;});
+})();

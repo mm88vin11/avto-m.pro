@@ -29,6 +29,7 @@ $activeCount = ($car ? 1 : 0) + count($f['brand']) + count($f['a']) + ($f['q'] !
 
 // активные фильтры — снимаются по одному
 $chips = [];
+if (!empty($f['store'])) $chips[] = [marketplaces_all()[$f['store']]['name'] ?? 'Площадка',qs_without(['store'])];
 if ($car) $chips[] = [car_label($car), qs_without(['make', 'model', 'year', 'body', 'engine'])];
 if ($f['q'] !== '') $chips[] = ['«' . $f['q'] . '»', qs_without(['q'])];
 foreach ($f['brand'] as $bs) { $bn = $facets['brands'][$bs]['name'] ?? $bs; $q = $_GET; $q['brand'] = array_values(array_diff((array)$q['brand'], [$bs])); $chips[] = [$bn, '?' . http_build_query(array_filter($q))]; }
@@ -70,7 +71,7 @@ $viewUrl = fn($v) => $base . qs_without(['view'], $v === 'grid' ? [] : ['view' =
 
   <div class="cat-layout">
     <aside class="filters" id="filters" aria-label="Фильтры">
-      <form class="filters-form" action="<?= h($base) ?>" method="get" data-filters>
+      <form class="filters-form" action="<?= h($base) ?>" method="get" data-filters><?php if ($f['store']): ?><input type="hidden" name="store" value="<?= h($f['store']) ?>"><?php endif; ?>
         <div class="filters-head"><h2>Фильтр</h2><button class="icon-btn" type="button" data-close-filters aria-label="Закрыть фильтры"><?= icon('close') ?></button></div>
         <div class="filters-scroll">
           <input type="hidden" name="sort" value="<?= $f['sort'] === 'popular' ? '' : h($f['sort']) ?>">

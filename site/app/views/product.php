@@ -86,7 +86,7 @@ jsonld($ld);
     <aside class="pp-buy panel" aria-label="Покупка">
       <div class="buy-price">
         <span class="buy-l">Стоимость</span>
-        <?php if ($p['price_from']): ?><b class="buy-sum"><?= h(fmt_price($p['price_from'])) ?></b>
+        <?php if (!empty($p['mp_prices'])): include __DIR__.'/_mp_prices.php'; elseif ($p['price_from']): ?><b class="buy-sum"><?= h(fmt_price($p['price_from'])) ?></b>
         <?php else: ?><b class="buy-sum buy-sum-ask">по запросу</b><?php endif; ?>
       </div>
 

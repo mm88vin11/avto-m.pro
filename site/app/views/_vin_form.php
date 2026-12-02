@@ -27,6 +27,8 @@ $id = $id ?? 'vf';
       <input id="<?= $id ?>-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required placeholder="+7 (___) ___-__-__" data-phone>
       <p class="field-err" hidden></p>
     </div>
+    <div class="field"><label for="<?= $id ?>-email">Электронная почта <span class="opt">необязательно</span></label>
+      <input id="<?= $id ?>-email" name="email" type="email" autocomplete="email" maxlength="120" placeholder="name@example.ru"><p class="field-err" hidden></p></div>
     <button class="btn btn-primary btn-lg vin-go" type="submit"><?= icon('search') ?><span>Подобрать</span></button>
   </div>
   <div class="field field-check">
