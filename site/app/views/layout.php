@@ -110,7 +110,8 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 
 <section class="wrap seller-hub" aria-label="Магазины AVTO-M"><h2>Мы на маркетплейсах</h2><div>
 <?php $shopUrls=setting_raw('shop_urls') ?: []; foreach(marketplaces_all(true) as $m):
-$dest=$shopUrls[$m['id']] ?? ''; $logo=$m['logo_id'] ? photo_row($m['logo_id']) : null; ?>
+$dest=$shopUrls[$m['id']] ?? ($s[$m['code'].'_store_url'] ?? '');
+if (!filter_var($dest,FILTER_VALIDATE_URL) || parse_url($dest,PHP_URL_SCHEME)!=='https') $dest=''; $logo=$m['logo_id'] ? photo_row($m['logo_id']) : null; ?>
 <a class="btn btn-mp" style="--mp:<?= h(mp_color_ok($m['color'])?$m['color']:'#155dee') ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>" href="<?= h($dest ?: '/catalog?store='.rawurlencode($m['code'])) ?>"<?= $dest?' target="_blank" rel="noopener"':'' ?>><?php if($logo): ?><img class="mp-logo" alt="" src="<?= h(img_url($logo,400)) ?>"><?php endif; ?><?= h($m['name']) ?></a>
 <?php endforeach; ?></div></section>
 <footer class="ft">
