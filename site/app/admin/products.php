@@ -8,7 +8,19 @@ if ($sub === 'list-edit' && a_require_post()) {
   $db=db();
   try {
     $db->beginTransaction();
-    if (isset($_POST['remove'])) {
+    if (isset($_POST['discount_selected']) || isset($_POST['discount_all']) || isset($_POST['discount_one'])) {
+      $discount = wb_discount_value($_POST['discount'] ?? '');
+      if (isset($_POST['discount_all'])) {
+        q("DELETE FROM settings WHERE key GLOB 'wb_discount.*'");
+        setting_save('wb_discount_default', $discount);
+        $message = 'Скидка от цены WB применена ко всему каталогу.';
+      } else {
+        $ids = isset($_POST['discount_one']) ? [(int)$_POST['discount_one']] : array_unique(array_map('intval',(array)($_POST['ids'] ?? [])));
+        if (!$ids) throw new DomainException('Выберите товары.');
+        foreach ($ids as $id) if (q_val('SELECT id FROM products WHERE id=?',[$id])) setting_save('wb_discount.'.$id,$discount);
+        $message = 'Скидка от цены WB сохранена.';
+      }
+    } elseif (isset($_POST['remove'])) {
       $ids=array_unique(array_map('intval',(array)($_POST['ids'] ?? [])));
       if (!$ids) throw new DomainException('Выберите товары для удаления.');
       foreach ($ids as $id) list_delete_product($id);
@@ -32,9 +44,12 @@ if ($sub === '') {
     (SELECT COUNT(*) FROM compat c WHERE c.product_id = p.id) AS nc, (SELECT updated_at FROM drafts d WHERE d.entity = \'product\' AND d.entity_id = CAST(p.id AS TEXT)) AS draft_at
     FROM products p ORDER BY p.sort, p.id');
   if ($qs !== '') {
-    $code = norm_code($qs); $qn = mb_strtolower($qs);
-    $rows = array_filter($rows, fn($p) => ($code !== '' && (strpos((string)$p['sku_norm'], $code) !== false || strpos(' ' . $p['oem_norm'], $code) !== false)) || mb_strpos(mb_strtolower($p['name']), $qn) !== false);
+    $found = array_fill_keys(search_resolve(mb_substr($qs,0,120),true)[0],true);
+    $rows = array_filter($rows,fn($p)=>isset($found[$p['id']]));
   }
+  $snapshots = setting_raw('mp_display_prices') ?: [];
+  $discounts = wb_discount_rules();
+  $defaultDiscount = setting_raw('wb_discount_default');
   if ($fc) $rows = array_filter($rows, fn($p) => $p['category_id'] == $fc);
   if ($fs === 'pub') $rows = array_filter($rows, fn($p) => $p['published'] && !$p['draft_at']);
   if ($fs === 'draft') $rows = array_filter($rows, fn($p) => $p['draft_at']);
@@ -59,7 +74,13 @@ if ($sub === '') {
   <?php if (!$rows): ?><div class="a-card a-empty"><p>Ничего не нашли.</p><a class="a-btn a-btn-primary" href="/admin/products/new">Добавить товар</a></div>
   <?php else: ?>
   <div class="a-card a-card-flush">
-    <form id="bulk-remove" action="/admin/products/list-edit" method="post"><?= csrf_field() ?><button class="a-btn a-btn-ghost" name="remove" value="1" data-confirm="Удалить все отмеченные товары?">Удалить выбранные</button></form>
+    <form id="bulk-remove" class="bulk-product-tools" action="/admin/products/list-edit" method="post">
+      <?= csrf_field() ?>
+      <label>Скидка от WB, % <input name="discount" type="number" min="0" max="99" step=".01" value="<?= h($defaultDiscount ?? '') ?>"></label>
+      <button class="a-btn a-btn-soft" name="discount_selected" value="1">Применить к выбранным</button>
+      <button class="a-btn a-btn-soft" name="discount_all" value="1" data-confirm="Заменить скидку от WB во всём каталоге?">Применить ко всем</button>
+      <button class="a-btn a-btn-ghost" name="remove" value="1" formnovalidate data-confirm="Удалить все отмеченные товары?">Удалить выбранные</button>
+    </form>
     <ul class="a-plist" data-sortable="products">
       <?php foreach ($rows as $p): [$pf, $pe] = $p['ph'] ? explode('|', $p['ph']) : [null, null]; ?>
       <li class="a-prow" data-id="<?= (int)$p['id'] ?>">
@@ -69,10 +90,21 @@ if ($sub === '') {
         <a class="a-prow-main" href="/admin/products/<?= (int)$p['id'] ?>"><b><?= h($p['name']) ?></b><small><?= h($p['sku']) ?> · <?= h($cats[$p['category_id']]['name'] ?? 'без категории') ?> · <?= (int)$p['nc'] ?> <?= plural($p['nc'], 'авто', 'авто', 'авто') ?></small></a>
         <?php $pl = $plinks[$p['id']] ?? []; ?><span class="a-prow-mp"><?php foreach (marketplaces_all(true) as $code => $m): ?><span class="a-mp<?= !empty($pl[$code]) ? ' on' : '' ?>" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>" title="<?= !empty($pl[$code]) ? 'Есть ссылка: ' : 'Нет ссылки: ' ?><?= h($m['name']) ?>"><?= h(mb_strtoupper(mb_substr($m['name'], 0, 2))) ?></span><?php endforeach; ?></span>
         <?= a_status_badge($p, (bool)$p['draft_at']) ?>
-        <details class="quick-edit"><summary>Изменить</summary><form method="post" action="/admin/products/list-edit">
-        <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>">
-        <label>Артикул<input name="sku" required value="<?= h($p['sku']) ?>"></label><label>Цена сайта, ₽<input name="price" inputmode="decimal" value="<?= h($p['price_from']) ?>"></label>
-        <button class="a-btn a-btn-primary">Сохранить</button></form></details>
+        <?php $baseWb=wb_reference_price($snapshots,$p['sku']); $discount=$discounts[$p['id']] ?? $defaultDiscount; $siteOffer=wb_site_price($baseWb,$discount); ?>
+        <div class="row-pricing">
+          <form method="post" action="/admin/products/list-edit">
+            <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>">
+            <label>Артикул<input name="sku" required value="<?= h($p['sku']) ?>"></label>
+            <label>Цена сайта, ₽<input name="price" inputmode="decimal" value="<?= h($p['price_from']) ?>"></label>
+            <button class="a-btn a-btn-soft" type="submit">Сохранить</button>
+          </form>
+          <form method="post" action="/admin/products/list-edit">
+            <?= csrf_field() ?>
+            <label>Скидка от WB, %<input name="discount" type="number" required min="0" max="99" step=".01" value="<?= is_numeric($discount) ? h($discount) : '' ?>"></label>
+            <button class="a-btn a-btn-soft" name="discount_one" value="<?= (int)$p['id'] ?>">Применить</button>
+            <small><?= $baseWb === null ? 'Цена WB недоступна' : 'WB '.h(fmt_price($baseWb)) ?><?= $siteOffer ? ' → '.h(fmt_price($siteOffer['current'])) : '' ?></small>
+          </form>
+        </div>
       </li>
       <?php endforeach; ?>
     </ul>

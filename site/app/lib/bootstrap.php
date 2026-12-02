@@ -71,6 +71,7 @@ require __DIR__ . '/helpers.php';
 require __DIR__ . '/db.php';
 require __DIR__ . '/content.php';
 require __DIR__ . '/catalog.php';
+require __DIR__ . '/site_pricing.php';
 require __DIR__ . '/stores.php';
 require __DIR__ . '/images.php';
 require __DIR__ . '/site_images.php';

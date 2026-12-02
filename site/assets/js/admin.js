@@ -317,18 +317,53 @@ document.addEventListener('click', function (e) {
   const results = box.nextElementSibling;
   const links = Array.from(results.querySelectorAll('a'));
   const words = s => s.toLowerCase().replace(/ё/g,'е').match(/[а-яa-z0-9]+/g) || [];
-  const stem = s => s.length > 4 ? s.slice(0, Math.max(4,s.length-2)) : s;
+  const ignore = new Set('как где мне на для хочу можно это его ее и в с к по у из ли чтобы сайте админке пожалуйста нужно надо сделать изменить поменять'.split(' '));
+  const synonyms = {
+    скидка: ['процент','дешевле','уценка','акция'], цена: ['стоимость','ценник','прайс'],
+    фото: ['фотография','снимок','изображение','картинка','галерея'],
+    почта: ['email','емейл','мейл','письма'], заявка: ['запрос','обращение','лид'],
+    вайлдберриз: ['wildberries','wb','вб','валберес','вайлдберис'], маркетплейсы: ['площадки','магазины'],
+    удалить: ['убрать','очистить'], excel: ['эксель','xlsx','таблица'],
+    артикул: ['sku','код'], импорт: ['загрузить','подтянуть','подгрузить']
+  };
+  const root = w => w.length>4 ? w.replace(/(?:иями|ами|ями|ого|ому|ыми|ими|ов|ей|ом|ем|ий|ый|ая|ое|ую|ые|ие|а|я|у|ю|ы|и|е)$/,'') : w;
+  const near = (a,b) => {
+    if (a===b) return true;
+    if (Math.min(a.length,b.length)<4) return false;
+    if (root(a)===root(b) || (Math.min(a.length,b.length)>=5 && (a.startsWith(b) || b.startsWith(a)))) return true;
+    if (a.length<5 || Math.abs(a.length-b.length)>1) return false;
+    let i=0,j=0,errors=0;
+    while(i<a.length && j<b.length) {
+      if(a[i]===b[j]){i++;j++;continue;}
+      if(++errors>1)return false;
+      if(a.length>=b.length)i++;
+      if(b.length>=a.length)j++;
+    }
+    return errors+a.length-i+b.length-j<=1;
+  };
+  const index = links.map(a=>({a,title:words(a.textContent), text:words(a.dataset.terms)}));
+  const en = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+  const ru = "йцукенгшщзхъфывапролджэячсмитьбю";
   function show() {
-    const terms = words(box.value).filter(w => !['как','где','мне','на','для','хочу','можно','и','в'].includes(w)).map(stem);
-    const matches = links.map(a => {
-      const title=words(a.textContent), text=words(a.dataset.terms);
-      const score=terms.reduce((n,t)=>n+(title.some(w=>w.startsWith(t))?4:text.some(w=>w.startsWith(t))?1:0),0);
+    const raw = box.value.toLowerCase();
+    const tokens = words(raw).filter(w=>!ignore.has(w));
+    const alternate = words(Array.from(raw,c=>en.includes(c) ? ru[en.indexOf(c)] : c).join(''));
+    const matches = index.map(({a,title,text})=>{
+      const score=tokens.reduce((sum,t,i)=>{
+        const options=[t,alternate[i]].filter(Boolean);
+        for (const [main,aliases] of Object.entries(synonyms)) {
+          if ([main,...aliases].some(w=>near(w,t))) options.push(main,...aliases);
+        }
+        if(title.includes(t))return sum+10;
+        if(title.some(w=>options.some(x=>near(x,w))))return sum+6;
+        return sum+(text.some(w=>options.some(x=>near(x,w)))?2:0);
+      },0);
       return {a,score};
     }).filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,7);
     links.forEach(a=>a.hidden=true);
     matches.forEach(({a})=>{a.hidden=false;results.insertBefore(a,results.lastElementChild);});
     results.lastElementChild.hidden=matches.length>0;
-    results.hidden=!terms.length;
+    results.hidden=!tokens.length;
   }
   box.addEventListener('input',show);box.addEventListener('focus',show);
   box.addEventListener('keydown',e=>{if(e.key==='Escape')results.hidden=true;

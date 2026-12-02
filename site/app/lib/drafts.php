@@ -97,7 +97,7 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
       'oem' => $oem, 'analogs' => $analogs, 'oem_norm' => implode(' ', array_unique(array_filter(array_map('norm_code', array_merge(list_split($oem), list_split($analogs)))))), 'kit' => trim((string)($d['kit'] ?? '')),
       'wb_url' => mp_clean($d['wb_url'] ?? ''), 'ozon_url' => mp_clean($d['ozon_url'] ?? ''), 'avito_url' => mp_clean($d['avito_url'] ?? ''),
       'cert_no' => cert_clean($d['cert_no'] ?? ''), 'cert_url' => trim((string)($d['cert_url'] ?? '')), 'delivery' => !isset($d['delivery']) || !empty($d['delivery']) ? 1 : 0,
-      'price_from' => ($d['price_from'] ?? '') !== '' && $d['price_from'] !== null ? (int)$d['price_from'] : null,
+      'price_from' => ($d['price_from'] ?? '') !== '' && $d['price_from'] !== null ? (float)$d['price_from'] : null,
       'stock' => in_array($d['stock'] ?? '', ['in', 'order', 'request'], true) ? $d['stock'] : 'request',
       'badge' => trim((string)($d['badge'] ?? '')), 'sort' => (int)($d['sort'] ?? 0),
       'seo_title' => trim((string)($d['seo_title'] ?? '')), 'seo_desc' => trim((string)($d['seo_desc'] ?? '')),

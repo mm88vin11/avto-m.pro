@@ -1,6 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 require_once __DIR__ . '/marketplace.php';
+require_once __DIR__ . '/mp_catalog_rules.php';
 
 function mp_card_text($value) {
   $plain = preg_replace('~<(?:br\s*/?|/p)>~i', "\n", (string)$value);
@@ -62,6 +63,7 @@ function mp_ozon_content($cfg, $site, &$warnings) {
 function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $description, $attrs, $urls) {
   $urls = array_values(array_unique(array_filter($urls, 'mp_photo_url_ok')));
   $title = mp_card_text($title);
+  if (!$id && !mp_is_auto_part($title, $category)) return ['excluded'];
   if (!$id && (!$urls || $title === '' || $sku === '')) return ['incomplete'];
   $changes = [];
   $db = db();
@@ -109,13 +111,23 @@ function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $descriptio
           [$id,$a['id'],$num === null ? $value : null,$num])->rowCount()) $changes['attrs'] = 'attrs';
       }
       $gallery = q_all('SELECT ph.file,ph.ext,ph.orig_name,pp.sort FROM product_photos pp JOIN photos ph ON ph.id=pp.photo_id WHERE pp.product_id=? ORDER BY pp.sort, ph.id',[$id]);
-      $seen = array_fill_keys(array_column($gallery,'file'),true);
+      $preferred = null;
+      $seen = [];
+      foreach ($gallery as $photo) {
+        if ($photo['ext'] !== 'cdn') continue;
+        [$provider, $key] = mp_photo_identity($photo['file']);
+        $preferred ??= $provider;
+        $seen[$provider][$key] = true;
+      }
       $legacy = array_fill_keys(array_column(array_filter($gallery,fn($ph)=>$ph['ext'] !== 'cdn'),'orig_name'),true);
       $seedCover = $gallery && preg_match('~^oz-.*\.jpg$~i',$gallery[0]['orig_name'] ?? '');
       $sort = $gallery ? (int)end($gallery)['sort']+1 : 0;
       foreach ($urls as $url) {
         $file = basename(parse_url($url, PHP_URL_PATH));
-        if (isset($seen[$url]) || ($source === 'WB' && preg_match('~^\d+\.webp$~i',$file) && isset($legacy[$file]))) continue;
+        [$provider, $key] = mp_photo_identity($url);
+        $preferred ??= $provider;
+        if ($provider !== $preferred || isset($seen[$provider][$key]) || ($source === 'WB' && preg_match('~^\d+\.webp$~i',$file) && isset($legacy[$file]))) continue;
+        $seen[$provider][$key] = true;
         $ph = q_ins('photos',['file'=>$url,'ext'=>'cdn','orig_name'=>$file,'created_at'=>now()]);
         $position = $seedCover ? (int)$gallery[0]['sort']-1 : $sort++;
         $seedCover = false;
@@ -147,7 +159,7 @@ function mp_import_content() {
     if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) $sources['Ozon']=mp_ozon_content($cfg,$site,$report['errors']);
     if (!$sources) $report['errors'][]='Заполните ключи в разделе «Маркетплейсы».';
     foreach ($sources as $source=>$cards) {
-      $stats=['created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0];
+      $stats=['excluded'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0];
       try {
         foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link]) {
           $sku = trim((string)$sku);
@@ -156,7 +168,7 @@ function mp_import_content() {
           if ($id) $stats['matched']++;
           try {
             $changes=mp_fill_card($id,$sku,$title,$category,$source,$link,$desc,$attrs,$urls);
-            if ($changes && $changes !== ['incomplete']) $stats['changed']++;
+            if ($changes && !in_array($changes[0], ['incomplete','excluded'], true)) $stats['changed']++;
             foreach ($changes as $field) $stats[$field]++;
           } catch (Throwable $e) { $report['errors'][]=$source.' · '.$sku.': '.$e->getMessage(); }
         }

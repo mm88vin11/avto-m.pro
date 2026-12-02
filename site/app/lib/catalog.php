@@ -58,6 +58,8 @@ function products_all($includeHidden = false) {
   $savedPrices = setting_raw('mp_display_prices') ?: [];
   $priceSettings = setting_raw('mp_api') ?: [];
   $manual=array_flip(array_column(q_all("SELECT substr(key,14) AS id FROM settings WHERE key LIKE 'manual_price.%' AND value='true'"),'id'));
+  $discounts = wb_discount_rules();
+  $defaultDiscount = setting_raw('wb_discount_default');
   foreach ($list as &$entry) {
     $entry['mp_prices'] = [];
     foreach ($savedPrices as $code => $snapshot) {
@@ -65,6 +67,11 @@ function products_all($includeHidden = false) {
       if ($pair && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
     }
     $entry['manual_price']=isset($manual[$entry['id']]);
+    $entry['site_offer'] = wb_site_price(wb_reference_price($savedPrices, $entry['sku']), $discounts[$entry['id']] ?? $defaultDiscount);
+    if ($entry['site_offer']) {
+      $entry['price_from'] = $entry['site_offer']['current'];
+      continue;
+    }
     if ($entry['manual_price']) continue;
     $mode=$priceSettings['price'] ?? '';
     if (isset($entry['mp_prices'][$mode])) $entry['price_from']=$entry['mp_prices'][$mode]['current'];
@@ -360,7 +367,7 @@ function search_norm($s) {
   return implode(' ', array_filter($t, 'strlen'));
 }
 function product_search_text($p) {
-  $parts = [$p['name'], $p['sku'], $p['oem'], $p['short']];
+  $parts = [$p['name'], $p['sku'], $p['oem'], $p['short'], $p['analogs'] ?? ''];
   $b = product_brand($p); if ($b) $parts[] = $b['name'];
   $c = product_category($p); if ($c) $parts[] = $c['name'];
   foreach ($p['compat'] as $x) array_push($parts, $x['make_name'], $x['model_name'], $x['make_aliases'], $x['model_aliases'], implode(' ', $x['bodies']));
@@ -376,29 +383,29 @@ function search_ids($q) {
  * запрос, набранный не в той раскладке («egjh» → «упор», «ащкв» → «ford»), латиницу вместо кириллицы («upor», «bachok»)
  * и опечатку в одну-две буквы («уппр» → «упор»). Возвращает [id товаров, запрос, по которому нашли].
  */
-function search_resolve($q) {
+function search_resolve($q, $includeHidden = false) {
   $q = trim((string)$q);
   if ($q === '') return [[], $q, 'exact'];
-  $ids = search_exact($q);
+  $ids = search_exact($q,$includeHidden);
   if ($ids) return [$ids, $q, 'exact'];
   foreach (search_variants($q) as $v) {
     if ($v === '' || search_norm($v) === search_norm($q)) continue;
-    $ids = search_exact($v);
+    $ids = search_exact($v,$includeHidden);
     if ($ids) return [$ids, $v, 'fixed'];
   }
-  $ids = search_fuzzy($q);
+  $ids = search_fuzzy($q,$includeHidden);
   if ($ids) return [$ids, $q, 'fuzzy'];
-  foreach (search_variants($q) as $v) if ($ids = search_fuzzy($v)) return [$ids, $v, 'fuzzy'];
+  foreach (search_variants($q) as $v) if ($ids = search_fuzzy($v,$includeHidden)) return [$ids, $v, 'fuzzy'];
   return [[], $q, 'exact'];
 }
 
-function search_exact($q) {
+function search_exact($q, $includeHidden = false) {
   $qn = search_norm($q);
   $code = norm_code($q);
   if ($qn === '' && $code === '') return [];
   $words = array_filter(explode(' ', $qn), 'strlen');
   $ids = [];
-  foreach (products_all() as $p) {
+  foreach (products_all($includeHidden) as $p) {
     $hit = false;
     if (strlen($code) >= 4 && (strpos(norm_code($p['sku']), $code) !== false || strpos(' ' . $p['oem_norm'] . ' ', $code) !== false)) $hit = true;
     if (!$hit && $words) {
@@ -431,11 +438,11 @@ function search_translit($q) {
 }
 
 /** Поиск с опечатками: каждое слово запроса (от 4 букв) может отличаться от слова товара на одну букву, длинное — на две */
-function search_fuzzy($q) {
+function search_fuzzy($q, $includeHidden = false) {
   $words = array_filter(explode(' ', search_norm($q)), fn($w) => mb_strlen($w) >= 3);
   if (!$words) return [];
   $ids = [];
-  foreach (products_all() as $p) {
+  foreach (products_all($includeHidden) as $p) {
     $tw = array_filter(explode(' ', trim(product_search_text($p))), 'strlen');
     $ok = true;
     foreach ($words as $w) {
