@@ -2396,3 +2396,9 @@ html[data-theme=dark] .hm-cats .cc-grid:has(.cc-group-art) .cc-pic{background:ra
 .seller-tile[data-marketplace=ymarket] img{background:#242424}
 .btn-mp img.mp-logo{box-sizing:border-box;padding:2px;background:#fff;border-radius:4px;object-fit:contain}
 .btn-mp[data-mp=ymarket] img.mp-logo{background:#242424}
+
+.retail-price{display:inline-flex;align-items:center;gap:.55em;flex-wrap:wrap}
+.retail-price strong{background:#087746;color:white;border-radius:.45em;padding:.2em .5em;font-size:1.15em;line-height:1.35;font-variant-numeric:tabular-nums}
+.retail-price del{color:var(--secondary-ink);font-size:.9em}
+.hm-cats .cc-grid:has(.cc-group-art) .cc-pic :is(img,.cc-3d){position:absolute;inset:10% 12%;width:76%;height:80%;max-width:none;max-height:none;object-fit:contain;padding:0;margin:auto}
+.hm-cats .cc-t,.pc-title,.pp-info dd{overflow-wrap:anywhere;min-width:0}

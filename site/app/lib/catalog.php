@@ -49,9 +49,29 @@ function products_all($includeHidden = false) {
   if (!$list) return $cache[$k] = [];
   $ids = implode(',', array_map('intval', array_keys($list)));
   $attrs = attributes_all();
+  $models=[];
+  foreach(q_all('SELECT m.id AS model_id,m.name AS model_name,m.slug AS model_slug,m.aliases AS model_aliases,mk.name AS make_name,mk.slug AS make_slug,mk.aliases AS make_aliases FROM models m JOIN makes mk ON m.make_id=mk.id') as $model){
+    $name = preg_replace(['~\biii\b~i','~\bii\b~i','~\bi\b~i'],['3','2','1'],$model['model_name']);
+    foreach ([$model['model_name'],$model['make_name'].' '.$model['model_name'],$model['make_name'].' '.$name,$model['model_aliases']] as $alias) {
+      $key=norm_code($alias);
+      if (mb_strlen($key)>2) $models[$key][$model['model_id']]=$model;
+    }
+  }
+  $importFits=[];
   foreach (q_all("SELECT * FROM product_attrs WHERE product_id IN ($ids)") as $a) {
     if (!isset($attrs[$a['attribute_id']])) continue;
     $at = $attrs[$a['attribute_id']];
+    $label=mb_strtolower($at['name']);
+    $text=(string)$a['value_text'];
+    if (preg_match('~(?:oem|оем|оэм)~iu',$label)) {
+      foreach(list_split($text) as $code) $list[$a['product_id']]['oem_norm'].=' '.norm_code($code);
+    }
+    if (in_array($label,['модель','модель автомобиля','марка автомобиля'],true)) {
+      foreach(list_split($text) as $token) {
+        $matches=$models[norm_code($token)] ?? [];
+        if(count($matches)===1) $importFits[$a['product_id']][array_key_first($matches)]=reset($matches);
+      }
+    }
     $list[$a['product_id']]['attrs'][$at['code']] = $a['value_num'] !== null ? (float)$a['value_num'] : $a['value_text'];
   }
   product_links_load($list);
@@ -74,12 +94,12 @@ function products_all($includeHidden = false) {
       if (!empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
     }
     $entry['manual_price']=isset($manual[$entry['id']]);
-    $entry['site_offer'] = mp_site_offer($savedPrices,$entry['sku'],$discounts[$entry['id']] ?? $defaultDiscount,$manualPrices);
+    $entry['site_offer'] = mp_site_offer($savedPrices,$entry['sku'],$discounts[$entry['id']] ?? ($entry['manual_price'] ? false : $defaultDiscount),$manualPrices);
     if ($entry['site_offer']) {
       $entry['price_from'] = $entry['site_offer']['current'];
       continue;
     }
-    if ($entry['manual_price']) continue;
+    if ($entry['manual_price']) { $entry['price_from']=ceil((float)$entry['price_from']); continue; }
     $mode=$priceSettings['price'] ?? '';
     if (isset($entry['mp_prices'][$mode])) $entry['price_from']=$entry['mp_prices'][$mode]['current'];
     elseif ($mode==='min' && $entry['mp_prices']) $entry['price_from']=min(array_column($entry['mp_prices'],'current'));
@@ -96,11 +116,25 @@ function products_all($includeHidden = false) {
       FROM compat c JOIN models m ON m.id = c.model_id JOIN makes mk ON mk.id = m.make_id WHERE c.product_id IN ($ids) ORDER BY c.sort, c.id") as $c) {
     $list[$c['product_id']]['compat'][] = compat_row_norm($c);
   }
+  foreach($importFits as $id=>$modelsForProduct) {
+    $known=array_column($list[$id]['compat'],'model_id');
+    foreach($modelsForProduct as $model) if (!in_array($model['model_id'],$known)) {
+      $list[$id]['compat'][]=compat_row_norm($model+['year_from'=>null,'year_to'=>null,'bodies'=>'','engines'=>'','note'=>'По данным маркетплейса','inferred'=>true]);
+    }
+  }
+  foreach(q_all("SELECT key,value FROM settings WHERE key GLOB 'row_stock.*'") as $item) {
+    $id=(int)substr($item['key'],10);
+    $value=json_decode($item['value'],true);
+    if(isset($list[$id]) && $value!=='') {
+      $list[$id]['stock_text']=$value;
+      $list[$id]['stock']=(is_numeric($value) && (int)$value===0) ? 'order' : 'in';
+    }
+  }
   return $cache[$k] = $list;
 }
 function compat_row_norm($c) {
   return [
-    'model_id' => (int)$c['model_id'], 'make' => $c['make_slug'], 'make_name' => $c['make_name'], 'model' => $c['model_slug'], 'model_name' => $c['model_name'],
+    'inferred'=>!empty($c['inferred']), 'model_id' => (int)$c['model_id'], 'make' => $c['make_slug'], 'make_name' => $c['make_name'], 'model' => $c['model_slug'], 'model_name' => $c['model_name'],
     'year_from' => $c['year_from'] ? (int)$c['year_from'] : null, 'year_to' => $c['year_to'] ? (int)$c['year_to'] : null,
     'bodies' => list_split($c['bodies'] ?? ''), 'engines' => list_split($c['engines'] ?? ''), 'note' => $c['note'] ?? '',
     'make_aliases' => $c['make_aliases'] ?? '', 'model_aliases' => $c['model_aliases'] ?? '',
@@ -258,7 +292,7 @@ function compat_match($p, $car) {
   foreach ($p['compat'] as $c) {
     if ($c['make'] !== $car['make']) continue;
     if ($car['model'] && $c['model'] !== $car['model']) continue;
-    $state = 'yes';
+    $state = !empty($c['inferred']) ? 'check' : 'yes';
     if ($car['year']) {
       if (!$c['year_from'] && !$c['year_to']) $state = 'check';
       elseif (($c['year_from'] && $car['year'] < $c['year_from']) || ($c['year_to'] && $car['year'] > $c['year_to'])) continue;

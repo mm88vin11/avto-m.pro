@@ -448,6 +448,15 @@ document.addEventListener('click', function (e) {
     event.formData.set('selected_ids',ids.join(','));
   });
 
+  list.addEventListener('change',event=>{
+    if(event.target.matches('[data-publication-toggle]')) event.target.form.requestSubmit();
+  });
+  list.addEventListener('input',event=>{
+    const form=event.target.closest('.median-row');
+    if (!form || event.target.name!=='discount' || !form.dataset.median || !event.target.validity.valid) return;
+    const price=Math.ceil(Number((Number(form.dataset.median)*(1-event.target.valueAsNumber/100)).toFixed(8)));
+    form.querySelector('[data-price-preview]').textContent=price.toLocaleString('ru-RU')+' ₽';
+  });
   list.addEventListener('submit',async event => {
     const form=event.target.closest('[data-product-editor]');
     if (!form) return;
@@ -458,6 +467,8 @@ document.addEventListener('click', function (e) {
     const button=event.submitter;
     if (button?.name) body.set(button.name,button.value);
     form.setAttribute('aria-busy','true');
+    const toggle=form.elements.published;
+    if(toggle) toggle.disabled=true;
     if (button) button.disabled=true;
     feedback.textContent = 'Сохраняем…';
     feedback.classList.remove('a-err');
@@ -465,15 +476,19 @@ document.addEventListener('click', function (e) {
       const response=await fetch(form.action,{method:'POST',body,headers:{'X-Product-Edit':'1'}});
       const result=await response.json();
       feedback.textContent=result.message;
-      if (!result.ok) {feedback.classList.add('a-err');return;}
+      if (!result.ok) {if(toggle) toggle.checked=!toggle.checked;feedback.classList.add('a-err');return;}
       if (result.product) {
         const stamp=row.querySelector('input[name=stamp]');
-        if (stamp) stamp.value=result.product.updated_at;
+        row.querySelectorAll('input[name=stamp]').forEach(s=>s.value=result.product.updated_at);
+        row.querySelectorAll('input[name=sku]').forEach(s=>s.value=result.product.sku);
+        row.querySelector('[data-public-link]').hidden=!Number(result.product.published);
+        row.querySelector('[data-base-price]').textContent=result.base;
         row.querySelector('[data-price-preview]').textContent=result.preview;
       }
     } catch (error) {
+      if(toggle) toggle.checked=!toggle.checked;
       feedback.textContent='Не удалось сохранить. Обновите страницу и повторите.';
       feedback.classList.add('a-err');
-    } finally {form.removeAttribute('aria-busy');if(button)button.disabled=false;}
+    } finally {form.removeAttribute('aria-busy');if(toggle)toggle.disabled=false;if(button)button.disabled=false;}
   });
 })();

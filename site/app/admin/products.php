@@ -14,9 +14,7 @@ if ($sub === 'list-edit' && a_require_post()) {
   try {
     $db->beginTransaction();
     if (isset($_POST['discount_selected']) || isset($_POST['discount_all']) || isset($_POST['discount_one'])) {
-      $source = (string)($_POST['source'] ?? 'wb');
-      if (!isset(marketplaces_all()[$source])) throw new DomainException('Выберите маркетплейс.');
-      $discount = ['source'=>$source,'percent'=>wb_discount_value($_POST['discount'] ?? '')];
+      $discount = ['source'=>'median','percent'=>wb_discount_value($_POST['discount'] ?? '')];
       if (isset($_POST['discount_all'])) {
         q("DELETE FROM settings WHERE key GLOB 'wb_discount.*' OR key GLOB 'mp_discount.*'");
         setting_save('mp_discount_default', $discount);
@@ -27,6 +25,36 @@ if ($sub === 'list-edit' && a_require_post()) {
         foreach ($ids as $id) if (q_val('SELECT id FROM products WHERE id=?',[$id])) setting_save('mp_discount.'.$id,$discount);
         $message = 'Скидка от цены площадки сохранена.';
       }
+    } elseif (isset($_POST['visibility'])) {
+      $id=(int)$_POST['id'];
+      $product=product_snapshot($id);
+      if (!$product) throw new DomainException('Товар отсутствует.');
+      $visible=!empty($_POST['published']) ? 1 : 0;
+      $draft=draft_get('product',$id);
+      if ($visible && !$product['published'] && $draft && !q_val('SELECT published_at FROM products WHERE id=?',[$id])) {
+        $draft['published']=1;
+        if ($errors=product_validate($id,$draft)) throw new DomainException(implode(' ', $errors));
+        product_publish($id,$draft);
+      } else {
+        q('UPDATE products SET published=?,published_at=CASE WHEN ?=1 THEN COALESCE(published_at,?) ELSE published_at END,updated_at=? WHERE id=?',[$visible,$visible,now(),now(),$id]);
+        if ($draft) { $draft['published']=$visible; draft_save('product',$id,$draft); }
+      }
+      $message=$visible ? 'Товар опубликован.' : 'Товар скрыт.';
+    } elseif (isset($_POST['row_save'])) {
+      $id=(int)$_POST['id'];
+      $original=q_one('SELECT sku,updated_at FROM products WHERE id=?',[$id]);
+      if (!$original || $original['updated_at']!==($_POST['stamp'] ?? '')) throw new DomainException('Обновите строку: товар изменился.');
+      $sku=trim($_POST['sku'] ?? '');
+      if ($sku==='' || mb_strlen($sku)>120 || q_val('SELECT id FROM products WHERE sku=? AND id!=?',[$sku,$id])) throw new DomainException('Проверьте артикул.');
+      $stock=mb_strtolower(trim($_POST['quantity'] ?? ''));
+      if (!preg_match('~^(?:[0-9]{1,8}|много|мало)?$~uD',$stock)) throw new DomainException('Введите количество, «много» или «мало».');
+      $pct=wb_discount_value($_POST['discount'] ?? '0');
+      if ($sku!==$original['sku']) list_block_sku($original['sku']);
+      q('UPDATE products SET sku=?,sku_norm=?,updated_at=? WHERE id=?',[$sku,norm_code($sku),now(),$id]);
+      if ($draft=draft_get('product',$id)) { $draft['sku']=$sku; draft_save('product',$id,$draft); }
+      setting_save('row_stock.'.$id,$stock);
+      setting_save('mp_discount.'.$id,['source'=>'median','percent'=>$pct]);
+      $message='Строка сохранена.';
     } elseif (isset($_POST['market_price'])) {
       $id = (int)$_POST['market_price'];
       $source = (string)($_POST['source'] ?? '');
@@ -52,12 +80,12 @@ if ($sub === 'list-edit' && a_require_post()) {
     $db->commit();
     if ($inline) {
       $rowId=(int)($_POST['market_price'] ?? $_POST['discount_one'] ?? $_POST['id'] ?? 0);
-      $value=q_one('SELECT sku,price_from,updated_at FROM products WHERE id=?',[$rowId]);
+      $value=q_one('SELECT sku,published,price_from,updated_at FROM products WHERE id=?',[$rowId]);
       $manual=mp_manual_price_rows([$rowId])[$rowId] ?? [];
       $rules=mp_discount_rules();
       $preview=$value ? mp_site_offer(setting_raw('mp_display_prices') ?: [],$value['sku'],$rules[$rowId] ?? mp_discount_default(),$manual) : null;
-      json_out(['ok'=>true,'message'=>$message,'product'=>$value,
-        'preview'=>$preview ? fmt_price($preview['base']).' → '.fmt_price($preview['current']) : '']);
+      json_out(['ok'=>true,'message'=>$message,'product'=>$value,'base'=>$preview ? fmt_price($preview['base']) : '—',
+        'preview'=>$preview ? fmt_price($preview['current']) : ($value['price_from'] ? fmt_price(ceil($value['price_from'])) : '—')]);
     }
     flash($message);
   } catch (Throwable $e) {
@@ -67,7 +95,7 @@ if ($sub === 'list-edit' && a_require_post()) {
     flash(h($message),'err');
   }
   $back = array_filter(['q'=>mb_substr((string)($_GET['q'] ?? ''),0,120), 'cat'=>(int)($_GET['cat'] ?? 0),
-    'st'=>(string)($_GET['st'] ?? ''), 'page'=>max(1,(int)($_GET['page'] ?? 1))]);
+    'brand'=>(int)($_GET['brand'] ?? 0),'st'=>(string)($_GET['st'] ?? ''), 'page'=>max(1,(int)($_GET['page'] ?? 1))]);
   redirect('/admin/products?'.http_build_query($back));
 }
 /* ================= список ================= */
@@ -82,8 +110,11 @@ if ($sub === '') {
     $ids = search_resolve(mb_substr($qs,0,120),true)[0];
     $conditions[] = $ids ? 'p.id IN ('.implode(',',array_map('intval',$ids)).')' : '0';
   }
+  $brand=(int)($_GET['brand'] ?? 0);
+  if ($brand>0) { $conditions[]='p.brand_id=?'; $params[]=$brand; }
+  if ($brand===-1) $conditions[]='p.brand_id IS NULL';
   if ($fc) { $conditions[] = 'p.category_id=?'; $params[] = $fc; }
-  if ($fs === 'pub') $conditions[] = 'p.published=1 AND NOT '.$draft;
+  if ($fs === 'pub') $conditions[] = 'p.published=1';
   if ($fs === 'draft') $conditions[] = $draft;
   if ($fs === 'hidden') $conditions[] = 'p.published=0';
   if ($fs === 'nolinks') $conditions[] = 'NOT EXISTS (SELECT 1 FROM product_links WHERE product_id=p.id)';
@@ -103,7 +134,7 @@ if ($sub === '') {
   $discounts = mp_discount_rules();
   $defaultDiscount = mp_discount_default();
   $manualMarketPrices = mp_manual_price_rows(array_column($rows,'id'));
-  $listQuery = array_filter(['q'=>$qs,'cat'=>$fc,'st'=>$fs]);
+  $listQuery = array_filter(['q'=>$qs,'cat'=>$fc,'brand'=>$brand,'st'=>$fs]);
   $pageHref = fn($n) => '/admin/products?'.http_build_query($listQuery + ['page'=>$n]);
   $editHref = '/admin/products/list-edit?'.http_build_query($listQuery+['page'=>$page]);
   a_head('Товары', '/products');
@@ -118,6 +149,7 @@ if ($sub === '') {
   <form class="a-filters" method="get" action="/admin/products" data-autosubmit>
     <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($qs) ?>" placeholder="Артикул, номер или название" autofocus></label>
     <select name="cat" aria-label="Категория"><option value="">Все категории</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $fc == $c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
+    <select name="brand" aria-label="Производитель"><option value="">Все производители</option><option value="-1"<?= $brand===-1?' selected':'' ?>>Без производителя</option><?php foreach(brands_all(false) as $br): ?><option value="<?= (int)$br['id'] ?>"<?= $brand==$br['id']?' selected':'' ?>><?= h($br['name']) ?></option><?php endforeach; ?></select>
     <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус', 'pub' => 'На сайте', 'draft' => 'Есть черновик', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы'] as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
   </form>
   <?php if (!$rows): ?><div class="a-card a-empty"><p>Ничего не нашли.</p><a class="a-btn a-btn-primary" href="/admin/products/new">Добавить товар</a></div>
@@ -125,7 +157,7 @@ if ($sub === '') {
   <div class="a-card a-card-flush">
     <form id="bulk-remove" class="bulk-product-tools" action="<?= h($editHref) ?>" method="post">
       <?= csrf_field() ?>
-      <label>Площадка<select name="source"><?php foreach (marketplaces_all() as $code=>$m): ?><option value="<?= h($code) ?>"<?= ($defaultDiscount['source'] ?? 'wb')===$code?' selected':'' ?>><?= h($m['name']) ?></option><?php endforeach; ?></select></label>
+      <span>От медианы цен</span>
       <label>Скидка, % <input name="discount" type="number" min="0" max="99" step=".01" value="<?= h($defaultDiscount['percent'] ?? '') ?>"></label>
       <button class="a-btn a-btn-soft" name="discount_selected" value="1">Применить к выбранным</button>
       <button class="a-btn a-btn-soft" name="discount_all" value="1" data-confirm="Заменить скидку во всём каталоге?">Применить ко всем</button>
@@ -138,26 +170,24 @@ if ($sub === '') {
         <input form="bulk-remove" name="ids[]" value="<?= (int)$p['id'] ?>" type="checkbox" aria-label="Выбрать <?= h($p['sku']) ?>">
         <span class="a-drag" title="Перетащите, чтобы изменить порядок" aria-hidden="true"><?= a_icon('dots') ?></span>
         <a class="a-prow-img" href="/admin/products/<?= (int)$p['id'] ?>"><?php if ($pf): ?><img src="<?= h(img_url(['file' => $pf, 'ext' => $pe], 400)) ?>" alt="" loading="lazy"><?php else: ?><?= a_icon('photo') ?><?php endif; ?></a>
-        <a class="a-prow-main" href="/admin/products/<?= (int)$p['id'] ?>"><b><?= h($p['name']) ?></b><small><?= h($p['sku']) ?> · <?= h($cats[$p['category_id']]['name'] ?? 'без категории') ?> · <?= (int)$p['nc'] ?> <?= plural($p['nc'], 'авто', 'авто', 'авто') ?></small></a>
-        <?php $pl = $plinks[$p['id']]['links'] ?? []; ?><span class="a-prow-mp"><?php foreach (marketplaces_all(true) as $code => $m): ?><span class="a-mp<?= !empty($pl[$code]) ? ' on' : '' ?>" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>" title="<?= !empty($pl[$code]) ? 'Есть ссылка: ' : 'Нет ссылки: ' ?><?= h($m['name']) ?>"><?php if ($plLogo=mp_logo($m)): ?><img src="<?= h($plLogo) ?>" alt="" width="14" height="14" loading="lazy"><?php else: ?><?= h(mp_short($code,$m['name'])) ?><?php endif; ?></span><?php endforeach; ?></span>
-        <?= a_status_badge($p, (bool)$p['draft_at']) ?>
+        <a class="a-prow-main" href="/admin/products/<?= (int)$p['id'] ?>"><b><?= h($p['name']) ?></b><small><?= h($p['sku']) ?> · <?= h($cats[$p['category_id']]['name'] ?? 'без категории') ?> <?= $p['nc'] ? ' · '.(int)$p['nc'].' авто' : '' ?></small></a>
+        <div class="row-destinations"><a data-public-link href="<?= h(product_url($p)) ?>" target="_blank" rel="noopener" <?= !$p['published']?'hidden':'' ?>>На витрину ↗</a>
+        <?php foreach($plinks[$p['id']]['links'] ?? [] as $code=>$link): if (!$link || !mp_link_ok($link,$code)) continue; ?><a href="<?= h($link) ?>" target="_blank" rel="noopener"><?= h(mp_short($code,marketplaces_all()[$code]['name'] ?? $code)) ?> ↗</a><?php endforeach; ?></div>
+        <form action="<?= h($editHref) ?>" method="post" data-product-editor><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="visibility" value="1"><label><input type="checkbox" name="published" value="1" <?= $p['published']?'checked':'' ?> data-publication-toggle> На сайте</label></form>
         <?php $discount=$discounts[$p['id']] ?? $defaultDiscount;
         $manualPrices=$manualMarketPrices[$p['id']] ?? [];
         $siteOffer=mp_site_offer($snapshots,$p['sku'],$discount,$manualPrices); ?>
         <div class="row-pricing">
-          <form method="post" action="<?= h($editHref) ?>" data-product-editor>
-            <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>">
+          <form method="post" action="<?= h($editHref) ?>" data-product-editor class="median-row" data-median="<?= h($siteOffer['raw'] ?? '') ?>">
+            <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="row_save" value="1"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>">
             <label>Артикул<input name="sku" required value="<?= h($p['sku']) ?>"></label>
-            <label>Цена сайта, ₽<input name="price" inputmode="decimal" value="<?= h($p['price_from']) ?>"></label>
-            <button class="a-btn a-btn-soft" type="submit">Сохранить</button>
+            <label>Наличие<input name="quantity" placeholder="Число, много, мало" value="<?= h(setting_raw('row_stock.'.$p['id']) ?? '') ?>"></label>
+            <label>Медиана, ₽<output data-base-price><?= $siteOffer ? h(fmt_price($siteOffer['base'])) : '—' ?></output></label>
+            <label>Скидка, %<input type="number" step=".01" min="0" max="99" required name="discount" value="<?= h($discount['percent'] ?? 0) ?>"></label>
+            <label>Итого<output data-price-preview><?= $siteOffer || $p['price_from'] ? h(fmt_price($siteOffer['current'] ?? ceil($p['price_from']))) : '—' ?></output></label>
+            <button type="submit" class="a-btn a-btn-soft">Применить</button>
           </form>
-          <form method="post" action="<?= h($editHref) ?>" data-product-editor>
-            <?= csrf_field() ?>
-            <label>Площадка<select name="source"><?php foreach (marketplaces_all() as $code=>$m): ?><option value="<?= h($code) ?>"<?= ($discount['source'] ?? 'wb')===$code?' selected':'' ?>><?= h(mp_short($code,$m['name'])) ?></option><?php endforeach; ?></select></label>
-            <label>Скидка, %<input name="discount" type="number" required min="0" max="99" step=".01" value="<?= h($discount['percent'] ?? '') ?>"></label>
-            <button class="a-btn a-btn-soft" name="discount_one" value="<?= (int)$p['id'] ?>">Применить</button>
-          </form>
-          <small data-price-preview><?= $siteOffer ? h(fmt_price($siteOffer['base']).' → '.fmt_price($siteOffer['current'])) : ($discount ? 'Цена площадки пока недоступна' : '') ?></small>
+          <details><summary>Цена вручную</summary><form method="post" action="<?= h($editHref) ?>" data-product-editor><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>"><input type="hidden" name="sku" value="<?= h($p['sku']) ?>"><label>Цена, ₽<input name="price" inputmode="decimal" value="<?= h($p['price_from']) ?>"></label><button>Сохранить</button></form></details>
           <details class="mp-row-edit"><summary>Цены площадок</summary>
             <?php foreach (marketplaces_all() as $code=>$m): $pair=$manualPrices[$code] ?? $snapshots[$code]['items'][$p['sku']] ?? []; ?>
             <form method="post" action="<?= h($editHref) ?>" data-product-editor><?= csrf_field() ?><input type="hidden" name="source" value="<?= h($code) ?>">
@@ -410,7 +440,8 @@ if (a_require_post()) {
     $d['compat'][] = ['model_id' => (int)$c['model_id'], 'year_from' => (int)($c['year_from'] ?? 0) ?: null, 'year_to' => (int)($c['year_to'] ?? 0) ?: null,
       'bodies' => implode(', ', (array)($c['bodies'] ?? [])), 'engines' => trim((string)($c['engines'] ?? '')), 'note' => trim((string)($c['note'] ?? ''))];
   }
-  if ($act === 'publish' || $act === 'unpublish') $d['published'] = $act === 'publish' ? 1 : 0;
+  if ($act === 'publish' && !$d['published']) $act='unpublish';
+  if ($act === 'unpublish') $d['published']=0;
 
   $errors = product_validate($id, $d);
   if (!$errors || ($act === 'save' && !isset($errors['sku']) && ($id || !isset($errors['name'])))) {

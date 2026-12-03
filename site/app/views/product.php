@@ -16,8 +16,11 @@ meta('og_title', $p['name']);
 if ($ph0) meta('og_image', site_url(img_og($ph0)));
 meta('body_class', 'page-product');
 
-$attrs = []; $buyAttrs = [];
+$attrs = []; $buyAttrs = []; $seenCustoms=false;
 foreach (attributes_all() as $a) if (isset($p['attrs'][$a['code']])) {
+  $key=norm_code($a['name']);
+  if (str_starts_with($key,'дата') && (str_contains($key,'сертификат') || str_contains($key,'декларац'))) continue;
+  if(in_array($key,['кодтнвэд','тнвэд'],true)){if($seenCustoms)continue; $seenCustoms=true;}
   $attrs[] = [attr_name($a), attr_value($a, $p['attrs'][$a['code']])];
   if (!empty($a['in_buy'])) $buyAttrs[] = [attr_name($a), attr_value($a, $p['attrs'][$a['code']])];
 }
@@ -86,7 +89,7 @@ jsonld($ld);
     <aside class="pp-buy panel" aria-label="Покупка">
       <div class="buy-price">
         <span class="buy-l">Стоимость</span>
-        <?php if ((!empty($p['mp_prices']) || !empty($p['site_offer']))): include __DIR__.'/_mp_prices.php'; elseif ($p['price_from']): ?><b class="buy-sum"><?= h(fmt_price($p['price_from'])) ?></b>
+        <?php if ((!empty($p['price_from']) || !empty($p['site_offer']))): include __DIR__.'/_mp_prices.php'; elseif ($p['price_from']): ?><b class="buy-sum"><?= h(fmt_price($p['price_from'])) ?></b>
         <?php else: ?><b class="buy-sum buy-sum-ask"><?= $hasMp ? 'На маркетплейсе' : 'По запросу' ?></b><?php endif; ?>
       </div>
 
@@ -102,7 +105,7 @@ jsonld($ld);
         <?php if (!isset($p['delivery']) || $p['delivery']): ?>
         <li><span class="bf-ic"><?= icon('truck') ?></span><span><b>Доставка по России</b><a href="<?= h($deliveryUrl) ?>">Условия доставки<?= icon('chevron-r') ?></a></span></li>
         <?php endif; ?>
-        <li class="bf-<?= $stockCls ?>"><span class="bf-ic"><?= icon($p['stock'] === 'in' ? 'check-circle' : 'clock') ?></span><span><b><?= h(stock_label($p['stock'])) ?></b><small><?= $p['stock'] === 'in' ? 'Отправим или отложим для самовывоза' : 'Уточним наличие и срок за пару минут' ?></small></span></li>
+        <li class="bf-<?= $stockCls ?>"><span class="bf-ic"><?= icon($p['stock'] === 'in' ? 'check-circle' : 'clock') ?></span><span><b><?= h(($stock=$p['stock_text'] ?? '')!=='' ? (ctype_digit((string)$stock) ? 'В наличии: '.$stock.' шт.' : 'Наличие: '.$stock) : stock_label($p['stock'])) ?></b><small><?= $p['stock'] === 'in' ? 'Отправим или отложим для самовывоза' : 'Уточним наличие и срок за пару минут' ?></small></span></li>
       </ul>
 
       <div class="buy-btns">

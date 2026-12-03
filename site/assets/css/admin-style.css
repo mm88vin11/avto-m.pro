@@ -595,3 +595,13 @@ html[data-theme="dark"] .a-theme .th-moon { display: none; }
 }
 .a-mp img{box-sizing:border-box;background:#fff;border-radius:3px;padding:1px}
 .a-mp img[src*="ymarket.svg"]{background:#242424}
+.a-prow .row-pricing{min-width:0;width:100%}
+.row-pricing form.median-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,90px),1fr));align-items:end;gap:8px}
+.median-row output{display:block;line-height:2;font-variant-numeric:tabular-nums}
+.row-destinations{display:flex;flex-wrap:wrap;gap:6px;max-width:160px}
+.a-filters{flex-wrap:wrap}
+.a-prow [hidden]{display:none!important}
+.a-plist .a-prow:has(.median-row){display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.a-prow .row-pricing{grid-column:4/-1}
+.a-prow .median-row label{max-width:none;min-width:0}
+@media(max-width:850px){.a-plist .a-prow:has(.median-row){grid-template-columns:auto auto minmax(0,1fr)}.a-prow:has(.median-row) .a-drag{display:none}.a-prow:has(.median-row) .row-pricing{grid-column:1/-1}.a-prow:has(.median-row) .row-destinations{grid-column:2/4}}

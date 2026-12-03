@@ -14,6 +14,26 @@ if ($sub !== '' && ctype_digit($sub)) {
       if ($_POST['status'] !== $l['status']) { q('UPDATE leads SET status = ?, updated_at = ? WHERE id = ?', [$_POST['status'], now(), $id]); q_ins('lead_events', ['lead_id' => $id, 'at' => now(), 'user_name' => $u['name'], 'text' => 'Статус: ' . $statuses[$_POST['status']]]); }
       flash('Статус обновлён.');
     }
+    if ($act === 'reply') {
+      $message=trim((string)($_POST['reply'] ?? ''));
+      $token=(string)($_POST['reply_token'] ?? '');
+      if (!filter_var($l['email'], FILTER_VALIDATE_EMAIL) || $message==='' || mb_strlen($message)>8000) {
+        flash('Проверьте адрес клиента и текст письма.','err');
+      } elseif (!$token || !isset($_SESSION['reply_tokens'][$id][$token])) {
+        flash('Форма уже отправлена. Проверьте историю заявки.','err');
+      } else {
+        unset($_SESSION['reply_tokens'][$id][$token]);
+        $error=mail_send($l['email'],'AVTO-M · Ответ на заявку №'.$id,nl2br(h($message)),$message);
+        if ($error) {
+          $_SESSION['reply_retry'][$id]=$message;
+          flash('Не удалось отправить письмо: '.h($error),'err');
+        } else {
+          unset($_SESSION['reply_retry'][$id]);
+          q_ins('lead_events',['lead_id'=>$id,'at'=>now(),'user_name'=>$u['name'],'text'=>'Ответ на '.$l['email'].PHP_EOL.$message]);
+          flash('Ответ отправлен клиенту.');
+        }
+      }
+    }
     if ($act === 'note' && trim($_POST['note'] ?? '') !== '') { q_ins('lead_events', ['lead_id' => $id, 'at' => now(), 'user_name' => $u['name'], 'text' => mb_substr(trim($_POST['note']), 0, 2000)]); flash('Заметка добавлена.'); }
     if ($act === 'resend') { $e = lead_notify($id); q('UPDATE leads SET mail_status = ? WHERE id = ?', [$e ? 'Ошибка: ' . mb_substr($e, 0, 200) : 'Отправлено ' . date('d.m H:i'), $id]); flash($e ? 'Письмо не ушло: ' . h($e) : 'Письмо отправлено повторно.', $e ? 'err' : 'ok'); }
     if ($act === 'delete' && is_owner()) { q('DELETE FROM leads WHERE id = ?', [$id]); flash('Заявка удалена.'); redirect('/admin/leads'); }
@@ -42,6 +62,14 @@ if ($sub !== '' && ctype_digit($sub)) {
           <?php foreach ($items as $it): $m = $it['match'] ?? null; ?><tr><td><b><?= h($it['sku']) ?></b></td><td><a href="/admin/products/<?= (int)$it['id'] ?>"><?= h($it['name']) ?></a></td><td><?= (int)$it['qty'] ?></td><td><?= $m === 'yes' ? '<span class="a-pill a-pill-ok">подходит</span>' : ($m === 'check' ? '<span class="a-pill a-pill-warn">уточнить</span>' : ($m === 'no' ? '<span class="a-pill a-pill-err">не подходит</span>' : '—')) ?></td></tr><?php endforeach; ?>
         </tbody></table><?php endif; ?>
       </section>
+      <?php if (filter_var($l['email'],FILTER_VALIDATE_EMAIL)):
+        $replyToken=bin2hex(random_bytes(16));
+        $_SESSION['reply_tokens'][$id]=array_slice($_SESSION['reply_tokens'][$id] ?? [],-3,null,true)+[$replyToken=>true]; ?>
+      <form class="a-card" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="reply"><input type="hidden" name="reply_token" value="<?= h($replyToken) ?>">
+        <h2>Ответить клиенту</h2><p><?= h(mail_conf()['from']) ?> → <?= h($l['email']) ?></p>
+        <label>Сообщение<textarea name="reply" required rows="5" maxlength="8000" style="width:100%;box-sizing:border-box"><?= h($_SESSION['reply_retry'][$id] ?? '') ?></textarea></label>
+        <button class="a-btn a-btn-primary" type="submit">Отправить ответ</button>
+      </form><?php endif; ?>
       <section class="a-card">
         <h2>История</h2>
         <form class="a-note" method="post"><?= csrf_field() ?><input type="hidden" name="action" value="note"><textarea name="note" rows="2" placeholder="Заметка: о чём договорились, когда перезвонить" aria-label="Заметка"></textarea><button class="a-btn a-btn-soft" type="submit">Добавить</button></form>

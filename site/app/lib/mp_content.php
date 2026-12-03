@@ -17,7 +17,7 @@ function mp_wb_content($token) {
       if (!empty($a['name']) && $values) $attrs[$a['name']] = implode(', ', $values);
     }
     foreach ($c['photos'] ?? [] as $p) $photos[] = $p['big'] ?? $p['c516x688'] ?? '';
-    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : ''];
+    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? ''];
   }
 }
 
@@ -55,12 +55,21 @@ function mp_ozon_content($cfg, $site, &$warnings) {
         $description = $r['result']['description'] ?? '';
       }
       $photos = array_merge((array)($c['primary_image'] ?? []), (array)($c['images'] ?? []));
-      yield [$sku, $description, $attrs, $photos, $c['name'] ?? '', '', !empty($c['sku']) ? 'https://www.ozon.ru/product/' . (int)$c['sku'] . '/' : ''];
+      yield [$sku, $description, $attrs, $photos, $c['name'] ?? '', '', !empty($c['sku']) ? 'https://www.ozon.ru/product/' . (int)$c['sku'] . '/' : '', $attrs['Бренд'] ?? ''];
     }
   }
 }
 
-function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $description, $attrs, $urls) {
+function mp_assign_brand($id,$brand) {
+  $brand=trim($brand);
+  if (!$brand || mb_strlen($brand)>100 || q_val('SELECT brand_id FROM products WHERE id=?',[$id])) return;
+  $slug=slugify($brand);
+  if (!$slug) return;
+  q('INSERT OR IGNORE INTO brands(slug,name) VALUES (?,?)',[$slug,$brand]);
+  q('UPDATE products SET brand_id=(SELECT id FROM brands WHERE slug=?) WHERE id=? AND brand_id IS NULL',[$slug,$id]);
+}
+
+function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $description, $attrs, $urls, $brand='') {
   $urls = array_values(array_unique(array_filter($urls, 'mp_photo_url_ok')));
   $title = mp_card_text($title);
   if (!$id && !mp_is_auto_part($title, $category)) return ['excluded'];
@@ -80,6 +89,7 @@ function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $descriptio
         $changes[] = 'created';
       }
       if (draft_info('product', $id)) { $db->rollBack(); return []; }
+      mp_assign_brand($id,$brand);
       if ($link) {
         $code = $source === 'WB' ? 'wb' : 'ozon';
         $mp = q_val('SELECT id FROM marketplaces WHERE code=?',[$code]);
@@ -161,13 +171,13 @@ function mp_import_content() {
     foreach ($sources as $source=>$cards) {
       $stats=['excluded'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0];
       try {
-        foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link]) {
+        foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand]) {
           $sku = trim((string)$sku);
           $id = (int)q_val('SELECT id FROM products WHERE sku=?',[$sku]);
           if (!$id && q_val('SELECT 1 FROM mp_excluded_skus WHERE sku=?',[$sku])) continue;
           if ($id) $stats['matched']++;
           try {
-            $changes=mp_fill_card($id,$sku,$title,$category,$source,$link,$desc,$attrs,$urls);
+            $changes=mp_fill_card($id,$sku,$title,$category,$source,$link,$desc,$attrs,$urls,$brand);
             if ($changes && !in_array($changes[0], ['incomplete','excluded'], true)) $stats['changed']++;
             foreach ($changes as $field) $stats[$field]++;
           } catch (Throwable $e) { $report['errors'][]=$source.' · '.$sku.': '.$e->getMessage(); }

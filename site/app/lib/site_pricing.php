@@ -52,9 +52,16 @@ function mp_effective_price($snapshots,$sku,$source,array $manual): ?float {
 }
 
 function mp_site_offer($snapshots,$sku,$rule,$manual): ?array {
-  if (!is_array($rule)) return null;
-  $base = mp_effective_price($snapshots,$sku,$rule['source'],$manual);
-  if ($base === null) return null;
-  $percent = (float)$rule['percent'];
-  return ['base'=>$base,'current'=>max(0.01,round($base*(1-$percent/100),2)), 'discount'=>$percent,'source'=>$rule['source']];
+  if ($rule === false) return null;
+  $prices = [];
+  foreach (array_unique(array_merge(array_keys($snapshots),array_keys($manual))) as $source) {
+    $value = mp_effective_price($snapshots,$sku,$source,$manual);
+    if ($value > 0) $prices[] = $value;
+  }
+  if (!$prices) return null;
+  sort($prices,SORT_NUMERIC);
+  $n=count($prices);
+  $base=($prices[intdiv($n-1,2)] + $prices[intdiv($n,2)])/2;
+  $percent=(float)($rule['percent'] ?? 0);
+  return ['raw'=>$base,'base'=>(int)ceil($base),'current'=>(int)ceil(round($base*(1-$percent/100),8)), 'discount'=>$percent,'source'=>'median'];
 }
