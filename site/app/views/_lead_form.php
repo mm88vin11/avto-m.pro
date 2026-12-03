@@ -59,7 +59,12 @@ $commentLabel = $commentLabel ?? 'Комментарий';
   </div>
   <div class="field field-check">
     <label class="check"><input type="checkbox" name="consent" value="1" required><span class="check-box" aria-hidden="true"><?= icon('check') ?></span>
-      <span>Даю <a href="/legal/consent" target="_blank">согласие на обработку персональных данных</a> и принимаю <a href="/legal/privacy" target="_blank">политику</a></span></label>
+      <span>Даю <a href="/legal/consent" target="_blank">согласие на обработку персональных данных</a></span></label>
+    <p class="field-err" hidden></p>
+  </div>
+  <div class="field field-check">
+    <label class="check"><input type="checkbox" name="privacy" value="1" required><span class="check-box" aria-hidden="true"><?= icon('check') ?></span>
+      <span>Принимаю <a href="/legal/privacy" target="_blank">политику конфиденциальности</a></span></label>
     <p class="field-err" hidden></p>
   </div>
   <button class="btn btn-primary btn-lg btn-block" type="submit"><span><?= h($btn) ?></span></button>

@@ -29,7 +29,7 @@ function a_head($title, $active = '') {
   $u = admin_user();
   ?><!doctype html>
 <html lang="ru" data-base="<?= h(BASE) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title><?= h($title) ?> · Админка AVTO-M</title>
-<meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script></head>
+<meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script><script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
 <?php require APP_DIR . '/views/_icons.php'; ?>
 <?php if ($u && ($nt = setting_raw('admin_notice'))) { q('DELETE FROM settings WHERE key = ?', ['admin_notice']); flash((string)$nt); } ?>

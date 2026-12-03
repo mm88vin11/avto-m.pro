@@ -195,7 +195,7 @@
       if (e.key === 'Escape') hide();
     });
     d.addEventListener('click', function (e) { if (!form.contains(e.target)) hide(); });
-    input.addEventListener('focus', function () { if (box.innerHTML && input.value.trim().length > 1) box.hidden = false; });
+    input.addEventListener('focus', function () { if (box.querySelector('.sg-item,.sg-empty') && input.value.trim().length > 1) box.hidden = false; });
   });
 
   /* ---------- подбор по автомобилю ---------- */
@@ -347,6 +347,7 @@
       var ok = true;
       if (!form.elements.name.value.trim()) { setErr(form, 'name', 'Как к вам обращаться?'); ok = false; }
       if (form.elements.phone.value.replace(/\D/g, '').length !== 11) { setErr(form, 'phone', 'Проверьте номер: нужно 10 цифр после +7.'); ok = false; }
+      if (!form.elements.privacy.checked) { setErr(form, 'privacy', 'Подтвердите принятие политики конфиденциальности.'); ok = false; }
       if (!form.elements.consent.checked) { setErr(form, 'consent', 'Нужно согласие на обработку персональных данных.'); ok = false; }
       if (form.elements.company && !form.elements.company.value.trim()) { setErr(form, 'company', 'Укажите компанию или сервис.'); ok = false; }
       if (form.elements.kind.value === 'support' && form.elements.comment && !form.elements.comment.value.trim()) { setErr(form, 'comment', 'Опишите, что случилось, — так поможем быстрее.'); ok = false; }
@@ -776,14 +777,10 @@
     items.forEach(function (det) {
       $('summary', det).addEventListener('click', function (e) {
         e.preventDefault();
-        var opening = !det.open, sum = this, top0 = sum.getBoundingClientRect().top, t0 = performance.now();
-        if (opening) items.forEach(function (o) { if (o !== det && o.open) animate(o, false); });
-        animate(det, opening);
-        (function keep() {
-          var dy = sum.getBoundingClientRect().top - top0;
-          if (Math.abs(dy) > .5) window.scrollBy(0, dy);
-          if (performance.now() - t0 < 420) requestAnimationFrame(keep);
-        })();
+        if (det.dataset.animating) return;
+        det.dataset.animating = '1';
+        animate(det, !det.open);
+        setTimeout(function () { delete det.dataset.animating; }, reduce ? 0 : 360);
       });
     });
   });
@@ -867,29 +864,4 @@
     show(0, true);
     slider.classList.add('is-ready');
   })();
-})();
-
-/* 30.11: своя полоса прокрутки на компьютере — тонкая синяя, видна при прокрутке и наведении, ползунок тянется мышью,
-   щелчок по дорожке прокручивает к этому месту. Телефоны и «меньше движения» — обычная прокрутка браузера */
-(function () {
-  var mq = window.matchMedia('(hover: hover) and (pointer: fine)');
-  if (!mq.matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  var d = document, html = d.documentElement, bar = d.createElement('div'), th = d.createElement('i'), t = 0, raf = 0, drag = null;
-  bar.className = 'sbar'; bar.setAttribute('aria-hidden', 'true'); bar.appendChild(th); d.body.appendChild(bar); html.classList.add('sb-on');
-  function max() { return Math.max(0, html.scrollHeight - innerHeight); }
-  function paint() {
-    raf = 0; var H = bar.clientHeight, m = max(); if (!m) { bar.style.display = 'none'; return; } bar.style.display = '';
-    var h = Math.max(40, H * innerHeight / html.scrollHeight), y = (H - h) * (scrollY / m);
-    th.style.height = h + 'px'; th.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
-  }
-  function show() { bar.classList.add('on'); clearTimeout(t); t = setTimeout(function () { if (!drag) bar.classList.remove('on'); }, 1100); }
-  addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(paint); show(); }, { passive: true });
-  addEventListener('resize', function () { if (!raf) raf = requestAnimationFrame(paint); }, { passive: true });
-  if ('ResizeObserver' in window) new ResizeObserver(function () { if (!raf) raf = requestAnimationFrame(paint); }).observe(d.body);
-  th.addEventListener('pointerdown', function (e) { e.preventDefault(); drag = { y: e.clientY, s: scrollY }; th.setPointerCapture(e.pointerId); bar.classList.add('drag'); });
-  th.addEventListener('pointermove', function (e) { if (!drag) return; var H = bar.clientHeight - th.offsetHeight; scrollTo(0, drag.s + (e.clientY - drag.y) / Math.max(1, H) * max()); });
-  function up() { drag = null; bar.classList.remove('drag'); show(); }
-  th.addEventListener('pointerup', up); th.addEventListener('pointercancel', up);
-  bar.addEventListener('pointerdown', function (e) { if (e.target === th) return; var r = bar.getBoundingClientRect(); scrollTo({ top: (e.clientY - r.top) / r.height * max() - innerHeight / 2, behavior: 'smooth' }); });
-  paint();
 })();

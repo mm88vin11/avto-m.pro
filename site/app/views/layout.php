@@ -56,7 +56,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <?php foreach (array_merge([org_jsonld(), ['@context' => 'https://schema.org', '@type' => 'WebSite', 'url' => site_url('/'), 'name' => 'AVTO-M', 'inLanguage' => 'ru', 'potentialAction' => ['@type' => 'SearchAction', 'target' => site_url('/search?q={q}'), 'query-input' => 'required name=q']]], $M['jsonld'] ?? []) as $ld): ?>
 <script type="application/ld+json"><?= json_encode($ld, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
 <?php endforeach; ?>
-</head>
+<script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
 <body class="<?= h($M['body_class'] ?? '') ?>" data-metrika="<?= h($s['metrika_id']) ?>">
 <?php require __DIR__ . '/_icons.php'; ?>
 <a class="skip" href="#main">Перейти к содержимому</a>
@@ -151,7 +151,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       </div>
       <div class="studio-credit">
         <img src="/assets/img/baza-studio.webp" alt="" width="44" height="44" loading="lazy">
-        <div><p>Сайт создан креативной студией разработки <strong>База Digital</strong></p><p>Соберём сайт, который объясняет ценность вашего продукта, принимает заявки и помогает продавать.</p></div>
+        <div><p>Сайт создан креативной студией разработки <strong>База Digital</strong></p><p>Собираем сайты, CRM и ботов в одну систему, чтобы вы быстрее отвечали клиентам, закрывали больше сделок и зарабатывали больше.</p></div>
         <a class="btn studio-link" href="https://bazadigital.ru/" target="_blank" rel="noopener">Хочу такой сайт <?= icon('arrow') ?></a>
       </div>
       <div class="ft-bottom">
@@ -193,7 +193,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       <p class="drawer-h">Каталог</p>
       <div class="drawer-cats">
         <?php foreach ($cats as $c): $ph = photo_row($c['photo_id']); ?>
-          <a class="drawer-cat" href="/catalog/<?= h($c['slug']) ?>"><span class="drawer-cat-img"><?php if ($ph): ?><img src="<?= h(img_url($ph, 400)) ?>" alt="" loading="lazy" decoding="async"><?php endif; ?></span><span class="drawer-cat-t"><?= h($c['name']) ?><small><?= (int)$c['cnt'] ?> <?= plural($c['cnt'], 'товар', 'товара', 'товаров') ?></small></span></a>
+          <a class="drawer-cat" href="/catalog/<?= h($c['slug']) ?>"><span class="drawer-cat-img"><img src="<?= h($c['image']) ?>" alt="" loading="lazy" decoding="async"></span><span class="drawer-cat-t"><?= h($c['name']) ?><small><?= (int)$c['cnt'] ?> <?= plural($c['cnt'], 'товар', 'товара', 'товаров') ?></small></span></a>
         <?php endforeach; ?>
       </div>
       <a class="drawer-wide" href="/catalog"><?= icon('catalog') ?><span>Весь каталог</span><?= icon('chevron-r') ?></a>

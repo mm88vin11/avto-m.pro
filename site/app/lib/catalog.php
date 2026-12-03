@@ -14,7 +14,7 @@ function categories_all($onlyPublished = true) {
 }
 /** Категории для витрины: опубликованные и с товарами */
 function categories_visible() { return array_filter(catalog_groups(), fn($c) => $c['cnt'] > 0); }
-function category_by_slug($slug) { foreach (catalog_groups() as $group) if ($group['slug']===$slug) return $group; return q_one('SELECT * FROM categories WHERE slug = ? AND published = 1', [$slug]); }
+function category_by_slug($slug) { foreach (catalog_groups() as $group) if ($group['slug']===$slug) return $group; $legacy = q_one('SELECT name FROM categories WHERE slug = ? AND published = 1', [$slug]); return $legacy ? catalog_groups()[catalog_group_code($legacy['name'])] : null; }
 
 function brands_all($onlyPublished = true) {
   static $b = [];

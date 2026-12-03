@@ -79,7 +79,7 @@ function mp_logo($marketplace) {
   $custom = !empty($marketplace['logo_id']) ? photo_row($marketplace['logo_id']) : null;
   if ($custom) return img_url($custom,400);
   $code = $marketplace['code'];
-  return $code==='wb' ? '/assets/img/marketplaces/wb.svg' : '';
+  return in_array($code,['wb','ozon','avito','ymarket'],true) ? '/assets/img/marketplaces/'.$code.'.svg' : '';
 }
 
 function marketplace_shop_url_ok($url,$code) {

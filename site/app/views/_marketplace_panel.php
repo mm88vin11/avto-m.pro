@@ -1,15 +1,20 @@
 <?php
-$shops = marketplace_shop_links();
+$links = array_column(marketplace_shop_links(), 'url', 'code');
+$shops = [];
+foreach (marketplaces_all(true) as $code => $store) {
+  $shops[] = ['code'=>$code, 'name'=>$store['name'], 'logo'=>mp_logo($store), 'url'=>$links[$code] ?? ''];
+}
 if (!$shops) return;
 ?>
 <section class="seller-hub" aria-labelledby="marketplace-heading">
   <div class="sec-h"><h2 id="marketplace-heading">Мы на маркетплейсах</h2></div>
   <div class="seller-grid">
   <?php foreach ($shops as $shop): ?>
-    <a class="seller-tile" data-marketplace="<?= h($shop['code']) ?>" href="<?= h($shop['url']) ?>" target="_blank" rel="noopener">
+    <?php $tag = $shop['url'] ? 'a' : 'div'; ?>
+    <<?= $tag ?> class="seller-tile" data-marketplace="<?= h($shop['code']) ?>" <?php if ($shop['url']): ?>href="<?= h($shop['url']) ?>" target="_blank" rel="noopener"<?php endif; ?>>
       <?php if ($shop['logo']): ?><img src="<?= h($shop['logo']) ?>" alt="" width="44" height="44" loading="lazy"><?php endif; ?>
-      <span><?= h($shop['name']) ?></span><?= icon('arrow') ?>
-    </a>
+      <span><?= h($shop['name']) ?></span><?= $shop['url'] ? icon('arrow') : '' ?>
+    </<?= $tag ?>>
   <?php endforeach; ?>
   </div>
 </section>

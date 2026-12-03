@@ -54,6 +54,7 @@ function lead_create(array $in) {
   if ($name === '') $errors['name'] = 'Как к вам обращаться?';
   if (!$phone) $errors['phone'] = 'Проверьте номер: нужно 10 цифр после +7.';
   if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) $errors['email'] = 'Проверьте адрес почты.';
+  if (empty($in['privacy'])) $errors['privacy'] = 'Подтвердите принятие политики конфиденциальности.';
   if (empty($in['consent'])) $errors['consent'] = 'Нужно согласие на обработку персональных данных.';
   if ($kind === 'partner' && $company === '') $errors['company'] = 'Укажите компанию или сервис.';
   if ($kind === 'support' && $comment === '') $errors['comment'] = 'Опишите, что случилось, — так поможем быстрее.';
