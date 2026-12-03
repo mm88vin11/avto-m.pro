@@ -63,7 +63,7 @@ function mp_wb_prices($token, &$errors) {
     }
   }
   $display = count(array_filter($result,fn($p)=>$p['kind']==='display'));
-  if ($display<count($ids)) $errors[]='WB: цена витрины подтверждена для '.$display.' из '.count($ids).' карточек. Остальные цены продавца доступны в админке.';
+  if ($display<count($ids)) $errors[]='WB: цена витрины подтверждена для '.$display.' из '.count($ids).' карточек. Для остальных карточек доступна цена продавца.';
   if ($publicCards>=2 && count($storeIds)===1 && reset($storeIds)===$publicCards) {
     setting_save('wb_discovered_shop','https://www.wildberries.ru/seller/'.array_key_first($storeIds));
   }

@@ -28,7 +28,7 @@ function catalog_groups() {
   foreach ($labels as $key=>[$name,$slug,$intro]) {
     $groups[$key] = ['id'=>$key,'name'=>$name,'slug'=>$slug,'intro'=>$intro,'description'=>'',
       'h1'=>$name,'photo_id'=>null,'cover_id'=>null,'seo_title'=>null,'seo_desc'=>null,'cnt'=>0,'updated_at'=>null,
-      'image'=>$key==='other' ? '/assets/img/ui/gear.webp' : '/assets/img/category/'.$key.'.webp'];
+      'image'=>$key==='other' ? '/assets/img/ui/gear.webp' : asset('img/category/'.$key.'.webp')];
   }
   foreach (categories_all() as $cat) {
     $key = catalog_group_code($cat['name']);

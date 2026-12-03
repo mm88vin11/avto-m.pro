@@ -1,37 +1,56 @@
-document.querySelectorAll('.recent,.chips-nav,.drawer-body,.suggest,.a-side').forEach(function (rail) {
-  var vertical = rail.matches('.drawer-body,.suggest,.a-side');
+document.querySelectorAll('.recent').forEach(function (rail) {
   var nav = document.createElement('div');
   nav.className = 'rail-controls';
-  var inside = rail.matches('.suggest,.a-side');
-  if (inside) rail.prepend(nav);
-  else rail.before(nav);
+  rail.before(nav);
   function button(label, glyph, direction) {
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('aria-label', label);
     btn.textContent = glyph;
     btn.onclick = function () {
-      var distance = (vertical ? rail.clientHeight : rail.clientWidth) * .8 * direction;
-      rail.scrollBy({top:vertical ? distance : 0,left:vertical ? 0 : distance,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+      var distance = rail.clientWidth * .8 * direction;
+      rail.scrollBy({left:distance,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
     };
     nav.appendChild(btn);
     return btn;
   }
-  var prev = button(vertical ? 'Прокрутить вверх' : 'Прокрутить влево', vertical ? '↑' : '←', -1);
-  var next = button(vertical ? 'Прокрутить вниз' : 'Прокрутить вправо', vertical ? '↓' : '→', 1);
+  var prev = button('Прокрутить влево', '←', -1);
+  var next = button('Прокрутить вправо', '→', 1);
   function update() {
-    if (inside && nav.parentNode !== rail) rail.prepend(nav);
-    var size = vertical ? rail.clientHeight : rail.clientWidth;
-    var limit = (vertical ? rail.scrollHeight : rail.scrollWidth) - size;
-    var pos = vertical ? rail.scrollTop : rail.scrollLeft;
-    var overflow = limit - (inside && !nav.hidden ? nav.offsetHeight : 0);
-    nav.hidden = !size || overflow < 2;
+    var size = rail.clientWidth;
+    var limit = rail.scrollWidth - size;
+    var pos = rail.scrollLeft;
+    nav.hidden = !size || limit < 2;
     prev.disabled = pos < 1;
     next.disabled = pos >= limit - 1;
-    rail.classList.toggle('rail-fade', !vertical && !next.disabled && !nav.hidden);
+    rail.classList.toggle('rail-fade', !next.disabled && !nav.hidden);
   }
   rail.addEventListener('scroll',update,{passive:true});
   if (window.ResizeObserver) new ResizeObserver(update).observe(rail);
-  if (inside) new MutationObserver(update).observe(rail,{childList:true});
   update();
 });
+
+/* 30.11: своя полоса прокрутки на компьютере — тонкая синяя, видна при прокрутке и наведении, ползунок тянется мышью,
+   щелчок по дорожке прокручивает к этому месту. Телефоны и «меньше движения» — обычная прокрутка браузера */
+(function () {
+  var mq = window.matchMedia('(hover: hover) and (pointer: fine)');
+  if (!mq.matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var d = document, html = d.documentElement, bar = d.createElement('div'), th = d.createElement('i'), t = 0, raf = 0, drag = null;
+  bar.className = 'sbar'; bar.setAttribute('aria-hidden', 'true'); bar.appendChild(th); d.body.appendChild(bar); html.classList.add('sb-on');
+  function max() { return Math.max(0, html.scrollHeight - innerHeight); }
+  function paint() {
+    raf = 0; var H = bar.clientHeight, m = max(); if (!m) { bar.style.display = 'none'; return; } bar.style.display = '';
+    var h = Math.max(40, H * innerHeight / html.scrollHeight), y = (H - h) * (scrollY / m);
+    th.style.height = h + 'px'; th.style.transform = 'translate3d(0,' + y.toFixed(1) + 'px,0)';
+  }
+  function show() { bar.classList.add('on'); clearTimeout(t); t = setTimeout(function () { if (!drag) bar.classList.remove('on'); }, 1100); }
+  addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(paint); show(); }, { passive: true });
+  addEventListener('resize', function () { if (!raf) raf = requestAnimationFrame(paint); }, { passive: true });
+  if ('ResizeObserver' in window) new ResizeObserver(function () { if (!raf) raf = requestAnimationFrame(paint); }).observe(d.body);
+  th.addEventListener('pointerdown', function (e) { e.preventDefault(); drag = { y: e.clientY, s: scrollY }; th.setPointerCapture(e.pointerId); bar.classList.add('drag'); });
+  th.addEventListener('pointermove', function (e) { if (!drag) return; var H = bar.clientHeight - th.offsetHeight; scrollTo(0, drag.s + (e.clientY - drag.y) / Math.max(1, H) * max()); });
+  function up() { drag = null; bar.classList.remove('drag'); show(); }
+  th.addEventListener('pointerup', up); th.addEventListener('pointercancel', up);
+  bar.addEventListener('pointerdown', function (e) { if (e.target === th) return; var r = bar.getBoundingClientRect(); scrollTo({ top: (e.clientY - r.top) / r.height * max() - innerHeight / 2, behavior: 'smooth' }); });
+  paint();
+})();

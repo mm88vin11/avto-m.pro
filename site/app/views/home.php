@@ -256,7 +256,8 @@ endswitch; endforeach; ?>
   </div>
 </section>
 
-<section class="wrap band" data-recent hidden aria-labelledby="recent-title">
-  <div class="sec-h"><h2 id="recent-title">Вы смотрели</h2></div>
+<section class="wrap band" data-recent aria-labelledby="recent-title">
+  <div class="sec-h"><h2 id="recent-title">Вы недавно смотрели</h2></div>
+  <p class="form-note" data-recent-empty>Здесь появятся товары, которые вы открывали. <a href="/catalog">Перейти в каталог</a></p>
   <div class="recent" data-recent-list></div>
 </section>

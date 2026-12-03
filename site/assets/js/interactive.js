@@ -367,6 +367,7 @@
   // «Вы смотрели»: запоминаем товар на его странице, показываем на главной и в карточке
   var KEY = 'avtom-recent', list = [];
   try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (x) {}
+  if (!Array.isArray(list)) list = [];
   var pp = $('[data-pp]');
   if (pp && pp.getAttribute('data-name')) {
     var cur = { id: +pp.getAttribute('data-pp'), n: pp.getAttribute('data-name'), sku: pp.getAttribute('data-sku'), u: location.pathname, img: pp.getAttribute('data-img') };
@@ -376,9 +377,11 @@
   var box = $('[data-recent]');
   if (box) {
     var curId = pp ? +pp.getAttribute('data-pp') : 0, items = list.filter(function (x) { return x.id !== curId; }).slice(0, 8);
-    if (items.length >= 2) {
+    if (items.length) {
       $('[data-recent-list]', box).innerHTML = items.map(function (x) { return '<a class="rc" href="' + esc(x.u) + '">' + (x.img ? '<img src="' + esc(x.img) + '" alt="" loading="lazy" width="64" height="64">' : '<span class="rc-ph"></span>') + '<span><b>' + esc(x.n) + '</b><small>' + esc(x.sku) + '</small></span></a>'; }).join('');
       box.hidden = false;
+      var empty = box.querySelector('[data-recent-empty]');
+      if (empty) empty.hidden = true;
     }
   }
 })();

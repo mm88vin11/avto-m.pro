@@ -7,7 +7,8 @@ function is_https() { return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !==
 function site_url($path = '') { if (str_starts_with($path, 'https://') && mp_photo_url_ok($path)) return $path; return rtrim(cfg('site_url'), '/') . $path; }
 function asset($path) {
   $f = WEB_DIR . '/assets/' . $path;
-  $v = is_file($f) ? substr(md5((string)filemtime($f)), 0, 8) : APP_VERSION;
+  static $versions = [];
+  $v = $versions[$path] ??= is_file($f) ? substr(hash_file('sha256', $f), 0, 12) : APP_VERSION;
   return '/assets/' . $path . '?v=' . $v; // подпапку добавит base_filter()
 }
 function json_out($data, $code = 200) {
