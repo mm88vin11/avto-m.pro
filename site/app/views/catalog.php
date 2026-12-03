@@ -41,7 +41,6 @@ foreach ($f['a'] as $code => $rg) { $a = attribute_by_code($code); $q = $_GET; u
 $viewUrl = fn($v) => $base . qs_without(['view','page'], $v === 'grid' ? [] : ['view' => $v]);
 ?>
 <div class="wrap" id="catalog-root" data-catalog>
-  <?php partial('marketplace_panel'); ?>
   <?= breadcrumbs($crumbs) ?>
   <?php $cover = $cat && !empty($cat['cover_id']) ? photo_row($cat['cover_id']) : null; $art = !$cover && $cat && !empty($cat['photo_id']) ? photo_row($cat['photo_id']) : null; ?>
   <div class="cat-head<?= $cover || $art ? ' has-pic' : '' ?>">
@@ -55,11 +54,6 @@ $viewUrl = fn($v) => $base . qs_without(['view','page'], $v === 'grid' ? [] : ['
   <nav class="chips-nav" aria-label="Категории">
     <a class="chip is-on" href="/catalog" aria-current="page">Все товары</a>
     <?php foreach ($cats as $c): ?><a class="chip" href="/catalog/<?= h($c['slug']) ?><?= h(qs_without(['brand', 'a', 'page'])) ?>"><?= h($c['name']) ?> <small><?= (int)$c['cnt'] ?></small></a><?php endforeach; ?>
-  </nav>
-  <?php elseif ($cat): ?>
-  <nav class="chips-nav" aria-label="Категории">
-    <a class="chip" href="/catalog<?= h(qs_without(['brand', 'a', 'page'])) ?>">Все товары</a>
-    <?php foreach (categories_visible() as $c): ?><a class="chip<?= $c['id'] == $cat['id'] ? ' is-on' : '' ?>" href="/catalog/<?= h($c['slug']) ?><?= h(qs_without(['brand', 'a', 'page'])) ?>"<?= $c['id'] == $cat['id'] ? ' aria-current="page"' : '' ?>><?= h($c['name']) ?> <small><?= (int)$c['cnt'] ?></small></a><?php endforeach; ?>
   </nav>
   <?php endif; ?>
 
