@@ -65,6 +65,8 @@ function products_all($includeHidden = false) {
     $entry['mp_prices'] = [];
     foreach ($savedPrices as $code => $snapshot) {
       $pair = $snapshot['items'][$entry['sku']] ?? null;
+      if ($code==='wb' && !empty($pair['listing_id']) && preg_match('~/catalog/(\d+)(?:/|$)~',parse_url($entry['links'][$code] ?? '',PHP_URL_PATH) ?? '',$wbId)
+          && (int)$wbId[1] !== (int)$pair['listing_id']) continue;
       if ($pair && ($pair['kind'] ?? '')==='display' && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
     }
     $manualPrices = $manualMarketPrices[$entry['id']] ?? [];

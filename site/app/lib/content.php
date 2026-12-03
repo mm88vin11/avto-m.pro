@@ -38,7 +38,7 @@ function site_defaults() {
     'ogrnip' => '322508100258555',
     'legal_address' => '',
     'privacy_email' => '',
-    'notify_emails' => 'arsapel@yandex.ru',
+    'notify_emails' => 'info@avto-m.pro',
     'metrika_id' => '',
     'yandex_verification' => '',
     'wb_store_url' => '',

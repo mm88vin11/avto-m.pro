@@ -17,11 +17,12 @@ if (a_require_post()) {
       redirect('/admin/products/mp#stores');
     }
     $shopUrls=setting_raw('shop_urls') ?: [];
+    $storeCodes = array_column(marketplaces_all(),'code','id');
     foreach ((array)($_POST['store'] ?? []) as $sid=>$store) {
       if (!isset($store['shop_url'])) continue;
       $url=trim($store['shop_url']);
-      if ($url!=='' && (!filter_var($url,FILTER_VALIDATE_URL) || parse_url($url,PHP_URL_SCHEME)!=='https')) {
-        flash('Ссылка на магазин должна начинаться с https://','err'); redirect('/admin/products/mp#stores');
+      if ($url!=='' && !marketplace_shop_url_ok($url,$storeCodes[(int)$sid] ?? '')) {
+        flash('Укажите прямую HTTPS-ссылку на магазин продавца, а не на товар или поиск.','err'); redirect('/admin/products/mp#stores');
       }
       $shopUrls[(int)$sid]=$url;
     }
@@ -71,12 +72,28 @@ if (a_require_post()) {
 }
 $last = setting_raw('mp_api_last');
 $mask = fn($v) => $v === '' ? '' : '••••••';
+$priceStatus = [];
+$publishedSku = array_fill_keys(array_column(q_all('SELECT sku FROM products WHERE published=1'),'sku'),true);
+foreach (setting_raw('mp_display_prices') ?: [] as $code=>$snapshot) {
+  $prices = array_intersect_key($snapshot['items'] ?? [],$publishedSku);
+  $priceStatus[$code] = ['at'=>(int)($snapshot['at'] ?? 0),'display'=>count(array_filter($prices,fn($x)=>($x['kind'] ?? '')==='display')),'count'=>count($prices)];
+}
 $labels = ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'price_from' => 'стоимость', 'stock' => 'наличие'];
 a_head('Маркетплейсы', '/products');
 ?>
 <div class="a-page-head"><div><a class="a-back" href="/admin/products"><?= a_icon('arrow-left') ?>Товары</a><h1>Маркетплейсы</h1>
   <p class="a-muted">Подгрузка ссылок, цен и наличия с Ozon и Wildberries по API и кнопки площадок на сайте. Товары связываются по артикулу: артикул на сайте = артикул продавца на маркетплейсе.</p></div>
   <div class="a-head-btns"><a class="a-btn a-btn-ghost" href="#stores"><?= a_icon('bag') ?><span>Кнопки площадок</span></a></div></div>
+
+<?php if ($priceStatus): ?>
+<section class="a-card">
+  <h2>Проверка цен площадок</h2>
+  <?php foreach ($priceStatus as $code=>$st): ?>
+    <p><b><?= h(marketplaces_all()[$code]['name'] ?? $code) ?></b> · <?= $st['display'] ?> цен витрины, <?= $st['count']-$st['display'] ?> цен продавца. Получено <?= h(date('d.m H:i',$st['at'])) ?>.</p>
+  <?php endforeach; ?>
+  <p class="a-hint">Цены продавца остаются в админке. Публичная цена зависит от региона, а личные скидки видны в аккаунте покупателя.</p>
+</section>
+<?php endif; ?>
 
 <?php if ($report): ?>
 <section class="a-card<?= $report['errors'] ? ' a-warn' : '' ?>">

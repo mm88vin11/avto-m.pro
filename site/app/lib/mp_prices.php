@@ -20,40 +20,62 @@ function mp_wb_prices($token, &$errors) {
       $ids[(int)$item['nmID']] = $sku;
       foreach ($item['sizes'] ?? [] as $size) {
         $p = mp_price_pair($size['discountedPrice'] ?? $size['price'] ?? 0, $size['price'] ?? 0, 'seller');
-        if ($p && (!isset($result[$sku]) || $p['current'] < $result[$sku]['current'])) $result[$sku] = $p;
+        if ($p && (!isset($result[$sku]) || $p['current'] < $result[$sku]['current'])) $result[$sku] = $p+['listing_id'=>(int)$item['nmID']];
       }
     }
     if (count($items)<1000) break;
   }
-  // Публичная витрина возвращает суммы в копейках, с учётом региона.
-  try {
-    foreach (array_chunk(array_keys($ids),60) as $chunk) {
-      $url = 'https://card.wb.ru/cards/v4/detail?' . http_build_query(['appType'=>1,'curr'=>'rub','dest'=>cfg('wb_price_dest') ?: '-1257786','nm'=>implode(';',$chunk)]);
-      $data = mp_http('GET',$url,[],null,8);
-      $items = $data['products'] ?? $data['data']['products'] ?? null;
-      if (!is_array($items) || !$items) throw new RuntimeException('пустой ответ');
-      foreach ($items as $item) {
-        $sku = $ids[(int)$item['id']] ?? null;
-        if (!$sku) continue;
-        $best = null;
-        foreach ($item['sizes'] ?? [] as $size) {
-          $price=$size['price'] ?? [];
-          $p=mp_price_pair(($price['product'] ?? 0)/100, ($price['basic'] ?? 0)/100,'display');
-          if ($p && (!$best || $p['current']<$best['current'])) $best=$p;
-        }
-        if ($best) $result[$sku]=$best;
-      }
+  // Витрина возвращает цены в копейках. Часть карточек может отсутствовать в этом регионе.
+  $hosts = cfg('wb_public_price_api') ? [cfg('wb_public_price_api')] : [
+    'https://card.wb.ru/cards/v4/detail',
+    'https://www.wildberries.ru/__internal/u-card/cards/v4/detail',
+  ];
+  $publicEndpoint = null;
+  $storeIds = [];
+  $publicCards = 0;
+  foreach (array_chunk(array_keys($ids),60) as $chunk) {
+    $query = http_build_query(['appType'=>1,'curr'=>'rub','dest'=>cfg('wb_price_dest') ?: '-1257786','nm'=>implode(';',$chunk)]);
+    $items = null;
+    foreach ($publicEndpoint ? [$publicEndpoint] : $hosts as $endpoint) {
+      try {
+        $data = mp_http('GET',$endpoint.'?'.$query,[],null,7);
+        $items = $data['products'] ?? $data['data']['products'] ?? null;
+        if (!is_array($items)) continue;
+        $publicEndpoint = $endpoint;
+        break;
+      } catch (Throwable $e) { /* Another storefront URL can still answer. */ }
     }
-  } catch (Throwable $e) { $errors[]='WB: цена витрины недоступна. Цена продавца сохранена для расчётов в админке.'; }
+    if ($items === null && $publicEndpoint === null) break;
+    foreach ($items ?? [] as $item) {
+      $sku = $ids[(int)($item['id'] ?? 0)] ?? null;
+      if (!$sku) continue;
+      $publicCards++;
+      $supplier = (int)($item['supplierId'] ?? 0);
+      if ($supplier>0) $storeIds[$supplier]=($storeIds[$supplier] ?? 0)+1;
+      $best = null;
+      foreach ($item['sizes'] ?? [] as $size) {
+        $price = $size['price'] ?? [];
+        $p = mp_price_pair(($price['product'] ?? 0)/100,($price['basic'] ?? 0)/100,'display');
+        if ($p && (!$best || $p['current']<$best['current'])) $best=$p;
+      }
+      if ($best) $result[$sku]=$best+['listing_id'=>(int)$item['id']];
+    }
+  }
+  $display = count(array_filter($result,fn($p)=>$p['kind']==='display'));
+  if ($display<count($ids)) $errors[]='WB: цена витрины подтверждена для '.$display.' из '.count($ids).' карточек. Остальные цены продавца доступны в админке.';
+  if ($publicCards>=2 && count($storeIds)===1 && reset($storeIds)===$publicCards) {
+    setting_save('wb_discovered_shop','https://www.wildberries.ru/seller/'.array_key_first($storeIds));
+  }
   return $result;
 }
 
 function mp_ozon_prices($cfg) {
   $base=cfg('ozon_api') ?: 'https://api-seller.ozon.ru';
   $headers=['Client-Id: '.$cfg['ozon_client_id'],'Api-Key: '.$cfg['ozon_api_key']];
-  $result=[]; $cursor='';
+  $result=[]; $cursor=''; $seen=[];
   do {
     $data=mp_http('POST',$base.'/v5/product/info/prices',$headers,['cursor'=>$cursor,'filter'=>['visibility'=>'ALL'],'limit'=>1000]);
+    $data = $data['result'] ?? $data;
     foreach ($data['items'] ?? [] as $item) {
       $price=$item['price'] ?? [];
       if (($price['currency_code'] ?? 'RUB') !== 'RUB') continue;
@@ -63,7 +85,8 @@ function mp_ozon_prices($cfg) {
       if ($p) $result[$item['offer_id']]=$p;
     }
     $next=(string)($data['cursor'] ?? '');
-    if ($cursor===$next || count($data['items'] ?? [])<1000) break;
+    if ($next==='' || isset($seen[$next]) || empty($data['items'])) break;
+    $seen[$next]=true;
     $cursor=$next;
   } while ($cursor!=='');
   return $result;

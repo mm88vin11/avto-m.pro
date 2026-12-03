@@ -82,12 +82,21 @@ function mp_logo($marketplace) {
   return $code==='wb' ? '/assets/img/marketplaces/wb.svg' : '';
 }
 
+function marketplace_shop_url_ok($url,$code) {
+  if (!mp_link_ok($url,$code) || !filter_var($url,FILTER_VALIDATE_URL)) return false;
+  if (!in_array($code,['wb','ozon','avito','ymarket'],true)) return true;
+  $path = trim(parse_url($url,PHP_URL_PATH) ?? '','/');
+  if ($path==='') return false;
+  return !preg_match('~(?:^|/)(?:catalog/\d+|product(?:/|--)|card/|t/|d/|cc/|search(?:/|$))|_\d{6,}/?$~i',$path);
+}
+
 function marketplace_shop_links() {
   $urls = setting_raw('shop_urls') ?: [];
   $shops = [];
   foreach (marketplaces_all(true) as $code=>$store) {
     $url = trim((string)($urls[$store['id']] ?? site($code.'_store_url')));
-    if ($url==='' || !mp_link_ok($url,$code)) continue;
+    if ($url==='' && $code==='wb') $url=(string)setting_raw('wb_discovered_shop');
+    if (!marketplace_shop_url_ok($url,$code)) continue;
     $shops[] = ['code'=>$code,'name'=>$store['name'],'url'=>$url,'logo'=>mp_logo($store)];
   }
   return $shops;
