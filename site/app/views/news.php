@@ -8,6 +8,7 @@ if ($item) {
   meta('og_type', 'article');
   $ph = $item['photo_id'] ? photo_row($item['photo_id']) : null;
   if ($ph) meta('og_image', site_url(img_og($ph)));
+  elseif ($item['slug']==='svetlaya-i-temnaya-tema') meta('og_image',site_url('/assets/img/news/themes.webp'));
   jsonld(['@context' => 'https://schema.org', '@type' => 'NewsArticle', 'headline' => $item['title'], 'datePublished' => date('c', strtotime($item['published_at'])),
     'dateModified' => date('c', strtotime($item['updated_at'] ?: $item['published_at'])), 'publisher' => ['@type' => 'Organization', 'name' => 'AVTO-M'], 'url' => site_url('/novosti/' . $item['slug'])]);
   $more = q_all('SELECT * FROM news WHERE published = 1 AND id != ? AND published_at <= ? ORDER BY published_at DESC LIMIT 3', [$item['id'], now()]);
@@ -20,7 +21,7 @@ if ($item) {
         <h1><?= h($item['title']) ?></h1>
         <?php if ($item['lead']): ?><p class="lead"><?= h($item['lead']) ?></p><?php endif; ?>
       </header>
-      <?php if ($ph): ?><figure class="news-art-pic"><?= picture($ph, $item['title'], '(max-width: 900px) 100vw, 860px', true) ?></figure><?php endif; ?>
+      <?php if ($ph): ?><figure class="news-art-pic"><?= picture($ph, $item['title'], '(max-width: 900px) 100vw, 860px', true) ?></figure><?php elseif ($item['slug']==='svetlaya-i-temnaya-tema'): ?><figure class="news-art-pic"><img src="/assets/img/news/themes.webp" alt="" width="1000" height="562" fetchpriority="high"></figure><?php endif; ?>
       <div class="panel news-art-body"><div class="prose"><?= md($item['body']) ?></div></div>
     </article>
     <?php if ($more): ?>

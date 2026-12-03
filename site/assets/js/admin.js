@@ -196,7 +196,7 @@
   // перетаскивание строк (сохранение порядка на сервере) и локальное (внутри формы)
   function sortable(list, onDone) {
     var drag = null;
-    list.addEventListener('dragstart', function (e) { drag = e.target.closest('li, [data-rep-row], .a-ph'); if (!drag || drag.parentNode !== list) { drag = null; return; } drag.classList.add('is-dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', ''); } catch (x) {} });
+    list.addEventListener('dragstart', function (e) { drag = e.target.closest('li, [data-rep-row], .a-ph'); if (!drag || drag.parentNode !== list || (list.hasAttribute('data-product-rows') && document.querySelectorAll('[data-product-rows]').length > 1)) { drag = null; return; } drag.classList.add('is-dragging'); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', ''); } catch (x) {} });
     list.addEventListener('dragover', function (e) {
       if (!drag) return; e.preventDefault();
       var over = e.target.closest('li, [data-rep-row], .a-ph'); if (!over || over === drag || over.parentNode !== list) return;
@@ -385,11 +385,95 @@ document.addEventListener('click', function (e) {
     if (link && (link.matches('[data-product-nav]') || (link.origin === location.origin && link.pathname === productsPath)) && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) indicator.hidden=false;
   });
   document.addEventListener('submit',event => {
-    if (location.pathname.endsWith('/admin/products') && event.target.matches('.a-filters, .bulk-product-tools, .row-pricing form')) indicator.hidden=false;
+    if (location.pathname.endsWith('/admin/products') && event.target.matches('.a-filters, .bulk-product-tools')) indicator.hidden=false;
   });
   const selectPage = document.querySelector('[data-select-page]');
   if (selectPage) selectPage.addEventListener('change',() => {
     document.querySelectorAll('input[form="bulk-remove"]').forEach(input => {input.checked=selectPage.checked;});
   });
   window.addEventListener('pageshow',() => {indicator.hidden=true;});
+})();
+
+(() => {
+  const list = document.querySelector('[data-product-rows]');
+  const continuation = document.querySelector('[data-product-continuation]');
+  if (!list || !continuation) return;
+  const next = () => continuation.querySelector('[data-product-next]');
+  const status = continuation.querySelector('[data-product-load-status]');
+  let loading = false;
+  const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) load();
+  }, {rootMargin:'320px'}) : null;
+  if (next()) observer?.observe(continuation);
+
+  async function load() {
+    const link = next();
+    if (!link || loading) return;
+    loading = true;
+    link.setAttribute('aria-busy','true');
+    status.textContent = 'Загружаем следующие товары…';
+    try {
+      const response = await fetch(link.href, {credentials:'same-origin'});
+      if (!response.ok) throw Error();
+      const page = new DOMParser().parseFromString(await response.text(),'text/html');
+      const rows = page.querySelector('[data-product-rows]');
+      if (!rows) throw Error();
+      for (const row of Array.from(rows.children)) {
+        if (list.querySelector('[data-id="'+row.dataset.id+'"]')) continue;
+        const checkbox = row.querySelector('input[form="bulk-remove"]');
+        if (checkbox) checkbox.checked = Boolean(document.querySelector('[data-select-page]')?.checked);
+        list.append(row);
+      }
+      list.querySelectorAll('.a-drag').forEach(handle => { handle.hidden=true; });
+      list.querySelectorAll('[draggable]').forEach(row => row.removeAttribute('draggable'));
+      continuation.querySelector('[data-product-progress]').textContent = page.querySelector('[data-product-progress]').textContent;
+      const more = page.querySelector('[data-product-next]');
+      if (more) link.setAttribute('href',more.getAttribute('href')); else {link.remove(); observer?.disconnect();}
+      status.textContent = '';
+    } catch (error) {
+      observer?.disconnect();
+      status.textContent = 'Не удалось загрузить. Нажмите «Загрузить ещё», чтобы повторить.';
+    } finally { loading=false; link.removeAttribute('aria-busy'); }
+  }
+  continuation.addEventListener('click',event => {
+    if (!event.target.closest('[data-product-next]') || event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    load();
+  });
+
+  const bulk=document.getElementById('bulk-remove');
+  bulk?.addEventListener('formdata',event => {
+    const ids=event.formData.getAll('ids[]');
+    event.formData.delete('ids[]');
+    event.formData.set('selected_ids',ids.join(','));
+  });
+
+  list.addEventListener('submit',async event => {
+    const form=event.target.closest('[data-product-editor]');
+    if (!form) return;
+    event.preventDefault();
+    if (form.getAttribute('aria-busy')==='true') return;
+    const row=form.closest('.a-prow'), feedback=row.querySelector('[data-row-edit-status]');
+    const body=new FormData(form);
+    const button=event.submitter;
+    if (button?.name) body.set(button.name,button.value);
+    form.setAttribute('aria-busy','true');
+    if (button) button.disabled=true;
+    feedback.textContent = 'Сохраняем…';
+    feedback.classList.remove('a-err');
+    try {
+      const response=await fetch(form.action,{method:'POST',body,headers:{'X-Product-Edit':'1'}});
+      const result=await response.json();
+      feedback.textContent=result.message;
+      if (!result.ok) {feedback.classList.add('a-err');return;}
+      if (result.product) {
+        const stamp=row.querySelector('input[name=stamp]');
+        if (stamp) stamp.value=result.product.updated_at;
+        row.querySelector('[data-price-preview]').textContent=result.preview;
+      }
+    } catch (error) {
+      feedback.textContent='Не удалось сохранить. Обновите страницу и повторите.';
+      feedback.classList.add('a-err');
+    } finally {form.removeAttribute('aria-busy');if(button)button.disabled=false;}
+  });
 })();

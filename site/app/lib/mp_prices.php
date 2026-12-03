@@ -44,7 +44,7 @@ function mp_wb_prices($token, &$errors) {
         if ($best) $result[$sku]=$best;
       }
     }
-  } catch (Throwable $e) { $errors[]='WB: цена витрины недоступна, показана цена продавца.'; }
+  } catch (Throwable $e) { $errors[]='WB: цена витрины недоступна. Цена продавца сохранена для расчётов в админке.'; }
   return $result;
 }
 

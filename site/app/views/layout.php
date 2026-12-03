@@ -151,8 +151,8 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       </div>
       <div class="studio-credit">
         <img src="/assets/img/baza-studio.webp" alt="" width="44" height="44" loading="lazy">
-        <div><p>Сайт разработала креативная студия <strong>Baza Digital</strong></p><p>Сайт, который приводит клиентов. Соберём такой и для вашего бизнеса.</p></div>
-        <a class="btn btn-white" href="https://bazadigital.ru/" target="_blank" rel="noopener">Обсудить свой сайт <?= icon('arrow') ?></a>
+        <div><p>Сайт создан креативной студией разработки <strong>База Digital</strong></p><p>Соберём сайт, который объясняет ценность вашего продукта, принимает заявки и помогает продавать.</p></div>
+        <a class="btn studio-link" href="https://bazadigital.ru/" target="_blank" rel="noopener">Хочу такой сайт <?= icon('arrow') ?></a>
       </div>
       <div class="ft-bottom">
         <p>© <?= date('Y') ?> AVTO-M · <?= h($s['org_name']) ?> · ИНН <?= h($s['inn']) ?> · ОГРНИП <?= h($s['ogrnip']) ?>. Информация на сайте не является публичной офертой. Wildberries и Ozon — товарные знаки их правообладателей.</p>

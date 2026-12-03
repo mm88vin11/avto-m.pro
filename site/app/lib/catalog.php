@@ -65,7 +65,7 @@ function products_all($includeHidden = false) {
     $entry['mp_prices'] = [];
     foreach ($savedPrices as $code => $snapshot) {
       $pair = $snapshot['items'][$entry['sku']] ?? null;
-      if ($pair && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
+      if ($pair && ($pair['kind'] ?? '')==='display' && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
     }
     $manualPrices = $manualMarketPrices[$entry['id']] ?? [];
     foreach ($manualPrices as $code=>$pair) {
@@ -81,6 +81,10 @@ function products_all($includeHidden = false) {
     $mode=$priceSettings['price'] ?? '';
     if (isset($entry['mp_prices'][$mode])) $entry['price_from']=$entry['mp_prices'][$mode]['current'];
     elseif ($mode==='min' && $entry['mp_prices']) $entry['price_from']=min(array_column($entry['mp_prices'],'current'));
+    elseif ($mode && ($entry['links']['wb'] ?? $entry['links']['ozon'] ?? null)) {
+      // A synced seller price is not the price a buyer sees on the marketplace.
+      $entry['price_from']=null;
+    }
   }
   unset($entry);
   foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort") as $p) {

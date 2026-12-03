@@ -79,7 +79,18 @@ function mp_logo($marketplace) {
   $custom = !empty($marketplace['logo_id']) ? photo_row($marketplace['logo_id']) : null;
   if ($custom) return img_url($custom,400);
   $code = $marketplace['code'];
-  return in_array($code,['wb','ozon','avito','ymarket'],true) ? '/assets/img/marketplaces/'.$code.'.svg' : '';
+  return $code==='wb' ? '/assets/img/marketplaces/wb.svg' : '';
+}
+
+function marketplace_shop_links() {
+  $urls = setting_raw('shop_urls') ?: [];
+  $shops = [];
+  foreach (marketplaces_all(true) as $code=>$store) {
+    $url = trim((string)($urls[$store['id']] ?? site($code.'_store_url')));
+    if ($url==='' || !mp_link_ok($url,$code)) continue;
+    $shops[] = ['code'=>$code,'name'=>$store['name'],'url'=>$url,'logo'=>mp_logo($store)];
+  }
+  return $shops;
 }
 
 function mp_button($m, $cls = '', $short = false) {

@@ -87,14 +87,14 @@ jsonld($ld);
       <div class="buy-price">
         <span class="buy-l">Стоимость</span>
         <?php if ((!empty($p['mp_prices']) || !empty($p['site_offer']))): include __DIR__.'/_mp_prices.php'; elseif ($p['price_from']): ?><b class="buy-sum"><?= h(fmt_price($p['price_from'])) ?></b>
-        <?php else: ?><b class="buy-sum buy-sum-ask">по запросу</b><?php endif; ?>
+        <?php else: ?><b class="buy-sum buy-sum-ask"><?= $hasMp ? 'На маркетплейсе' : 'По запросу' ?></b><?php endif; ?>
       </div>
 
       <?php if ($hasMp): ?>
       <div class="buy-mp">
         <p class="buy-h">Купить на маркетплейсе</p>
         <div class="mp-grid"><?= mp_buttons($p, 'btn-lg') ?></div>
-        <p class="buy-note"><?= icon('info') ?>Откроется карточка этой детали. Оплата и доставка — по правилам площадки.</p>
+        <p class="buy-note"><?= icon('info') ?>Цена при покупке, оплата и доставка указаны в карточке на площадке.</p>
       </div>
       <?php endif; ?>
 

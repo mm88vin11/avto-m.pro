@@ -45,7 +45,7 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
     <?php if (!empty($blkOn['advantages'])): ?>
     <section class="sb-adv" aria-labelledby="sb-adv-t">
       <h2 class="sb-h" id="sb-adv-t">Преимущества</h2>
-      <ul><?php foreach ($c['advantages']['items'] as $a): ?><li><span class="sb-adv-ic"><?= icon3d($a['icon'] ?? 'check', 44) ?></span><span><b><?= h($a['title']) ?></b><small><?= h($a['text']) ?></small></span></li><?php endforeach; ?></ul>
+      <ul><?php foreach ($c['advantages']['items'] as $a): ?><li><span class="sb-adv-ic"><?= icon3d($a['icon'] ?? 'check', 44) ?></span><span><b><?= h(str_contains($a['title'],'Stellox') ? 'Дилер Stellox' : $a['title']) ?></b><small><?= h($a['text']) ?></small></span></li><?php endforeach; ?></ul>
     </section>
     <?php endif; ?>
     <section class="sb-help" aria-labelledby="sb-help-t">

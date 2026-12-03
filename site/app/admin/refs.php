@@ -73,11 +73,15 @@ if ($kind === 'categories') {
     <?php
     a_foot(); return;
   }
-  $rows = categories_all(false);
+  $children = [];
+  foreach (categories_all(false) as $category) $children[catalog_group_code($category['name'])][]=$category;
   a_head('Категории', '/categories');
   ?>
-  <div class="a-page-head"><div><h1>Категории</h1><p class="a-muted">Порядок здесь = порядок в меню и на главной.</p></div><div class="a-head-btns"><a class="a-btn a-btn-primary" href="/admin/categories/new"><?= a_icon('plus') ?>Добавить</a></div></div>
-  <div class="a-card a-card-flush"><ul class="a-plist" data-sortable="categories">
+  <div class="a-page-head"><div><h1>Категории</h1><p class="a-muted">Раскройте раздел, чтобы изменить его подкатегории.</p></div><div class="a-head-btns"><a class="a-btn a-btn-primary" href="/admin/categories/new"><?= a_icon('plus') ?>Добавить подкатегорию</a></div></div>
+  <?php foreach (catalog_groups() as $code=>$group): $rows=$children[$code] ?? []; if (!$rows) continue; ?>
+  <details class="a-card a-card-flush category-admin-group">
+    <summary><img src="<?= h($group['image']) ?>" alt="" width="42" height="42" loading="lazy"><b><?= h($group['name']) ?></b><span><?= (int)$group['cnt'] ?> товаров · <?= count($rows) ?> подкатегорий</span></summary>
+    <ul class="a-plist">
     <?php foreach ($rows as $c): $ph = photo_row($c['photo_id']); ?>
       <li class="a-prow" data-id="<?= (int)$c['id'] ?>"><span class="a-drag" aria-hidden="true"><?= a_icon('dots') ?></span>
         <a class="a-prow-img" href="/admin/categories/<?= (int)$c['id'] ?>"><?= $ph ? '<img src="' . h(img_url($ph, 400)) . '" alt="">' : a_icon('catalog') ?></a>
@@ -86,7 +90,8 @@ if ($kind === 'categories') {
         <a class="a-btn a-btn-ghost a-btn-sm" href="/admin/products/new?cat=<?= (int)$c['id'] ?>"><?= a_icon('plus') ?><span>Товар</span></a>
       </li>
     <?php endforeach; ?>
-  </ul></div>
+  </ul></details>
+  <?php endforeach; ?>
   <?php
   a_foot(); return;
 }

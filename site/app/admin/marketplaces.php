@@ -147,7 +147,7 @@ a_head('Маркетплейсы', '/products');
 </form>
 <form class="a-card" id="stores" method="post" data-dirty-guard>
   <?= csrf_field() ?>
-  <h2>Кнопки площадок</h2>
+  <h2>Кнопки площадок</h2><p class="a-hint">На главной отображаются площадки с прямой ссылкой на ваш магазин.</p>
   <p class="a-step-hint">Какие кнопки «Купить на …» показывать в карточках товаров. Цвет кнопки — ваш, текст на ней сам станет тёмным или белым, чтобы читался. Логотип — квадратная картинка (PNG с прозрачным фоном или JPG). Выключенная площадка пропадает с сайта, ссылки товаров на неё сохраняются. «Домены» — с каких адресов принимать ссылки (пусто — любые https).</p>
   <div class="a-stores">
     <div class="a-store a-store-h"><span>Логотип</span><span>Название и домены</span><span>Цвет</span><span>Порядок</span><span>Показывать</span><span></span></div>
@@ -157,7 +157,7 @@ a_head('Маркетплейсы', '/products');
       <div class="a-store-main">
         <input name="store[<?= (int)$m['id'] ?>][name]" value="<?= h($m['name']) ?>" aria-label="Название" required maxlength="40">
         <input name="store[<?= (int)$m['id'] ?>][domains]" value="<?= h($m['domains']) ?>" aria-label="Домены" placeholder="market.yandex.ru">
-        <input name="store[<?= (int)$m['id'] ?>][shop_url]" type="url" aria-label="Ссылка на магазин" placeholder="https://… — магазин продавца" value="<?= h((setting_raw('shop_urls') ?: [])[$m['id']] ?? '') ?>">
+        <input name="store[<?= (int)$m['id'] ?>][shop_url]" type="url" aria-label="Ссылка на магазин" placeholder="Прямая ссылка на магазин продавца" value="<?= h((setting_raw('shop_urls') ?: [])[$m['id']] ?? '') ?>">
         <small class="a-muted">Ссылок у товаров: <?= $cnt ?><?= $m['builtin'] ? ' · встроенная' : '' ?></small>
       </div>
       <label class="a-store-color"><input type="color" name="store[<?= (int)$m['id'] ?>][color]" value="<?= h($m['color']) ?>" aria-label="Цвет кнопки"><span class="btn btn-mp a-store-prev" style="--mp:<?= h($m['color']) ?>;--mp-ink:<?= h(mp_ink($m['color'])) ?>"><?= h($m['name']) ?></span></label>
