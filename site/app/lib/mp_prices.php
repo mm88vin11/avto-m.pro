@@ -39,8 +39,9 @@ function mp_wb_prices($token, &$errors) {
     foreach ($publicEndpoint ? [$publicEndpoint] : $hosts as $endpoint) {
       try {
         $data = mp_http('GET',$endpoint.'?'.$query,[],null,7);
-        $items = $data['products'] ?? $data['data']['products'] ?? null;
-        if (!is_array($items)) continue;
+        $candidate = $data['products'] ?? $data['data']['products'] ?? null;
+        if (!is_array($candidate)) continue;
+        $items = $candidate;
         $publicEndpoint = $endpoint;
         break;
       } catch (Throwable $e) { /* Another storefront URL can still answer. */ }
@@ -73,7 +74,7 @@ function mp_ozon_prices($cfg) {
   $base=cfg('ozon_api') ?: 'https://api-seller.ozon.ru';
   $headers=['Client-Id: '.$cfg['ozon_client_id'],'Api-Key: '.$cfg['ozon_api_key']];
   $result=[]; $cursor=''; $seen=[];
-  do {
+  for ($page=0; $page<50; $page++) {
     $data=mp_http('POST',$base.'/v5/product/info/prices',$headers,['cursor'=>$cursor,'filter'=>['visibility'=>'ALL'],'limit'=>1000]);
     $data = $data['result'] ?? $data;
     foreach ($data['items'] ?? [] as $item) {
@@ -88,7 +89,7 @@ function mp_ozon_prices($cfg) {
     if ($next==='' || isset($seen[$next]) || empty($data['items'])) break;
     $seen[$next]=true;
     $cursor=$next;
-  } while ($cursor!=='');
+  }
   return $result;
 }
 
