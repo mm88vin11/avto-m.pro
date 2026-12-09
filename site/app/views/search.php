@@ -1,13 +1,17 @@
 <?php
-$qs = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 80));
+$qs = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 160));
 $all = products_all();
 [$ids, $used, $kind] = $qs !== '' ? search_resolve($qs) : [[], '', 'exact'];
-$items = array_values(array_intersect_key($all, array_flip($ids)));
-if ($qs !== '') search_log($qs, count($items));
+$items = array_values(array_filter(array_map(fn($id)=>$all[$id] ?? null,$ids)));
+$n = count($items);
+$pageSize = 20;
+$page = max(1, min((int)ceil($n / $pageSize), (int)($_GET['page'] ?? 1)));
+$offset = ($page - 1) * $pageSize;
+$catalogPage = fn(int $number) => '/search?' . http_build_query(['q' => $qs] + ($number > 1 ? ['page' => $number] : []));
+if ($qs !== '' && $page === 1) search_log($qs, $n);
 meta('title', ($qs !== '' ? 'Поиск: ' . $qs : 'Поиск') . ' | AVTO-M');
 meta('robots', 'noindex, follow');
 meta('canonical', '/search');
-$n = count($items);
 ?>
 <div class="wrap">
   <?= breadcrumbs([['Поиск', null]]) ?>
@@ -21,7 +25,9 @@ $n = count($items);
     <button class="btn btn-primary btn-lg" type="submit"><?= icon('search') ?>Найти</button>
   </form>
   <?php if ($items): ?>
-    <div class="grid"><?php foreach ($items as $p) partial('card', ['p' => $p]); ?></div>
+    <?php partial('catalog_cards', compact('items', 'n', 'pageSize', 'page', 'offset', 'catalogPage') + [
+      'f' => ['view' => 'grid'], 'cardsOnly' => false, 'navLabel' => 'Страницы результатов поиска',
+    ]); ?>
   <?php else: ?>
     <div class="empty panel">
       <?= empty_art('search', 'search') ?>

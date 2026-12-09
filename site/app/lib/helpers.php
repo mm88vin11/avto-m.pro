@@ -113,7 +113,7 @@ function plural($n, $one, $few, $many) {
 /** Число из поля формы: «1 000», «1 000» (неразрывный пробел), «0,6» → «1000», «0.6» */
 function num_clean($v) { return str_replace(',', '.', preg_replace('~[\s\x{00A0}\x{202F}\x{2009}]+~u', '', (string)$v)); }
 function fmt_num($n) { return rtrim(rtrim(number_format((float)$n, 1, ',', ' '), '0'), ','); }
-function fmt_price($n) { return number_format((float)$n, (float)$n == (int)$n ? 0 : 2, ',', ' ') . ' ₽'; }
+function fmt_price($n) { return number_format(ceil((float)$n), 0, ',', ' ') . ' ₽'; }
 function phone_href($p) { $d = preg_replace('~\D~', '', (string)$p); if (strlen($d) == 11 && $d[0] == '8') $d = '7' . substr($d, 1); return 'tel:+' . $d; }
 function ru_date($dt, $time = true) {
   if (!$dt) return '';
@@ -179,6 +179,47 @@ function md_plain($text, $len = 160) {
 /** Ссылка на сертификат: только реестр Росаккредитации (pub.fsa.gov.ru) или другой адрес по https */
 /** Номер сертификата без случайных пробелов вокруг точек, дефисов и косой черты */
 function cert_clean($s) { $s = trim(preg_replace('~\s+~u', ' ', (string)$s)); return preg_replace('~\s*([./-])\s*~u', '$1', $s); }
+function cert_registry_url(string $url): string {
+  $parts = parse_url(trim($url));
+  if (!$parts || strtolower($parts['scheme'] ?? '') !== 'https' ||
+    strtolower($parts['host'] ?? '') !== 'pub.fsa.gov.ru' || isset($parts['user']) || isset($parts['port'])) return '';
+  $path = $parts['path'] ?? '';
+  if (!preg_match('~^/(rss/certificate|rds/declaration)/view/([1-9][0-9]*)(?:/[a-z0-9_-]+)*/?$~iD',$path,$match)) return '';
+  return 'https://pub.fsa.gov.ru/'.strtolower($match[1]).'/view/'.$match[2].'/baseInfo';
+}
+function cert_registry_document(string $url): bool { return cert_registry_url($url) !== ''; }
+
+function product_certificate_url(array $product): string {
+  $direct = cert_registry_url($product['cert_url'] ?? '');
+  $number = cert_number_key($product['cert_no'] ?? '');
+  if ($direct!=='' || $number==='') return $direct;
+  static $known;
+  if ($known===null) {
+    $known=[];
+    foreach (q_all("SELECT DISTINCT cert_no,cert_url FROM products WHERE trim(coalesce(cert_url,''))<>''") as $row) {
+      $key=cert_number_key($row['cert_no']);
+      $url=cert_registry_url($row['cert_url']);
+      if ($key!=='' && $url!=='') $known[$key][$url]=true;
+    }
+  }
+  return count($known[$number] ?? [])===1 ? array_key_first($known[$number]) : '';
+}
+function cert_number_key($value): string {
+  return norm_code(strtr(mb_strtoupper(cert_clean($value)),['С'=>'C','А'=>'A','В'=>'B','Н'=>'H','Е'=>'E','К'=>'K','М'=>'M','О'=>'O','Р'=>'P','Т'=>'T','Х'=>'X']));
+}
+function product_oem_field(array $product): string {
+  if (!empty($product['oem'])) return $product['oem'];
+  $values=[];
+  foreach (attributes_all() as $at) {
+    if (preg_match('~(?:[oо][eеэ][mм]|оригинальн.*номер|номер.*оригинал)~iu',$at['name']) && !empty($product['attrs'][$at['code']])) {
+      $values=array_merge($values,list_split($product['attrs'][$at['code']]));
+    }
+  }
+  if (!$values && preg_match_all('~(?:^|[\r\n;])\s*(?:[oо][eеэ][mм](?:[ -]?номер)?|оригинальн\p{L}* номер)\s*[:=]\s*([a-zа-я0-9, /.-]{3,100})~imu',$product['description'] ?? '',$m)) {
+    foreach ($m[1] as $entry) $values=array_merge($values,list_split($entry));
+  }
+  return implode(', ',array_unique($values));
+}
 function cert_url_ok($url) {
   if ($url === '') return true;
   $p = parse_url($url);
@@ -216,3 +257,17 @@ function mp_tagged($url) {
 }
 
 function log_err($msg) { error_log('[avtom] ' . $msg); }
+
+
+function contact_map_coordinates(array $site): ?array {
+  $lat=trim((string)($site['map_latitude'] ?? ''));
+  $lon=trim((string)($site['map_longitude'] ?? ''));
+  if ($lat!=='' || $lon!=='') {
+    if (is_numeric($lat) && is_numeric($lon) && abs((float)$lat)<=90 && abs((float)$lon)<=180) return [(float)$lat,(float)$lon];
+    return null;
+  }
+  $address=search_norm((string)($site['address'] ?? ''));
+  $mapAddress=search_norm((string)($site['map_query'] ?? ''));
+  $building='~балашиха.*граничная(?: улица)?(?: д| дом)? 36(?: помещение 4)?$~uD';
+  return preg_match($building,$address) && ($mapAddress==='' || preg_match($building,$mapAddress)) ? [55.7440001,37.9827828] : null;
+}

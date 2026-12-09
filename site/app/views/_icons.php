@@ -1,6 +1,7 @@
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <!-- Иконки: контуры на основе набора Lucide (лицензия ISC), см. docs/THIRD_PARTY.md -->
 <defs>
+<symbol id="i-rating-star" viewBox="0 0 24 24"><path d="m12 2.9 2.8 5.7 6.3.92-4.55 4.42 1.07 6.28L12 17.26l-5.62 2.96 1.07-6.28L2.9 9.52l6.3-.92L12 2.9Z" fill="#ffd34e" stroke="#eba828" stroke-width="1.25" stroke-linejoin="round"/></symbol>
 <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></symbol>
 <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></symbol>

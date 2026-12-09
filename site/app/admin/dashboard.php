@@ -24,6 +24,7 @@ $hour = (int)date('G');
 <div class="a-page-head"><div><h1><?= $hour < 5 ? 'Доброй ночи' : ($hour < 12 ? 'Доброе утро' : ($hour < 18 ? 'Добрый день' : 'Добрый вечер')) ?>, <?= h($u['name']) ?></h1><p class="a-muted">Сводка за 30 дней · <?= h(ru_date(now(), false)) ?></p></div>
   <div class="a-head-btns"><a class="a-btn a-btn-primary" href="/admin/products/new"><?= a_icon('plus') ?>Добавить товар</a></div></div>
 
+<a class="a-btn a-btn-soft" hidden data-installed-prompt href="/admin/notifications">Включить уведомления о заявках</a>
 <div class="a-stats">
   <a class="a-stat<?= $leadsNew ? ' is-hot' : '' ?>" href="/admin/leads?status=new"><small>Новые заявки</small><b><?= $leadsNew ?></b><span>всего за 30 дней: <?= $leads30 ?></span></a>
   <div class="a-stat"><small>Переходы на Wildberries</small><b><?= $cl['wb'] ?></b><span>по кнопкам на сайте</span></div>

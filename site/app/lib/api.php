@@ -17,14 +17,13 @@ function api_route($name, $method) {
       $r = lead_create($in);
       if ($isJson) json_out($r, $r['ok'] ? 200 : 422);
       // без JS: возвращаемся на страницу с сообщением
-      $back = $in['page'] ?? '/';
-      if (!is_string($back) || $back === '' || $back[0] !== '/') $back = '/';
+      $back = lead_page_path($in['page'] ?? null) ?: '/';
       site_headers();
       page('lead_result', ['r' => $r, 'back' => $back]);
       exit;
 
     case 'search':
-      $qs = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 80));
+      $qs = trim(mb_substr((string)($_GET['q'] ?? ''), 0, 160));
       if (mb_strlen($qs) < 2) json_out(['items' => [], 'total' => 0]);
       [$ids, $used, $kind] = search_resolve($qs);
       $items = products_public_json(array_slice($ids, 0, 6));
@@ -45,7 +44,7 @@ function api_route($name, $method) {
     case 'count':
       $cat = null;
       if (!empty($_GET['cat'])) $cat = category_by_slug((string)$_GET['cat']);
-      $r = catalog_query($cat['id'] ?? null, filters_from_query());
+      $r = catalog_query($cat['id'] ?? null, filters_from_query(), false, false);
       json_out(['n' => count($r['items'])]);
 
     default:

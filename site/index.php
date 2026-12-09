@@ -1,6 +1,6 @@
 <?php
 /** AVTO-M · единая точка входа: витрина, API, служебные файлы и панель управления. */
-require __DIR__ . '/app/lib/bootstrap.php';
+require_once __DIR__ . '/app/lib/bootstrap.php';
 require APP_DIR . '/lib/render.php';
 ob_start('base_filter'); // сайт в подпапке: адреса от корня получают подпапку (в корне домена ничего не меняет)
 
@@ -23,6 +23,14 @@ try {
       else not_found();
       break;
     case 'product':
+      $editRequested = (count($seg)===3 && $seg[2]==='admin') ||
+        (count($seg)===2 && preg_match('~/admin/?$~D',$_SERVER['QUERY_STRING'] ?? ''));
+      if ($editRequested && in_array($method,['GET','HEAD'],true) &&
+          ($editId=q_val('SELECT id FROM products WHERE slug=? AND published=1',[$seg[1]]))) {
+        header('Cache-Control: private, no-store');
+        header('X-Robots-Tag: noindex, nofollow');
+        redirect('/admin/products/'.(int)$editId);
+      }
       if (count($seg) === 2 && ($p = product_by_slug($seg[1]))) page('product', ['p' => $p]);
       else not_found();
       break;
@@ -42,6 +50,7 @@ try {
     case 'compare': page('compare'); break;
     case 'about': page('about'); break;
     case 'partners': page('partners'); break;
+    case 'contact-map': require APP_DIR.'/views/contact_map.php'; break;
     case 'contacts': page('contacts'); break;
     case 'how-to-buy': page('howto'); break;
     case 'novosti':
@@ -66,7 +75,7 @@ try {
         try { q('INSERT INTO clicks (day, product_id, mp, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, product_id, mp) DO UPDATE SET n = n + 1', [date('Y-m-d'), $id, $mp]); } catch (Throwable $e) {}
       }
       header('X-Robots-Tag: noindex, nofollow');
-      redirect(mp_tagged($url), 302);
+      redirect(mp_tagged(mp_market_destination($mp,$url,$p)), 302);
     case 'robots.txt': require APP_DIR . '/lib/seo_files.php'; robots_txt(); break;
     case 'sitemap.xml': require APP_DIR . '/lib/seo_files.php'; sitemap_xml(); break;
     case 'site.webmanifest': require APP_DIR . '/lib/seo_files.php'; webmanifest(); break;

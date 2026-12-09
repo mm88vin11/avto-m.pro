@@ -6,14 +6,14 @@ function a_icon($n) { return '<svg class="i" aria-hidden="true"><use href="#i-' 
 
 function a_nav() {
   $new = (int)q_val("SELECT COUNT(*) FROM leads WHERE status = 'new'");
-  $drafts = (int)q_val("SELECT COUNT(*) FROM drafts");
+  $drafts = (int)q_val("SELECT COUNT(*) FROM drafts WHERE entity='product'");
   return [
     ['', 'home', 'Сводка', null],
     ['/products', 'kit', 'Товары', $drafts ? ['draft', $drafts] : null],
     ['/categories', 'catalog', 'Категории', null],
     ['/cars', 'car', 'Автомобили', null],
     ['/attributes', 'filter', 'Фильтры', null],
-    ['/brands', 'shield', 'Марки деталей', null],
+    ['/brands', 'shield', 'Бренды', null],
     ['/pages', 'clipboard', 'Страницы', null],
     ['/news', 'list', 'Новости', null],
     ['/images', 'photo', 'Картинки сайта', null],
@@ -27,9 +27,10 @@ function a_head($title, $active = '') {
   private_headers();
   header('Content-Type: text/html; charset=utf-8');
   $u = admin_user();
+  $mailUnread=$u ? admin_mail_unread((int)$u['id']) : 0;
   ?><!doctype html>
 <html lang="ru" data-base="<?= h(BASE) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title><?= h($title) ?> · Админка AVTO-M</title>
-<meta name="robots" content="noindex, nofollow"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script><script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
+<meta name="robots" content="noindex, nofollow"><link rel="manifest" href="/assets/admin.webmanifest"><link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script><script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
 <?php require APP_DIR . '/views/_icons.php'; ?>
 <?php if ($u && ($nt = setting_raw('admin_notice'))) { q('DELETE FROM settings WHERE key = ?', ['admin_notice']); flash((string)$nt); } ?>
@@ -38,7 +39,7 @@ function a_head($title, $active = '') {
   <button class="a-burger" type="button" data-a-menu aria-label="Меню"><?= a_icon('menu') ?></button>
   <a class="a-logo" href="/admin"><img class="logo-img" src="<?= h(site_img('logo')) ?>" alt="AVTO-M" width="220" height="68"><span>Управление</span></a>
   <?php require __DIR__.'/setting_search.php'; ?>
-  <div class="a-top-r">
+  <div class="a-top-r"><a class="a-btn a-btn-ghost" href="/admin/notifications" aria-label="<?= $mailUnread ? 'Уведомления, новых ошибок почты: '.$mailUnread : 'Уведомления' ?>"><?= a_icon('mail') ?><span>Уведомления</span><?php if ($mailUnread): ?><b class="a-mail-badge"><?= $mailUnread ?></b><?php endif; ?></a>
     <button class="a-theme" type="button" data-a-theme aria-label="Светлая или тёмная тема" title="Светлая или тёмная тема"><span class="th-moon"><?= a_icon('moon') ?></span><span class="th-sun"><?= a_icon('sun') ?></span></button>
     <a class="a-btn a-btn-ghost" href="/" target="_blank" rel="noopener" data-tour-id="open-site"><?= a_icon('external') ?><span>Открыть сайт</span></a>
     <a class="a-user" href="/admin/account" title="Мой профиль"><span><?= h(mb_substr($u['name'], 0, 1)) ?></span><b><?= h($u['name']) ?></b></a>
@@ -47,9 +48,9 @@ function a_head($title, $active = '') {
 <div class="a-wrap">
 <nav class="a-side" aria-label="Разделы">
   <?php foreach (a_nav() as [$p, $ic, $t, $b]): $on = $active === $p; ?>
-    <a href="/admin<?= $p ?>"<?= $on ? ' aria-current="page"' : '' ?>><?= a_icon($ic) ?><span><?= h($t) ?></span><?php if ($b): ?><b class="a-badge a-badge-<?= $b[0] ?>"><?= (int)$b[1] ?></b><?php endif; ?></a>
+    <a href="/admin<?= $p ?>"<?= $on ? ' aria-current="page"' : '' ?>><?= a_icon($ic) ?><span><?= h($t) ?></span><?php if ($b): ?><?php if ($b[0] === 'draft'): ?><span class="a-nav-attention" title="Есть товары к публикации" role="img" aria-label="Есть товары к публикации"></span><?php else: ?><b class="a-badge a-badge-<?= $b[0] ?>"><?= (int)$b[1] ?></b><?php endif; ?><?php endif; ?></a>
   <?php endforeach; ?>
-  <div class="a-side-sep"></div>
+  <a href="/admin/notifications"><?= a_icon('mail') ?> Уведомления и почта<?php if ($mailUnread): ?><b class="a-mail-badge"><?= $mailUnread ?></b><?php endif; ?></a><div class="a-side-sep"></div>
   <a href="/admin/history"<?= $active === '/history' ? ' aria-current="page"' : '' ?>><?= a_icon('clock') ?><span>История правок</span></a>
   <a href="/admin/backups"<?= $active === '/backups' ? ' aria-current="page"' : '' ?>><?= a_icon('lock') ?><span>Резервные копии</span></a>
   <?php if (is_owner()): ?><a href="/admin/users"<?= $active === '/users' ? ' aria-current="page"' : '' ?>><?= a_icon('building') ?><span>Менеджеры</span></a><?php endif; ?>
@@ -96,7 +97,10 @@ function a_field($name, $label, $value, $opts = []) {
     $out .= '<select id="' . $id . '" name="' . h($name) . '"' . $req . $extra . '>';
     foreach ($opts['options'] as $k => $v) $out .= '<option value="' . h($k) . '"' . ((string)$k === (string)$value ? ' selected' : '') . '>' . h($v) . '</option>';
     $out .= '</select>';
-  } else $out .= '<input id="' . $id . '" type="' . h($type) . '" name="' . h($name) . '" value="' . h($value) . '"' . $req . $ph . $extra . '>';
+  } else {
+    $input = '<input id="' . $id . '" type="' . h($type) . '" name="' . h($name) . '" value="' . h($value) . '"' . $req . $ph . $extra . '>';
+    $out .= empty($opts['leading_icon']) ? $input : '<span class="a-field-icon">' . a_icon($opts['leading_icon']) . $input . '</span>';
+  }
   if ($hint) $out .= '<p class="a-hint">' . $hint . '</p>';
   if ($err) $out .= '<p class="a-err">' . h($err) . '</p>';
   return $out . '</div>';
@@ -120,8 +124,8 @@ function a_photo_pick($name, $photoId, $label = 'Фото', $size = null) {
 }
 
 function a_status_badge($p, $hasDraft) {
-  if (!$p['published']) return '<span class="a-pill a-pill-gray">' . ($hasDraft ? 'Черновик' : 'Скрыт') . '</span>';
-  return $hasDraft ? '<span class="a-pill a-pill-warn">Есть изменения</span>' : '<span class="a-pill a-pill-ok">На сайте</span>';
+  if (!$p['published']) return '<span class="a-pill a-pill-gray">' . ($hasDraft ? 'Скрыт · есть черновик' : 'Скрыт') . '</span>';
+  return $hasDraft ? '<span class="a-pill a-pill-warn" title="Витрина показывает последнюю опубликованную версию">Правки ждут публикации</span>' : '<span class="a-pill a-pill-ok">На сайте</span>';
 }
 
 function a_require_post() {
@@ -175,6 +179,9 @@ function a_section_tours() {
       ['css:.a-filters input[name="q"]', 'Поиск товара', 'Введите артикул, номер или часть названия — список сразу отфильтруется.'],
       ['css:.a-main a.a-btn|Добавить товар', 'Новый товар', 'Откроется карточка по шагам: основное, фото, цена и ссылки, характеристики, машины.'],
       ['css:.a-main a.a-btn|Выгрузить в Excel', 'Правка в таблице', 'Выгрузите товары, поправьте цены и ссылки в Excel и загрузите обратно кнопкой «Загрузить таблицу».'],
+      ['css:.market-grid', 'Цены площадок', 'В строке четыре площадки. Отметьте те, чьи подтверждённые цены должны участвовать в медиане. Справочная цена продавца в расчёт не входит.'],
+      ['css:.bulk-product-tools', 'Групповые действия', 'Примените скидку к отмеченным или ко всему каталогу. Перенос в другую категорию применяется к отмеченным товарам.'],
+      ['css:.a-product-statuses', 'Импорт и черновики', 'Быстрые фильтры показывают добавленные и обновлённые импортом товары, а также правки, которые ждут публикации.'],
       ['css:.a-steps-nav', 'Шаги карточки', 'Нажмите на шаг, чтобы перейти к нему. Номера — порядок заполнения.'],
       ['css:#photos', 'Фото', 'Перетащите фото в рамку. Первое — главное, порядок меняется перетаскиванием.'],
       ['css:#mp', 'Цена и где купить', 'Вставьте ссылки на товар на Wildberries и Ozon прямо из адресной строки браузера.'],
@@ -198,7 +205,7 @@ function a_section_tours() {
       ['css:.a-main button.a-btn|Сохранить', 'Сохранить', '«Фильтр в каталоге» добавит поле «от — до» в категорию, «В карточке» — покажет характеристику в карточке.'],
     ],
     '/brands' => [
-      ['css:.a-main h1', 'Марки деталей', 'Производители: описание, логотип и факты для блока «Марки в каталоге».'],
+      ['css:.a-main h1', 'Бренды', 'Производители: описание, логотип и факты для блока «Бренды в каталоге».'],
       ['css:.a-main a.a-btn|Добавить', 'Новая марка', 'Добавьте производителя и загрузите логотип.'],
     ],
     '/pages' => [
@@ -293,7 +300,7 @@ function a_tour_steps() {
     [['/admin/categories', '/admin/categories', 'Категории', 'Разделы каталога на сайте.' . $h1('/categories')]], $sec('/admin/categories', '/categories'),
     [['/admin/cars', '/admin/cars', 'Автомобили', 'Марки и модели для подбора по машине.' . $h1('/cars')]], $sec('/admin/cars', '/cars'),
     [['/admin/attributes', '/admin/attributes', 'Фильтры', 'Характеристики товаров и фильтры каталога.' . $h1('/attributes')]], $sec('/admin/attributes', '/attributes'),
-    [['/admin/brands', '/admin/brands', 'Марки деталей', 'Производители, которых вы продаёте.' . $h1('/brands')]], $sec('/admin/brands', '/brands'),
+    [['/admin/brands', '/admin/brands', 'Бренды', 'Производители, которых вы продаёте.' . $h1('/brands')]], $sec('/admin/brands', '/brands'),
     [['/admin/pages', '/admin/pages', 'Страницы', 'Все тексты сайта.' . $h1('/pages')]], $sec('/admin/pages', '/pages'),
     [['/admin/pages/home', 'css:.a-main h1', 'Главная страница', 'Баннеры, тексты и порядок блоков главной. Правки тоже идут через черновик.'],
      ['/admin/pages/home', 'css:button.a-btn|Предпросмотр', 'Предпросмотр страницы', 'Покажет страницу с правками до публикации.'],
@@ -314,7 +321,7 @@ function a_settings_fields() {
   return [
     'Тексты шапки и подвала' => [['tagline', 'Девиз', 'Качество по доступной цене'], ['header_note', 'Подпись рядом с логотипом в шапке'], ['footer_text', 'Текст под логотипом в подвале']],
     'Контакты на сайте' => [['phone', 'Телефон'], ['email', 'Почта на сайте'], ['hours', 'Часы работы — полностью', 'Ежедневно с 9:00 до 18:00'], ['hours_short', 'Часы работы — коротко', 'Пн–Вс 9:00–18:00'], ['hours_open', 'Открываемся (для поисковиков)', '09:00'], ['hours_close', 'Закрываемся', '18:00']],
-    'Адрес' => [['address', 'Адрес полностью'], ['address_short', 'Адрес коротко (в шапке)'], ['region', 'Регион'], ['city', 'Город'], ['street', 'Улица и дом'], ['map_query', 'Адрес для Яндекс Карт', 'Как найти точку в поиске Яндекс Карт']],
+    'Адрес' => [['address', 'Адрес полностью'], ['address_short', 'Адрес коротко (в шапке)'], ['region', 'Регион'], ['city', 'Город'], ['street', 'Улица и дом'], ['map_query', 'Адрес здания для Яндекс Карт'], ['map_latitude','Широта здания','Заполните вместе с долготой при смене адреса'], ['map_longitude','Долгота здания','Координаты в десятичных градусах'], ['map_api_key','Ключ JavaScript API Яндекс Карт','Ограничьте ключ доменом магазина в кабинете Яндекса']],
     'Реквизиты и документы' => [['org_name', 'Продавец полностью'], ['org_short', 'Коротко'], ['inn', 'ИНН'], ['ogrnip', 'ОГРНИП'], ['legal_address', 'Адрес для документов', 'Пусто — берётся адрес выше'], ['privacy_email', 'Почта для вопросов о персональных данных', 'Пусто — почта на сайте'], ['consent_version', 'Дата редакции документов', 'Меняйте, когда правите политику: дата попадёт в документы и в согласия заявок']],
     'Заявки и аналитика' => [['notify_emails', 'Куда присылать заявки', 'Можно несколько адресов через запятую'], ['metrika_id', 'Номер счётчика Яндекс Метрики', 'Только цифры. Счётчик включается после согласия посетителя на cookie'], ['yandex_verification', 'Код подтверждения Яндекс Вебмастера', 'Из мета-тега yandex-verification, только значение content']],
     'Ссылки' => [['delivery_url', 'Страница «Условия доставки»', 'Куда ведёт ссылка «Условия доставки» в карточке товара. Пусто — раздел «Доставка» на странице «Как купить»'], ['wb_store_url', 'Магазин на Wildberries', 'Необязательно'], ['ozon_store_url', 'Магазин на Ozon', 'Необязательно'], ['vk_url', 'ВКонтакте', 'Необязательно'], ['tg_url', 'Телеграм-канал', 'Необязательно'], ['max_url', 'MAX', 'Необязательно'], ['mp_tags', 'Метки переходов на Wildberries и Ozon', 'Например: utm_source=avto-m.pro&utm_medium=referral&utm_campaign=site. Добавляются к ссылке, если в ней нет своих меток. По ним в кабинетах WB и Ozon видно продажи с сайта. Пусто — без меток']],

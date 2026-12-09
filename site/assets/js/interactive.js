@@ -385,3 +385,41 @@
     }
   }
 })();
+
+(() => {
+  const trigger = document.querySelector('[data-product-details]');
+  const dialog = document.querySelector('[data-product-details-dialog]');
+  if (!trigger || !dialog || typeof dialog.showModal !== 'function') return;
+  const body = dialog.querySelector('[data-product-details-body]');
+  trigger.addEventListener('click', event => {
+    event.preventDefault();
+    if (dialog.open) return;
+    const pageY = window.scrollY;
+    dialog.showModal();
+    if (window.scrollY !== pageY) window.scrollTo({ top: pageY, behavior: 'instant' });
+    body.scrollTop = 0;
+  });
+
+  const requestClose = event => {
+    event.preventDefault();
+    if (!dialog.open || dialog.hasAttribute('data-closing')) return;
+    dialog.setAttribute('data-closing', '');
+    const finish = () => {
+      dialog.close();
+      dialog.removeAttribute('data-closing');
+    };
+    const animation = dialog.getAnimations?.().find(item => item.animationName === 'pp-details-out');
+    if (animation) animation.finished.then(finish, finish);
+    else finish();
+  };
+
+  dialog.querySelector('[data-product-details-close]').addEventListener('submit', requestClose);
+  dialog.addEventListener('cancel', requestClose);
+  let backdropDown = false;
+  dialog.addEventListener('pointerdown', event => { backdropDown = event.target === dialog; });
+  dialog.addEventListener('click', event => {
+    if (backdropDown && event.target === dialog) requestClose(event);
+    backdropDown = false;
+  });
+  dialog.addEventListener('close', () => trigger.focus({ preventScroll: true }));
+})();

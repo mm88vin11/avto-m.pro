@@ -16,7 +16,7 @@ function site_headers() {
   header('Referrer-Policy: strict-origin-when-cross-origin');
   header('X-Frame-Options: SAMEORIGIN');
   header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
-  header("Content-Security-Policy: default-src 'self'; script-src 'self' " . js_boot_hash() . " https://mc.yandex.ru https://yastatic.net; style-src 'self' 'unsafe-inline'; img-src 'self' " . mp_photo_csp() . " data: https://mc.yandex.ru https://mc.yandex.com; font-src 'self'; connect-src 'self' https://mc.yandex.ru https://mc.yandex.com; frame-src https://yandex.ru https://mc.yandex.ru https://mc.yandex.com; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none'");
+  header("Content-Security-Policy: default-src 'self'; script-src 'self' " . js_boot_hash() . " https://mc.yandex.ru https://yastatic.net; style-src 'self' 'unsafe-inline'; img-src 'self' " . mp_photo_csp() . " data: https://mc.yandex.ru https://mc.yandex.com; font-src 'self'; connect-src 'self' https://mc.yandex.ru https://mc.yandex.com; frame-src 'self' https://yandex.ru https://mc.yandex.ru https://mc.yandex.com; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none'");
   if (is_https()) header('Strict-Transport-Security: max-age=31536000');
   if (preview_mode() || subfolder_noindex()) header('X-Robots-Tag: noindex, nofollow');
 }
@@ -35,6 +35,12 @@ function page($name, $vars = []) {
   ob_start();
   require APP_DIR . '/views/' . $name . '.php';
   $content = ob_get_clean();
+  if ($name==='catalog' && ($_SERVER['HTTP_X_CATALOG_CARDS'] ?? '')==='1') {
+    header('Vary: X-Catalog-Cards', false);
+    echo $content;
+    return;
+  }
+  if ($name==='catalog') header('Vary: X-Catalog-Cards', false);
   require APP_DIR . '/views/layout.php';
 }
 function partial($name, $vars = []) { extract($vars); require APP_DIR . '/views/_' . $name . '.php'; }

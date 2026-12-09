@@ -26,7 +26,7 @@ if ($sec === 'settings') {
     }
     if (($_POST['action'] ?? '') === 'test_mail') {
       $e = mail_send(site('notify_emails'), 'Проверка почты сайта AVTO-M', '<p>Если вы читаете это письмо, уведомления о заявках настроены правильно.</p><p>' . h(ru_date(now())) . '</p>');
-      flash($e ? 'Письмо не ушло: ' . h($e) . '. Проверьте «Почта на домене» ниже.' : 'Тестовое письмо отправлено на ' . h(site('notify_emails')) . ' — проверьте входящие (и «Спам»).', $e ? 'err' : 'ok');
+      flash($e ? 'Письмо не ушло: ' . h($e) . '. Проверьте «Почта на домене» ниже.' : 'Сервер принял тестовое письмо для ' . h(site('notify_emails')) . '. Проверьте входящие и папку «Спам».', $e ? 'err' : 'ok');
       redirect('/admin/settings');
     }
     $new = setting_raw('site') ?: [];
@@ -57,7 +57,7 @@ if ($sec === 'settings') {
   <form method="post" class="a-card" id="mail"><?= csrf_field() ?>
     <h2>Почта на домене</h2>
     <p class="a-muted">С этого ящика сайт отправляет заявки. Создайте ящик в панели рег.ру («Почта» → ящик, например <b>info@avto-m.pro</b>) и впишите его адрес и пароль. Сервер рег.ру подставится сам.</p>
-    <p class="a-mail-st a-mail-<?= $mc['host'] ? 'on' : 'off' ?>"><?= a_icon($mc['host'] ? 'check-circle' : 'alert') ?><span><?= $mc['host'] ? 'Работает через ' . h($mc['user'] ?: $mc['host']) . ($mc['src'] === 'config' ? ' (задано в app/config.php — оно главнее этих полей)' : '') : 'Не настроено: письма уходят через хостинг и могут попадать в «Спам»' ?></span></p>
+    <p class="a-mail-st a-mail-<?= $mc['host'] ? 'on' : 'off' ?>"><?= a_icon($mc['host'] ? 'check-circle' : 'alert') ?><span><?= $mc['host'] ? 'Настроена отправка через ' . h($mc['user'] ?: $mc['host']) . ($mc['src'] === 'config' ? ' (задано в app/config.php — оно главнее этих полей)' : '') : 'Не настроено: письма уходят через хостинг и могут попадать в «Спам»' ?></span></p>
     <?php if (is_owner()): ?>
     <div class="a-row2">
       <?= a_field('mail_user', 'Адрес ящика', $mm['user'] ?? '', ['hint' => 'Например, info@avto-m.pro. Пусто — выключить', 'attrs' => ' type="email" autocomplete="off"']) ?>

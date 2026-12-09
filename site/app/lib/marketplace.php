@@ -12,7 +12,7 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 require_once __DIR__ . '/mp_prices.php';
 
 function mp_api_settings() {
-  return array_replace(['ozon_client_id' => '', 'ozon_api_key' => '', 'wb_token' => '', 'links' => 'empty', 'price' => '', 'stock' => '0', 'auto' => '0'], setting_raw('mp_api') ?: []);
+  return array_replace(['ozon_client_id' => '', 'ozon_api_key' => '', 'wb_token' => '', 'ymarket_token' => '', 'ymarket_business_id' => '', 'links' => 'empty', 'stock' => '0', 'auto' => '0'], setting_raw('mp_api') ?: []);
 }
 
 /** Запрос к API. Возвращает массив из JSON или бросает исключение с понятным текстом */
@@ -36,28 +36,37 @@ function mp_http($method, $url, array $headers, $body = null, $timeout = 40) {
   }
   $j = json_decode((string)$raw, true);
   if ($code === 401 || $code === 403) throw new RuntimeException('ключ не подошёл или у него нет нужных прав (ответ ' . $code . ')');
-  if ($code === 429) throw new RuntimeException('слишком много запросов — маркетплейс просит подождать, попробуйте через минуту');
+  if ($code === 429) throw new RuntimeException('слишком много запросов — маркетплейс просит подождать',429);
   if ($code >= 400 || !is_array($j)) throw new RuntimeException('ответ ' . $code . ': ' . mb_substr(trim(strip_tags((string)($j['message'] ?? $raw))), 0, 200));
   return $j;
 }
 
-function mp_ozon_offers($base, $h) {
+function mp_ozon_offers($base, $h, ?array &$productIds = null) {
   $offers = []; $last = '';
   for ($page = 0; $page < 50; $page++) {
     $r = mp_http('POST', $base . '/v3/product/list', $h, ['filter' => ['visibility' => 'ALL'], 'last_id' => $last, 'limit' => 1000]);
     $res = $r['result'] ?? $r;
-    foreach ($res['items'] ?? [] as $it) if (!empty($it['offer_id'])) $offers[] = (string)$it['offer_id'];
+    foreach ($res['items'] ?? [] as $it) {
+      if (!isset($it['offer_id']) || $it['offer_id'] === '') continue;
+      $offer = (string)$it['offer_id'];
+      $offers[] = $offer;
+      if ($productIds !== null) $productIds[$offer] = mp_external_id($it['product_id'] ?? '');
+    }
     $last = (string)($res['last_id'] ?? '');
     if ($last === '' || count($res['items'] ?? []) < 1000) break;
   }
   return array_values(array_unique($offers));
 }
 
-/** Ozon: все товары продавца → [артикул => ['url', 'price', 'stock']] */
+/** Ozon: все товары продавца → [артикул => ['url', 'stock']] */
 function mp_ozon_fetch($clientId, $apiKey) {
+  static $cache=[];
+  $cacheKey=hash('sha256',$clientId.':'.$apiKey);
+  if (isset($cache[$cacheKey])) return $cache[$cacheKey];
   $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
   $h = ['Client-Id: ' . $clientId, 'Api-Key: ' . $apiKey];
-  $offers = mp_ozon_offers($base, $h);
+  $productIds = [];
+  $offers = mp_ozon_offers($base, $h, $productIds);
   $out = [];
   foreach (array_chunk(array_values(array_unique($offers)), 1000) as $chunk) {
     $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
@@ -68,50 +77,58 @@ function mp_ozon_fetch($clientId, $apiKey) {
       $stock = null;
       if (isset($it['stocks']['has_stock'])) $stock = (bool)$it['stocks']['has_stock'];
       elseif (isset($it['stocks']['stocks'])) $stock = array_sum(array_map(fn($s) => (int)($s['present'] ?? 0) - (int)($s['reserved'] ?? 0), $it['stocks']['stocks'])) > 0;
-      $price = (float)($it['price'] ?? ($it['marketing_price'] ?? 0));
-      $out[(string)$it['offer_id']] = ['url' => $sku ? 'https://www.ozon.ru/product/' . $sku . '/' : '', 'price' => $price > 0 ? (int)round($price) : null, 'stock' => $stock];
+      $offer = (string)$it['offer_id'];
+      $out[$offer] = ['url' => $sku ? 'https://www.ozon.ru/product/' . $sku . '/' : '', 'stock' => $stock,
+        'external_id' => mp_external_id($it['id'] ?? $it['product_id'] ?? $productIds[$offer] ?? '')];
     }
   }
-  return $out;
+  return $cache[$cacheKey]=$out;
 }
 
 function mp_wb_cards($content, $h) {
   $cursor = ['limit' => 100];
   for ($page = 0; $page < 200; $page++) {
-    $r = mp_http('POST', $content . '/content/v2/get/cards/list', $h, ['settings' => ['cursor' => $cursor, 'filter' => ['withPhoto' => -1]]]);
-    yield from ($r['cards'] ?? []);
-    $cur = $r['cursor'] ?? [];
-    if (count($r['cards'] ?? []) < 100 || empty($cur['nmID'])) break;
-    $cursor = ['limit' => 100, 'updatedAt' => $cur['updatedAt'] ?? null, 'nmID' => $cur['nmID']];
+    if ($page>0) usleep(700000);
+    $request=['settings'=>['cursor'=>$cursor,'filter'=>['withPhoto'=>-1]]];
+    foreach ([0,3,10,30] as $wait) {
+      if ($wait) sleep($wait);
+      try {
+        $r=mp_http('POST',$content.'/content/v2/get/cards/list',$h,$request);
+        break;
+      } catch (RuntimeException $e) {
+        if ($e->getCode()!==429 || $wait===30) throw $e;
+      }
+    }
+    $cards=$r['cards'] ?? null;
+    if (!is_array($cards)) throw new RuntimeException('Wildberries не вернул список карточек.');
+    yield from $cards;
+    $cur=$r['cursor'] ?? [];
+    if (count($cards)<100 || empty($cur['nmID'])) return;
+    $next=['limit'=>100,'updatedAt'=>$cur['updatedAt'] ?? null,'nmID'=>$cur['nmID']];
+    if ($cursor===$next) throw new RuntimeException('Wildberries повторил курсор страницы.');
+    $cursor=$next;
   }
+  throw new RuntimeException('Wildberries превысил предел страниц каталога.');
 }
 
-/** Wildberries: карточки, цены со скидкой и остатки → [артикул => ['url', 'price', 'stock']] */
+/** Wildberries: карточки и остатки → [артикул => ['url', 'stock']] */
 function mp_wb_fetch($token) {
   $content = rtrim(cfg('wb_content_api') ?: 'https://content-api.wildberries.ru', '/');
-  $prices = rtrim(cfg('wb_prices_api') ?: 'https://discounts-prices-api.wildberries.ru', '/');
   $stats = rtrim(cfg('wb_stats_api') ?: 'https://statistics-api.wildberries.ru', '/');
   $h = ['Authorization: ' . $token];
-  $out = []; $byNm = [];
+  $out = []; $duplicates = [];
     foreach (mp_wb_cards($content, $h) as $c) {
       if (empty($c['vendorCode']) || empty($c['nmID'])) continue;
-      $out[(string)$c['vendorCode']] = ['url' => 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx', 'price' => null, 'stock' => null];
-      $byNm[(int)$c['nmID']] = (string)$c['vendorCode'];
-    }
-  // цены: берём цену со скидкой первого размера
-  try {
-    for ($off = 0; $off < 50000; $off += 1000) {
-      $r = mp_http('GET', $prices . '/api/v2/list/goods/filter?limit=1000&offset=' . $off, $h);
-      $list = $r['data']['listGoods'] ?? [];
-      foreach ($list as $g) {
-        $vc = $byNm[(int)($g['nmID'] ?? 0)] ?? ($g['vendorCode'] ?? null);
-        $sz = $g['sizes'][0] ?? [];
-        $p = (float)($sz['discountedPrice'] ?? ($sz['price'] ?? 0));
-        if ($vc && isset($out[$vc]) && $p > 0) $out[$vc]['price'] = (int)round($p);
+      $offer = (string)$c['vendorCode'];
+      if (isset($duplicates[$offer])) continue;
+      if (isset($out[$offer]) && $out[$offer]['external_id'] !== mp_external_id($c['nmID'])) {
+        unset($out[$offer]);
+        $duplicates[$offer] = true;
+        $out['__conflict'][] = 'Wildberries · '.$offer.': несколько карточек с одним артикулом.';
+        continue;
       }
-      if (count($list) < 1000) break;
+      $out[$offer] = ['url' => 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx', 'stock' => null, 'external_id' => mp_external_id($c['nmID'])];
     }
-  } catch (Throwable $e) { $out['__warn'][] = 'Цены WB не получены: ' . $e->getMessage(); }
   // остатки на складах WB
   try {
     $r = mp_http('GET', $stats . '/api/v1/supplier/stocks?dateFrom=2019-06-20', $h);
@@ -124,68 +141,84 @@ function mp_wb_fetch($token) {
 
 /**
  * Синхронизация. $dry — только посчитать, что поменяется. Возвращает отчёт для админки.
- * Настройки: links — empty (только пустые ссылки) | all (обновлять все); price — '' | ozon | wb | min; stock — 1 (ставить «В наличии»/«Под заказ»).
+ * Настройки: links — empty (только пустые ссылки) | all (обновлять все); stock — 1 (ставить «В наличии»/«Под заказ»).
  */
 function mp_sync($dry = false, $who = 'Маркетплейсы') {
   @set_time_limit(300);
   $cfg = mp_api_settings();
-  $rep = ['at' => now(), 'dry' => $dry, 'ozon' => null, 'wb' => null, 'errors' => [], 'changed' => [], 'missing' => [], 'matched' => 0];
+  $rep = ['at' => now(), 'dry' => $dry, 'ozon' => null, 'wb' => null, 'errors' => [], 'conflicts'=>[], 'changed' => [], 'missing' => [], 'matched' => 0];
   $src = [];
   if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) {
     try { $src['ozon'] = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key']); $rep['ozon'] = count($src['ozon']); }
     catch (Throwable $e) { $rep['errors'][] = 'Ozon: ' . $e->getMessage(); }
   }
   if ($cfg['wb_token']) {
-    try { $src['wb'] = mp_wb_fetch($cfg['wb_token']); foreach ($src['wb']['__warn'] ?? [] as $w) $rep['errors'][] = $w; unset($src['wb']['__warn']); $rep['wb'] = count($src['wb']); }
+    try { $src['wb'] = mp_wb_fetch($cfg['wb_token']); foreach ($src['wb']['__warn'] ?? [] as $w) $rep['errors'][] = $w; unset($src['wb']['__warn']); $rep['conflicts'] = $src['wb']['__conflict'] ?? []; unset($src['wb']['__conflict']); $rep['wb'] = count($src['wb']); }
     catch (Throwable $e) { $rep['errors'][] = 'Wildberries: ' . $e->getMessage(); }
   }
   if (!$src) { if (!$rep['errors']) $rep['errors'][] = 'Не заданы ключи API — заполните их выше.'; return $rep; }
 
-  // артикулы сайта: сравниваем без пробелов, дефисов и регистра
-  $site = [];
-  foreach (q_all('SELECT id, sku, name, wb_url, ozon_url, price_from, stock FROM products') as $p) $site[norm_code($p['sku'])] = $p;
   $seen = [];
-  foreach ($src as $mp => $list) foreach ($list as $offer => $info) {
-    $k = norm_code($offer);
-    if (!isset($site[$k])) { $rep['missing'][$mp][] = $offer; continue; }
-    $seen[$k][$mp] = $info;
+  foreach ($src as $code => $list) foreach ($list as $offer => $info) {
+    try {
+      $match = mp_resolve_product($code,$info['external_id'],(string)$offer,$info['url']);
+      if (!$match['id'] || $match['deleted']) { $rep['missing'][$code][] = $offer; continue; }
+      $id = $match['id'];
+      if (isset($seen[$id][$code])) {
+        $seen[$id][$code] = false;
+        throw new DomainException('Несколько предложений этой площадки указывают на одну карточку.');
+      }
+      $seen[$id][$code] = $info + ['offer'=>(string)$offer];
+    } catch (DomainException $e) {
+      $rep['conflicts'][] = $code.' · '.$offer.': '.$e->getMessage();
+    }
   }
-  foreach ($seen as $k => $byMp) {
-    $p = $site[$k]; $rep['matched']++;
+  foreach ($seen as $id => $byMp) {
+    $byMp = array_filter($byMp);
+    if (!$byMp) continue;
+    $p = q_one('SELECT id,sku,name,stock FROM products WHERE id=?',[$id]);
+    if (!$p) continue;
+    $rep['matched']++;
     $upd = [];
-    foreach (['wb' => 'wb_url', 'ozon' => 'ozon_url'] as $mp => $col) {
-      $u = $byMp[$mp]['url'] ?? '';
-      if ($u && $u !== $p[$col] && ($cfg['links'] === 'all' || (string)$p[$col] === '')) $upd[$col] = $u;
+    try {
+      if (!$dry) db()->beginTransaction();
+      foreach ($byMp as $code => $info) {
+        $match = mp_resolve_product($code,$info['external_id'],$info['offer'],$info['url']);
+        if ($match['id'] !== $id || $match['deleted']) throw new DomainException('Привязка изменилась. Повторите синхронизацию.');
+        $old = mp_product_link($id,$code);
+        $url = $info['url'];
+        if ($url !== '' && mp_link_key($code,$url) !== mp_link_key($code,$old) && ($old === '' || $cfg['links'] === 'all')) {
+          if ($reason = mp_link_conflict($id,$code,$url)) throw new DomainException($reason);
+          $upd[$code.'_url'] = $url;
+          if (!$dry) mp_link_set($id,$code,$url);
+        }
+        if (!$dry) mp_identity_save($id,$code,$info['external_id'],$info['offer'],$url);
+      }
+      if ($cfg['stock'] === '1') {
+        $flags = array_filter(array_column($byMp,'stock'), fn($x) => $x !== null);
+        if ($flags) {
+          $stock = in_array(true,$flags,true) ? 'in' : 'order';
+          if ($stock !== $p['stock']) $upd['stock'] = $stock;
+        }
+      }
+      if ($upd && !$dry) {
+        q_upd('products', $upd + ['updated_at'=>now()], $id);
+        if ($draft = draft_get('product',$id)) {
+          foreach ($upd as $field=>$value) {
+            if ($field === 'stock' || ($draft[$field] ?? '') === '') $draft[$field] = $value;
+            if ($field !== 'stock' && empty($draft['links'][substr($field,0,-4)])) $draft['links'][substr($field,0,-4)] = $value;
+          }
+          draft_save('product',$id,$draft);
+        }
+        version_add('product',$id,product_snapshot($id),'publish',$who);
+      }
+      if (!$dry) db()->commit();
+      if ($upd) $rep['changed'][] = $p + ['fields'=>$upd];
+    } catch (Throwable $e) {
+      if (!$dry && db()->inTransaction()) db()->rollBack();
+      $group = $e instanceof DomainException ? 'conflicts' : 'errors';
+      $rep[$group][] = $p['sku'].': '.$e->getMessage();
     }
-    if ($cfg['price'] && !setting_raw('manual_price.'.$p['id'])) {
-      $cand = array_filter([$byMp['ozon']['price'] ?? null, $byMp['wb']['price'] ?? null]);
-      $price = $cfg['price'] === 'min' ? ($cand ? min($cand) : null) : ($byMp[$cfg['price']]['price'] ?? null);
-      if ($price && (int)$price !== (int)$p['price_from']) $upd['price_from'] = (int)$price;
-    }
-    if ($cfg['stock'] === '1') {
-      $flags = array_filter([$byMp['ozon']['stock'] ?? null, $byMp['wb']['stock'] ?? null], fn($x) => $x !== null);
-      if ($flags) { $st = in_array(true, $flags, true) ? 'in' : 'order'; if ($st !== $p['stock']) $upd['stock'] = $st; }
-    }
-    if (!$upd) continue;
-    $rep['changed'][] = ['id' => (int)$p['id'], 'sku' => $p['sku'], 'name' => $p['name'], 'fields' => $upd];
-    if ($dry) continue;
-    q_upd('products', $upd + ['updated_at' => now()], (int)$p['id']);
-    // ссылки — и в общую таблицу площадок (по ней строятся кнопки)
-    if (isset($upd['wb_url']) || isset($upd['ozon_url'])) {
-      $one = [(int)$p['id'] => ['id' => (int)$p['id']]]; product_links_load($one); $links = $one[(int)$p['id']]['links'];
-      if (isset($upd['wb_url'])) $links['wb'] = $upd['wb_url'];
-      if (isset($upd['ozon_url'])) $links['ozon'] = $upd['ozon_url'];
-      product_links_save((int)$p['id'], $links);
-    }
-    // черновик с прежними значениями не должен откатить подгруженное при публикации
-    $dr = draft_get('product', (int)$p['id']);
-    if ($dr) {
-      foreach ($upd as $c => $v) $dr[$c] = $v;
-      if (isset($upd['wb_url'])) $dr['links']['wb'] = $upd['wb_url'];
-      if (isset($upd['ozon_url'])) $dr['links']['ozon'] = $upd['ozon_url'];
-      draft_save('product', (int)$p['id'], $dr);
-    }
-    version_add('product', (int)$p['id'], product_snapshot((int)$p['id']), 'publish', $who . ': ' . implode(', ', array_map(fn($c) => ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'price_from' => 'стоимость', 'stock' => 'наличие'][$c] ?? $c, array_keys($upd))));
   }
   if (!$dry) { mp_refresh_prices($cfg,$rep['errors']); setting_save('mp_api_last', $rep); }
   return $rep;

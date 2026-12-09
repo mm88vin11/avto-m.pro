@@ -4,7 +4,7 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 const IMG_WIDTHS = [400, 800, 1400];
 const IMG_MAX_BYTES = 20 * 1024 * 1024;
 
-const MP_PHOTO_DOMAINS = ['wbbasket.ru','wb.ru','wbcontent.net','wb-basket.ru','ozone.ru','ozonusercontent.com'];
+const MP_PHOTO_DOMAINS = ['wbbasket.ru','wb.ru','wbcontent.net','wb-basket.ru','ozone.ru','ozonusercontent.com','avatars.mds.yandex.net','avatars.mds.yandex.ru'];
 
 function mp_photo_url_ok($url) {
   if (!is_string($url) || strlen($url) > 2048 || preg_match('~[\s|\\\\]~', $url)) return false;

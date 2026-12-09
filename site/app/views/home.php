@@ -27,8 +27,10 @@ $cc = $c['cards']; $pi = !empty($cc['params_img']) ? photo_row($cc['params_img']
 $pimg = !empty($c['categories']['pick_img']) ? photo_row($c['categories']['pick_img']) : null;
 $sec = (int)($c['slider_sec'] ?? 3);
 // плитка каталога: картинка, название в две строки, одна короткая подпись — у всех плиток одинаковая высота
-$tile = function ($tag, $attrs, $title, $sub, $pic) {
-  return '<' . $tag . ' class="cc" ' . $attrs . '><span class="cc-pic">' . $pic . '</span><span class="cc-t">' . h($title) . '</span><span class="cc-n">' . h($sub) . '</span></' . $tag . '>';
+$tile = function ($tag, $attrs, $title, $sub, $pic, $kind = '', $mobileTitle = '') {
+  $label = $mobileTitle ? ' aria-label="' . h($title) . '"' : '';
+  $caption = $mobileTitle ? '<span class="cc-name">' . h($title) . '</span><span class="cc-name-mobile">' . h($mobileTitle) . '</span>' : h($title);
+  return '<' . $tag . ' class="cc' . ($kind ? ' ' . h($kind) : '') . '"' . $label . ' ' . $attrs . '><span class="cc-pic">' . $pic . '</span><span class="cc-t">' . $caption . '</span><span class="cc-n">' . h($sub) . '</span></' . $tag . '>';
 };
 $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? 'is-cut' : 'is-photo') . '" src="' . h(img_url($ph, $w)) . '" srcset="' . h(img_url($ph, 400)) . ' 400w, ' . h(img_url($ph, 800)) . ' 800w" sizes="(max-width: 599px) 45vw, 200px" alt="" loading="lazy" decoding="async">' : '';
 ?>
@@ -115,12 +117,13 @@ $tileImg = fn($ph, $w = 400) => $ph ? '<img class="' . (!empty($ph['alpha']) ? '
     <div class="sec-h"><h2 id="cat-title"><?= h($c['categories']['title']) ?></h2><a class="pill-link" href="/catalog">Весь каталог<?= icon('arrow') ?></a></div>
     <div class="cc-grid">
       <?php if (!empty($blkOn['categories'])):
-        foreach ($cats as $cat) echo $tile('a', 'href="/catalog/' . h($cat['slug']) . '"', $cat['name'], $cat['cnt'] . ' ' . plural($cat['cnt'], 'товар', 'товара', 'товаров'), '<img class="cc-group-art" src="' . h($cat['image']) . '" alt="" loading="lazy" width="512" height="512">');
-        echo $tile('a', 'href="/podbor"', 'Подбор по автомобилю', 'Марка, модель, год', $pimg ? $tileImg($pimg) : '<span class="cc-3d">' . icon3d('car', 160) . '</span>');
+        $shortTitles = ['bachki'=>'Бачки охлаждения', 'tormoznaya-sistema'=>'Тормоза', 'podveska-i-rulevoe'=>'Подвеска и руль'];
+        foreach ($cats as $cat) echo $tile('a', 'href="/catalog/' . h($cat['slug']) . '"', $cat['name'], $cat['cnt'] . ' ' . plural($cat['cnt'], 'товар', 'товара', 'товаров'), '<img class="cc-group-art" src="' . h($cat['image']) . '" alt="" loading="lazy" width="512" height="512">', 'hm-category-tile', $shortTitles[$cat['slug']] ?? '');
+        echo $tile('a', 'href="/podbor"', 'Подбор по автомобилю', 'Марка, модель, год', $pimg ? $tileImg($pimg) : '<span class="cc-3d">' . icon3d('car', 160) . '</span>', 'hm-category-tile hm-car-tile', 'Подбор по авто');
       endif;
       if (!empty($blkOn['cards'])) {
-        echo $tile('a', 'href="' . h($cc['params_url']) . '"', $cc['params_title'], $cc['params_text'], $pi ? $tileImg($pi) : '<span class="cc-3d">' . icon3d('filter', 160) . '</span>');
-        echo $tile('button', 'type="button" data-lead="pick" data-title="Помощь с подбором"', $cc['lead_title'], $cc['lead_text'], $li ? $tileImg($li) : '<span class="cc-3d">' . icon3d('chat', 160) . '</span>');
+        echo $tile('a', 'href="' . h($cc['params_url']) . '"', $cc['params_title'], $cc['params_text'], $pi ? $tileImg($pi) : '<span class="cc-3d">' . icon3d('filter', 160) . '</span>', 'hm-tool-tile');
+        echo $tile('button', 'type="button" data-lead="pick" data-title="Помощь с подбором"', $cc['lead_title'], $cc['lead_text'], $li ? $tileImg($li) : '<span class="cc-3d">' . icon3d('chat', 160) . '</span>', 'hm-tool-tile');
       } ?>
     </div>
   </section>
@@ -184,12 +187,10 @@ case 'about': $ab = $c['about']; $bset = site_img_srcset('about-building'); ?>
 <?php break;
 
 case 'products':
-  $list = array_values($all);
-  usort($list, fn($a, $b) => [has_mp($b) ? 1 : 0, $b['photos'] ? 1 : 0, -$a['sort']] <=> [has_mp($a) ? 1 : 0, $a['photos'] ? 1 : 0, -$b['sort']]);
-  $list = array_slice($list, 0, 8); if (!$list) break; ?>
+  $list = popular_products($all,8); if (!$list) break; ?>
 <section class="wrap band" aria-labelledby="prod-title">
   <div class="sec-h"><h2 id="prod-title"><?= h($c['products']['title']) ?></h2><a class="pill-link" href="/catalog">Все товары<?= icon('arrow') ?></a></div>
-  <div class="grid grid-home"><?php foreach ($list as $p) partial('card', ['p' => $p]); ?></div>
+  <div class="grid grid-home"><?php foreach ($list as $p) partial('card', ['p' => $p,'listReturn'=>'/']); ?></div>
 </section>
 <?php break;
 
@@ -201,11 +202,11 @@ case 'signs': $sg = $c['signs']; ?>
 </section>
 <?php break;
 
-case 'brands': $brands = array_filter(brands_all(), fn($b) => $b['cnt'] > 0); if (!$brands) break; ?>
+case 'brands': $brands = array_filter(brands_all(), fn($b) => $b['cnt'] > 0); if (!$brands) break; usort($brands,fn($a,$b)=>$b['cnt']<=>$a['cnt'] ?: strnatcasecmp($a['name'],$b['name'])); ?>
 <section class="wrap band" aria-labelledby="brand-title">
-  <div class="sec-h"><h2 id="brand-title"><?= h($c['brands']['title']) ?></h2></div>
+  <div class="sec-h"><h2 id="brand-title"><?= h(str_replace(['Марки в каталоге','Марки деталей'],['Бренды в каталоге','Бренды'],$c['brands']['title'])) ?></h2></div>
   <div class="brands">
-    <?php foreach ($brands as $b): $facts = json_decode($b['facts'] ?: '[]', true); $logo = photo_row($b['logo_photo_id']); ?>
+    <?php foreach ($brands as $i=>$b): if ($i===4): ?></div><details class="other-brands"><summary>Остальные марки (<?= count($brands)-4 ?>)</summary><div class="brands"><?php endif; $facts = json_decode($b['facts'] ?: '[]', true); $logo = photo_row($b['logo_photo_id']); ?>
       <a class="brand-card" href="/brand/<?= h($b['slug']) ?>">
         <span class="brand-mark"><?php if ($logo): ?><img src="<?= h(img_url($logo, 400)) ?>" alt="<?= h($b['name']) ?>" loading="lazy"><?php else: ?><?= h($b['name']) ?><?php endif; ?></span>
         <span class="brand-tag"><?= h($b['tagline']) ?></span>
@@ -213,7 +214,7 @@ case 'brands': $brands = array_filter(brands_all(), fn($b) => $b['cnt'] > 0); if
         <span class="link-arrow"><?= (int)$b['cnt'] ?> <?= plural($b['cnt'], 'товар', 'товара', 'товаров') ?><?= icon('arrow') ?></span>
       </a>
     <?php endforeach; ?>
-  </div>
+  </div><?php if(count($brands)>4): ?></details><?php endif; ?>
 </section>
 <?php break;
 

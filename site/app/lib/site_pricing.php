@@ -1,13 +1,6 @@
 <?php
 if (!defined('AVTOM')) exit;
 
-function mp_reference_price(array $snapshots, string $sku, string $source): ?float {
-  $snapshot = $snapshots[$source] ?? [];
-  if (($snapshot['at'] ?? 0) <= time() - 172800) return null;
-  $price = (float)($snapshot['items'][$sku]['current'] ?? 0);
-  return $price > 0 ? $price : null;
-}
-
 function wb_discount_value(string $value): float {
   $value = num_clean($value);
   if (!preg_match('~^\d{1,2}(?:\.\d{1,2})?$~D', $value) || (float)$value > 99) {
@@ -46,22 +39,124 @@ function mp_manual_price_rows(array $ids): array {
   return $rows;
 }
 
-function mp_effective_price($snapshots,$sku,$source,array $manual): ?float {
-  $price = $manual[$source]['current'] ?? null;
-  return $price !== null ? (float)$price : mp_reference_price($snapshots,$sku,$source);
+function mp_price_markets(): array {
+  return ['wb'=>'Wildberries', 'ozon'=>'Ozon', 'ymarket'=>'Яндекс Маркет', 'avito'=>'Авито'];
 }
 
-function mp_site_offer($snapshots,$sku,$rule,$manual): ?array {
-  if ($rule === false) return null;
-  $prices = [];
-  foreach (array_unique(array_merge(array_keys($snapshots),array_keys($manual))) as $source) {
-    $value = mp_effective_price($snapshots,$sku,$source,$manual);
-    if ($value > 0) $prices[] = $value;
+function mp_price_sources(): array {
+  return ['median'=>'Медиана выбранных'] + mp_price_markets() + ['manual'=>'Ручная цена'];
+}
+
+function mp_buyer_price(array $pair): ?float {
+  $amount = (float)($pair['current'] ?? 0);
+  $kind = $pair['kind'] ?? '';
+  if ($amount <= 0) return null;
+  if (in_array($kind, ['card','verified'], true) || ($kind === 'display' && (float)($pair['old'] ?? 0) > $amount)) return $amount;
+  return null;
+}
+
+function mp_promotion_price(array $pair): ?float {
+  $amount = (float)($pair['current'] ?? 0);
+  return ($pair['kind'] ?? '') === 'promotion' && $amount > 0 && (float)($pair['old'] ?? 0)>$amount ? $amount : null;
+}
+
+function mp_price_listing_id(string $code, string $url): string {
+  $path = (string)parse_url($url,PHP_URL_PATH);
+  $pattern = match ($code) {
+    'wb' => '~/catalog/(\d+)(?:/|$)~',
+    'ozon' => '~/product/(?:[^/]+-)?(\d+)/?$~',
+    default => null,
+  };
+  return $pattern && preg_match($pattern,$path,$match) ? $match[1] : '';
+}
+
+function mp_price_snapshot_pair(array $snap, array $product, string $code): array {
+  $listing = mp_price_listing_id($code,(string)($product['links'][$code] ?? $product[$code.'_url'] ?? ''));
+  $externalId = (string)($product['market_ids'][$code] ?? '');
+  $archive=$snap['archive'] ?? [];
+  $previous=$archive['external'][$externalId] ?? $archive['listings'][$listing] ?? [];
+  if ($code==='ozon' && $externalId!=='' && !empty($previous['external_id']) && (string)$previous['external_id']!==$externalId) $previous=[];
+  if ($code==='ymarket') {
+    if ($externalId==='') return $snap['legacy_items'][$product['sku']] ?? (empty($snap['scope']) ? ($snap['items'][$product['sku']] ?? []) : []);
+    $sku=$snap['external_skus'][$externalId] ?? '';
+    return $snap['items'][$sku] ?? $previous;
   }
-  if (!$prices) return null;
-  sort($prices,SORT_NUMERIC);
-  $n=count($prices);
-  $base=($prices[intdiv($n-1,2)] + $prices[intdiv($n,2)])/2;
-  $percent=(float)($rule['percent'] ?? 0);
-  return ['raw'=>$base,'base'=>(int)ceil($base),'current'=>(int)ceil(round($base*(1-$percent/100),8)), 'discount'=>$percent,'source'=>'median'];
+  $prefer = static function (array $pair) use ($previous): array {
+    return mp_buyer_price($pair) || mp_promotion_price($pair) || !$previous ? $pair : $previous;
+  };
+  if ($code === 'ozon' && $externalId !== '' && array_key_exists($externalId,$snap['external_skus'] ?? [])) {
+    return $prefer($snap['items'][$snap['external_skus'][$externalId] ?? ''] ?? []);
+  }
+  if ($listing !== '' && array_key_exists($listing,$snap['listing_skus'] ?? [])) {
+    $matched = $snap['items'][$snap['listing_skus'][$listing] ?? ''] ?? [];
+    if ($code === 'ozon' && $externalId !== '' && !empty($matched['external_id']) && (string)$matched['external_id'] !== $externalId) return $previous;
+    return $prefer($matched);
+  }
+  $pair = $snap['items'][$product['sku']] ?? [];
+  if ($code === 'ozon' && $externalId !== '' && !empty($pair['external_id'])) {
+    return (string)$pair['external_id'] === $externalId ? $prefer($pair) : $previous;
+  }
+  if ($listing !== '' && !empty($pair['listing_id']) && (string)$pair['listing_id'] !== $listing) return $previous;
+  return $prefer($pair);
+}
+
+function mp_calculation_inputs(array $snapshots, array $product, array $manual, $rule = null): array {
+  static $allowPromotion;
+  $allowPromotion ??= (setting_raw('mp_api')['promotion'] ?? '1') === '1';
+  $prices = [];
+  $basis = [];
+  $automatic = [];
+  foreach (mp_price_markets() as $code => $_) {
+    $pair = mp_price_snapshot_pair($snapshots[$code] ?? [],$product,$code);
+    $automatic[$code] = mp_buyer_price($pair) ?? ($allowPromotion ? mp_promotion_price($pair) : null);
+    if ($code==='ymarket' && ($pair['kind'] ?? '')==='seller' && (float)($pair['current'] ?? 0)>0) $automatic[$code]=(float)$pair['current'];
+    $confirmed = mp_buyer_price($manual[$code] ?? []);
+    $prices[$code] = $confirmed ?? $automatic[$code];
+    $basis[$code] = $confirmed !== null ? 'Из таблицы или вручную'
+      : ($automatic[$code] === null ? 'Цена покупателя не получена'
+      : match ($pair['kind']) {
+        'card'=>'Цена с картой площадки', 'promotion'=>'Скидка продавца по API', 'seller'=>'Цена продавца по API', default=>'Витрина · скидка площадки',
+      });
+  }
+  $eligible = $rule['markets'] ?? array_keys(mp_price_markets());
+  $selected = array_intersect_key($prices, array_flip($eligible));
+  $values = array_values(array_filter($selected, fn($v)=>$v !== null));
+  sort($values, SORT_NUMERIC);
+  $n = count($values);
+  $prices['median'] = $n ? ($values[intdiv($n-1,2)] + $values[intdiv($n,2)]) / 2 : null;
+  $prices['average'] = $n ? array_sum($values) / $n : null;
+  $prices['count'] = $n;
+  $prices['basis'] = $basis;
+  $prices['automatic'] = $automatic;
+  $prices['eligible'] = $eligible;
+  $catalog = (float)($product['price_from'] ?? 0);
+  $prices['manual'] = $catalog > 0 ? round($catalog, 2) : null;
+  return $prices;
+}
+
+function mp_offer_source($rule, bool $fixed): string {
+  $source = $rule['source'] ?? '';
+  if (isset(mp_price_sources()[$source])) return $source;
+  return $fixed ? 'manual' : 'median';
+}
+
+function mp_calculate_offer(array $inputs, string $source, $rule): ?array {
+  $base = $inputs[$source] ?? null;
+  if ($base === null) return null;
+  $percent = max(0, min(99, (float)($rule['percent'] ?? 0)));
+  $points = (int)round($percent * 100);
+  // A median of two prices can contain a half kopeck.
+  $halfKopecks = (int)round($base * 200);
+  $total = intdiv($halfKopecks * (10000 - $points) + 1999999, 2000000);
+  return [
+    'raw'=>$base, 'base'=>(int)ceil($base), 'current'=>max(1,$total),
+    'discount'=>$percent, 'source'=>$source, 'count'=>$inputs['count'] ?? 0,
+    'median'=>$inputs['median'] ?? null, 'average'=>$inputs['average'] ?? null,
+  ];
+}
+
+function mp_offer_stats(?array $offer): string {
+  return !empty($offer['count'])
+    ? 'Медиана '.fmt_price($offer['median']).' · Средняя '.fmt_price($offer['average']).' · Площадок '.$offer['count']
+    : 'Нет цен маркетплейсов для сравнения';
 }

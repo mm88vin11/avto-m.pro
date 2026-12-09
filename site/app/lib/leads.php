@@ -40,6 +40,39 @@ function phone_norm($p) {
  * Проверка и сохранение заявки. $in — данные формы. Возвращает ['ok'=>true,'id'=>..] или ['ok'=>false,'errors'=>[поле=>текст]].
  * Сервер проверяет обязательные поля, телефон, состав запроса и совместимость указанных деталей с указанной машиной.
  */
+function lead_number($id) {
+  $row=q_one('SELECT day,seq FROM lead_numbers WHERE lead_id=?',[$id]);
+  return $row ? date('jmy',strtotime($row['day'])).'-'.$row['seq'] : (string)$id;
+}
+function lead_thread_tag($id) {
+  return '[AVM-'.$id.'-'.substr(hash_hmac('sha256',(string)$id,secret_salt()),0,16).']';
+}
+/** Record a failed attempt once and keep its history and notifications in sync. */
+function lead_mail_failed(string $messageId, string $detail): bool {
+  $db=db();
+  $db->beginTransaction();
+  try {
+    $updated=q("UPDATE lead_mail_delivery SET state='failed' WHERE message_id=? AND state IN ('pending','accepted')",[$messageId]);
+    if (!$updated->rowCount()) { $db->commit(); return false; }
+    $id=(int)q_val('SELECT lead_id FROM lead_mail_delivery WHERE message_id=?',[$messageId]);
+    $detail=preg_replace('~https?://\S+|[^\s<>]+@[^\s<>]+~u','[ссылка или адрес]',trim($detail));
+    $event=q_ins('lead_events',['lead_id'=>$id,'at'=>now(),'user_name'=>'Почтовый сервер',
+      'text'=>'Ответ не доставлен'.($detail ? PHP_EOL.mb_substr($detail,0,300) : '')]);
+    q_ins('lead_mail_alerts',['event_id'=>$event]);
+    admin_notify_event($id,'Письмо не доставлено по заявке');
+    $db->commit();
+    return true;
+  } catch(Throwable $e) {
+    $db->rollBack();
+    throw $e;
+  }
+}
+function lead_page_path($value): string {
+  if (!is_string($value) || mb_strlen($value)>300 || !str_starts_with($value,'/') ||
+      str_starts_with($value,'//') || str_contains($value,chr(92)) || preg_match('~[\x00-\x20\x7f]~',$value)) return '';
+  return $value;
+}
+
 function lead_create(array $in) {
   $errors = [];
   $kind = array_key_exists($in['kind'] ?? '', lead_kinds()) ? $in['kind'] : 'question';
@@ -93,18 +126,23 @@ function lead_create(array $in) {
   // спам по содержимому — сохраняем отменённой с пометкой, письмо не шлём (заявка видна в админке)
   $spam = spam_score([$comment, $carText], $name) >= 3;
   if ($spam) $comment = '[Похоже на спам — проверено автоматически] ' . $comment;
-  $id = q_ins('leads', [
+  $row = [
     'kind' => $kind, 'status' => $spam ? 'cancel' : 'new', 'name' => $name, 'phone' => $phone, 'email' => $email, 'car' => $carText, 'vin' => $vin ?: null, 'comment' => $comment,
-    'items' => json_encode(array_values($items), JSON_UNESCAPED_UNICODE), 'page' => mb_substr((string)($in['page'] ?? ''), 0, 300),
+    'items' => json_encode(array_values($items), JSON_UNESCAPED_UNICODE), 'page' => lead_page_path($in['page'] ?? null),
     'utm' => $utm ? json_encode($utm, JSON_UNESCAPED_UNICODE) : null, 'ip_hash' => ip_hash(), 'ua' => mb_substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 250),
     'consent_at' => now(), 'consent_version' => site('consent_version'), 'created_at' => now(), 'updated_at' => now(),
-  ]);
+  ];
+  $columns=implode(',',array_keys($row));
+  $marks=implode(',',array_fill(0,count($row),'?'));
+  q("INSERT INTO leads(id,$columns) VALUES((SELECT COALESCE(MAX(lead_id),0)+1 FROM lead_numbers),$marks)",array_values($row));
+  $id=(int)db()->lastInsertId();
   q_ins('lead_events', ['lead_id' => $id, 'at' => now(), 'user_name' => 'Сайт', 'text' => $spam ? 'Заявка создана, похожа на спам — письмо не отправлялось' : 'Заявка создана']);
-  if ($spam) return ['ok' => true, 'id' => $id];
+  if ($spam) return ['ok' => true, 'id' => $id, 'number'=>lead_number($id)];
+  admin_notify_event($id,'Новая заявка');
   $err = lead_notify($id);
   q('UPDATE leads SET mail_status = ? WHERE id = ?', [$err ? 'Ошибка: ' . mb_substr($err, 0, 200) : 'Отправлено ' . date('d.m H:i'), $id]);
   if ($err) log_err("lead #$id mail: $err");
-  return ['ok' => true, 'id' => $id];
+  return ['ok' => true, 'id' => $id, 'number'=>lead_number($id)];
 }
 
 function lead_notify($id) {
@@ -120,13 +158,13 @@ function lead_notify($id) {
   }
   $admin = site_url('/admin/leads/' . $id);
   $html = '<div style="font:15px/1.5 Arial,sans-serif;color:#0e1a2b;max-width:620px">'
-    . '<h2 style="margin:0 0 4px;font-size:20px">' . h($kinds[$l['kind']] ?? 'Заявка') . ' · №' . $id . '</h2>'
+    . '<h2 style="margin:0 0 4px;font-size:20px">' . h($kinds[$l['kind']] ?? 'Заявка') . ' · №' . lead_number($id) . '</h2>'
     . '<p style="margin:0 0 16px;color:#5b6b82">' . h(ru_date($l['created_at'])) . '</p><table style="border-collapse:collapse">'
     . $row('Имя', h($l['name'])) . $row('Телефон', '<a href="' . h(phone_href($l['phone'])) . '">' . h($l['phone']) . '</a>')
     . $row('Почта', h($l['email'])) . $row('Автомобиль', h($l['car'])) . $row('VIN / кузов', h($l['vin'] ?? '')) . $row('Комментарий', nl2br(h($l['comment'])))
     . ($list ? $row('Детали', '<ul style="margin:0;padding-left:18px">' . $list . '</ul>') : '') . $row('Страница', h($l['page']))
     . '</table><p style="margin:20px 0 0"><a href="' . h($admin) . '" style="display:inline-block;background:#0a5cff;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none">Открыть в админке</a></p></div>';
-  $subj = ($kinds[$l['kind']] ?? 'Заявка') . ' №' . $id . ' — ' . $l['name'] . ', ' . $l['phone'];
+  $subj = ($kinds[$l['kind']] ?? 'Заявка') . ' №' . lead_number($id) . ' — ' . $l['name'] . ', ' . $l['phone'];
   return mail_send(site('notify_emails'), $subj, $html, '', $l['email']);
 }
 

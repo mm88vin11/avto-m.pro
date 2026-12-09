@@ -1,6 +1,8 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
+const ADMIN_SESSION_LIFETIME = 30 * 86400;
+
 function session_start_admin() {
   if (session_status() === PHP_SESSION_ACTIVE) return;
   $dir = cfg('data_dir') . '/sessions';
@@ -8,12 +10,22 @@ function session_start_admin() {
   if (is_writable($dir)) session_save_path($dir);
   ini_set('session.use_strict_mode', '1');
   ini_set('session.use_only_cookies', '1');
-  ini_set('session.gc_maxlifetime', '43200');
+  ini_set('session.gc_maxlifetime', (string)ADMIN_SESSION_LIFETIME);
   session_name('avtom_admin');
-  session_set_cookie_params(['lifetime' => 0, 'path' => BASE . '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+  session_set_cookie_params(['lifetime' => ADMIN_SESSION_LIFETIME, 'path' => BASE . '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
   session_start();
-  if (isset($_SESSION['seen']) && time() - $_SESSION['seen'] > 12 * 3600) { $_SESSION = []; session_regenerate_id(true); }
+  if (isset($_SESSION['seen']) && time() - $_SESSION['seen'] > ADMIN_SESSION_LIFETIME) { $_SESSION = []; session_regenerate_id(true); }
   $_SESSION['seen'] = time();
+  if (!empty($_SESSION['uid']) && time() - (int)($_SESSION['cookie_at'] ?? 0) > 86400) {
+    admin_session_cookie(time()+ADMIN_SESSION_LIFETIME);
+    $_SESSION['cookie_at']=time();
+  }
+}
+
+function admin_session_cookie(int $expires): void {
+  setcookie(session_name(),$expires>time() ? session_id() : '',[
+    'expires'=>$expires,'path'=>BASE.'/','secure'=>is_https(),'httponly'=>true,'samesite'=>'Lax'
+  ]);
 }
 
 /** Текущий сотрудник или null */
@@ -68,7 +80,15 @@ function admin_login_alert(array $u) {
     } catch (Throwable $e) { if (function_exists('log_err')) log_err('login alert: ' . $e->getMessage()); }
   });
 }
-function admin_logout() { session_start_admin(); $_SESSION = []; session_regenerate_id(true); session_destroy(); }
+function admin_logout() {
+  session_start_admin();
+  if (!empty($_SESSION['uid']) && !empty($_SESSION['push_endpoint'])) {
+    q('DELETE FROM admin_push WHERE user_id=? AND endpoint=?',[$_SESSION['uid'],$_SESSION['push_endpoint']]);
+  }
+  $_SESSION = [];
+  session_destroy();
+  admin_session_cookie(time()-3600);
+}
 
 function csrf_token() { session_start_admin(); if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(24)); return $_SESSION['csrf']; }
 function csrf_field() { return '<input type="hidden" name="_csrf" value="' . h(csrf_token()) . '">'; }

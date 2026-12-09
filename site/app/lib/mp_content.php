@@ -8,55 +8,128 @@ function mp_card_text($value) {
   return trim(html_entity_decode(strip_tags($plain), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 }
 
+function mp_wb_auto_subjects(string $base,array $headers): array {
+  $cache=setting_raw('wb_auto_subjects') ?: [];
+  if (($cache['at'] ?? 0)>time()-604800) return $cache['subjects'] ?? [];
+  try {
+    $r=mp_http('GET',$base.'/content/v2/object/parent/all?locale=ru',$headers,null,10);
+    $auto=[];
+    foreach ($r['data'] ?? [] as $parent) {
+      $name=search_norm((string)($parent['name'] ?? ''));
+      if (!preg_match('~автотовар|автозапчаст|авто и мото|автомобильные товары|товары для авто~u',$name) || empty($parent['id'])) continue;
+      for ($offset=0;$offset<10000;$offset+=1000) {
+        $url=$base.'/content/v2/object/all?'.http_build_query(['locale'=>'ru','parentID'=>(int)$parent['id'],'limit'=>1000,'offset'=>$offset]);
+        $response=mp_http('GET',$url,$headers,null,10);
+        $subjects=$response['data'] ?? [];
+        foreach ($subjects as $row) if (!empty($row['subjectID'])) $auto[(int)$row['subjectID']]=$parent['name'];
+        if (count($subjects)<1000) break;
+      }
+    }
+    if ($auto) setting_save('wb_auto_subjects',['at'=>time(),'subjects'=>$auto]);
+    return $auto ?: ($cache['subjects'] ?? []);
+  } catch (RuntimeException $e) { return $cache['subjects'] ?? []; }
+}
+
+function mp_wb_barcodes(array $sizes): string {
+  $barcodes=[];
+  foreach ($sizes as $size) foreach ((array)($size['skus'] ?? []) as $raw) {
+    if (!is_string($raw) && !is_int($raw)) continue;
+    $code = trim((string)$raw);
+    // Seller barcodes can be internal identifiers and need not pass a GTIN checksum.
+    if (preg_match('~^[\p{L}0-9][\p{L}0-9._/-]{2,63}$~uD',$code)) $barcodes[$code]=$code;
+  }
+  $selected=[];
+  $length=0;
+  foreach ($barcodes as $barcode) {
+    $length+=strlen($barcode)+($selected ? 2 : 0);
+    if ($length>PRODUCT_TRADE_CODE_LIMIT) break;
+    $selected[]=$barcode;
+  }
+  return implode(', ',$selected);
+}
+
+function mp_wb_dimensions(array $card): array {
+  $values=[];
+  foreach ($card['characteristics'] ?? [] as $field) {
+    $dimension=product_dimension_attribute((string)($field['name'] ?? ''));
+    $raw=array_values((array)($field['value'] ?? []));
+    if (!$dimension || count($raw)!==1) continue;
+    [$code,$unit]=$dimension;
+    if ($amount=product_dimension_amount($raw[0],$unit)) $values[$code]=$amount;
+  }
+  $package=$card['dimensions'] ?? [];
+  if (($package['isValid'] ?? true) === false) return $values;
+  foreach (['length'=>'package-length','height'=>'package-height','width'=>'package-width','weightBrutto'=>'package-weight'] as $field=>$code) {
+    if ($amount=product_dimension_amount($package[$field] ?? null,PRODUCT_DIMENSIONS[$code][1])) $values[$code]=$amount;
+  }
+  return $values;
+}
+
 function mp_wb_content($token) {
   $base = cfg('wb_content_api') ?: 'https://content-api.wildberries.ru';
-  foreach (mp_wb_cards($base, ['Authorization: ' . $token]) as $c) {
+  $headers=['Authorization: '.$token];
+  $auto=mp_wb_auto_subjects($base,$headers);
+  foreach (mp_wb_cards($base,$headers) as $c) {
     $attrs = []; $photos = [];
     foreach ($c['characteristics'] ?? [] as $a) {
       $values = array_filter((array)($a['value'] ?? []), 'is_scalar');
       if (!empty($a['name']) && $values) $attrs[$a['name']] = implode(', ', $values);
     }
+    $dimensions=mp_wb_dimensions($c);
+    foreach (array_keys($attrs) as $name) {
+      if (($dimension=product_dimension_attribute($name)) && isset($dimensions[$dimension[0]])) unset($attrs[$name]);
+    }
+    $attrs+=$dimensions;
+    if ($barcode=mp_wb_barcodes($c['sizes'] ?? [])) $attrs['trade-ean']=$barcode;
     foreach ($c['photos'] ?? [] as $p) $photos[] = $p['big'] ?? $p['c516x688'] ?? '';
-    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? ''];
+    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? ''];
   }
 }
 
-function mp_ozon_content($cfg, $site, &$warnings) {
-  $base = cfg('ozon_api') ?: 'https://api-seller.ozon.ru';
-  $headers = ['Client-Id: ' . $cfg['ozon_client_id'], 'Api-Key: ' . $cfg['ozon_api_key']];
-  $offers = mp_ozon_offers($base, $headers);
-  $dict = [];
-  foreach (array_chunk($offers, 100) as $chunk) {
-    $response = mp_http('POST', $base . '/v4/product/info/attributes', $headers, ['filter' => ['offer_id' => $chunk, 'visibility' => 'ALL'], 'limit' => 100]);
-    foreach ($response['result'] ?? [] as $c) {
-      $category = (int)($c['description_category_id'] ?? 0);
-      $type = (int)($c['type_id'] ?? 0);
-      $key = "$category:$type";
-      if (!isset($dict[$key])) {
-        try {
-          $r = mp_http('POST', $base . '/v1/description-category/attribute', $headers, ['description_category_id' => $category, 'type_id' => $type, 'language' => 'DEFAULT']);
-          $dict[$key] = array_column($r['result'] ?? [], 'name', 'id');
-        } catch (RuntimeException $e) {
-          $dict[$key] = [];
-          $warning = 'Ozon · названия характеристик (Description Category): ' . $e->getMessage();
-          if (!in_array($warning, $warnings, true)) $warnings[] = $warning;
-        }
+function mp_ozon_link_rows(array $cfg): Generator {
+  foreach (mp_ozon_fetch($cfg['ozon_client_id'],$cfg['ozon_api_key']) as $sku=>$offer) {
+    yield [(string)$sku,'',[],[],'','',$offer['url'],'',$offer['external_id'],''];
+  }
+}
+
+function mp_ymarket_link_rows(array $cfg): Generator {
+  $business=mp_ymarket_scope($cfg);
+  foreach (mp_ymarket_pages($cfg,'offer-mappings','offerMappings') as $row) {
+    $offer=$row['offer'] ?? [];
+    $mapping=$row['mapping'] ?? [];
+    $sku=trim((string)($offer['offerId'] ?? ''));
+    $marketSku=mp_external_id($mapping['marketSku'] ?? '');
+    $link=$marketSku ? mp_ymarket_card_url($marketSku,(string)($mapping['marketSkuName'] ?? $offer['name'] ?? '')) : '';
+    yield [$sku,'',[],[],(string)($offer['name'] ?? ''),'',$link,'',mp_ymarket_offer_id($business,$sku),''];
+  }
+}
+
+function mp_attach_reference(int $id,string $code,string $sku,string $link,string $externalId,bool $restore): array {
+  $db=db();
+  $db->exec('BEGIN IMMEDIATE');
+  try {
+    $resolved=mp_resolve_product($code,$externalId,$sku,$link);
+    if ($resolved['id']!==$id || ($resolved['deleted'] && !$restore)) throw new DomainException('Привязка изменилась. Повторите импорт.');
+    $changes=[];
+    if (mp_identity_save($id,$code,$externalId,$sku,$link,$restore)) $changes[]='identity';
+    if ($link!=='' && mp_product_link($id,$code)==='') {
+      if ($reason=mp_link_conflict($id,$code,$link)) throw new DomainException($reason);
+      mp_link_set($id,$code,$link);
+      $draft=draft_get('product',$id);
+      if ($draft && empty(draft_links($draft)[$code])) {
+        $draft['links']=draft_links($draft);
+        $draft['links'][$code]=$link;
+        if ($code==='ozon') $draft['ozon_url']=$link;
+        draft_save('product',$id,$draft);
       }
-      $attrs = []; $description = '';
-      foreach ($c['attributes'] ?? [] as $a) {
-        $id = (int)$a['id'];
-        $value = implode(', ', array_column($a['values'] ?? [], 'value'));
-        if ($id === 4191) $description = $value;
-        elseif (isset($dict[$key][$id]) && $value !== '' && !preg_match('~^\s*[\[{]|https?://~i', $value)) $attrs[$dict[$key][$id]] = $value;
-      }
-      $sku = $c['offer_id'];
-      if ($description === '' && trim($site[norm_code($sku)]['description'] ?? '') === '') {
-        $r = mp_http('POST', $base . '/v1/product/info/description', $headers, ['offer_id' => $sku]);
-        $description = $r['result']['description'] ?? '';
-      }
-      $photos = array_merge((array)($c['primary_image'] ?? []), (array)($c['images'] ?? []));
-      yield [$sku, $description, $attrs, $photos, $c['name'] ?? '', '', !empty($c['sku']) ? 'https://www.ozon.ru/product/' . (int)$c['sku'] . '/' : '', $attrs['Бренд'] ?? ''];
+      $changes[]='links';
     }
+    if ($changes) version_add('product',$id,product_snapshot($id),'publish','Привязка к маркетплейсу');
+    $db->commit();
+    return $changes;
+  } catch (Throwable $e) {
+    if ($db->inTransaction()) $db->rollBack();
+    throw $e;
   }
 }
 
@@ -69,74 +142,120 @@ function mp_assign_brand($id,$brand) {
   q('UPDATE products SET brand_id=(SELECT id FROM brands WHERE slug=?) WHERE id=? AND brand_id IS NULL',[$slug,$id]);
 }
 
-function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $description, $attrs, $urls, $brand='') {
-  $urls = array_values(array_unique(array_filter($urls, 'mp_photo_url_ok')));
+function mp_photo_inputs(array $items): array {
+  $urls=[];
+  foreach ($items as $item) {
+    $url=is_array($item) ? ($item['url'] ?? $item['image'] ?? $item['src'] ?? '') : $item;
+    if (mp_photo_url_ok($url)) $urls[$url]=$url;
+  }
+  return array_values($urls);
+}
+
+function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description, $attrs, $urls, $brand, $externalId, $restoreDeleted, string $taxonomy = '') {
+  $urls = mp_photo_inputs((array)$urls);
   $title = mp_card_text($title);
-  if (!$id && !mp_is_auto_part($title, $category)) return ['excluded'];
+  if (!$id && !mp_is_auto_part($title,$category,$taxonomy,(string)$description)) return ['excluded'];
   if (!$id && (!$urls || $title === '' || $sku === '')) return ['incomplete'];
   $changes = [];
   $db = db();
-  $db->beginTransaction();
+  // Acquire the SQLite write lock before resolving the card. The image worker writes in parallel.
+  $db->exec('BEGIN IMMEDIATE');
   try {
+      $resolved = mp_resolve_product($code,$externalId,$sku,$link);
+      if ($resolved['id'] !== $id || ($resolved['deleted'] && !$restoreDeleted)) {
+        throw new DomainException('Привязка изменилась. Повторите импорт.');
+      }
       if (!$id) {
-        $catSlug = slugify($category ?: 'Товары маркетплейсов');
+        $primary = catalog_group_code($category ?: $title);
+        if ($primary==='other') $primary=catalog_group_code($title);
+        if ($category === '') {
+          $category = catalog_primary_definitions()[$primary][0] ?? 'Другие запчасти';
+          $catSlug = 'mp-' . $primary;
+        } else {
+          $catSlug = slugify($category);
+        }
         q('INSERT OR IGNORE INTO categories(slug,name) VALUES (?,?)', [$catSlug, $category ?: 'Товары маркетплейсов']);
+        $categoryId = q_val('SELECT id FROM categories WHERE slug=?',[$catSlug]);
+        if ($categoryId && !setting_raw('category_parent.'.$categoryId)) setting_save('category_parent.'.$categoryId,$primary);
         $id = q_ins('products', ['sku'=>$sku, 'sku_norm'=>norm_code($sku), 'name'=>$title,
           'slug'=>substr(slugify($title),0,100) . '-' . substr(hash('sha256',$sku),0,14),
-          'category_id'=>q_val('SELECT id FROM categories WHERE slug=?',[$catSlug]),
+          'category_id'=>$categoryId,
           'published'=>1, 'published_at'=>now(), 'created_at'=>now(), 'updated_at'=>now(),
           'sort'=>(int)q_val('SELECT MAX(sort) FROM products')+1]);
         $changes[] = 'created';
       }
-      if (draft_info('product', $id)) { $db->rollBack(); return []; }
-      mp_assign_brand($id,$brand);
-      if ($link) {
-        $code = $source === 'WB' ? 'wb' : 'ozon';
-        $mp = q_val('SELECT id FROM marketplaces WHERE code=?',[$code]);
-        if ($mp) {
-          q('INSERT OR IGNORE INTO product_links(product_id,mp_id,url) VALUES(?,?,?)',[$id,$mp,$link]);
-          q("UPDATE products SET {$code}_url=? WHERE id=? AND coalesce({$code}_url,'')=''",[$link,$id]);
+      $draft=draft_get('product',$id);
+      if (mp_identity_save($id,$code,$externalId,$sku,$link,$restoreDeleted)) $changes[] = 'identity';
+        if ($link !== '' && mp_product_link($id,$code) === '') {
+          if ($reason = mp_link_conflict($id,$code,$link)) throw new DomainException($reason);
+          mp_link_set($id,$code,$link);
+          if ($draft && empty(draft_links($draft)[$code])) {
+            $draft['links']=draft_links($draft);
+            $draft['links'][$code]=$link;
+            draft_save('product',$id,$draft);
+          }
+          $changes[] = 'links';
         }
+      if (!$draft) {
+        mp_assign_brand($id,$brand);
+        $description = mp_card_text($description);
+        if ($description !== '' && q("UPDATE products SET description=? WHERE id=? AND trim(coalesce(description,''))=''", [$description,$id])->rowCount()) $changes[] = 'description';
       }
-      $description = mp_card_text($description);
-      if ($description !== '' && q("UPDATE products SET description=? WHERE id=? AND trim(coalesce(description,''))=''", [$description,$id])->rowCount()) $changes[] = 'description';
-      $known = [];
-      foreach (q_all('SELECT * FROM attributes ORDER BY id') as $a) $known[mb_strtolower(trim($a['name']))] ??= $a;
+      $known=$byCode=[];
+      foreach (q_all('SELECT * FROM attributes ORDER BY id') as $a) {
+        $known[mb_strtolower(trim($a['name']))] ??= $a;
+        $byCode[$a['code']]=$a;
+      }
       foreach ($attrs as $name => $raw) {
         $name = trim(strip_tags((string)$name)); $key = mb_strtolower($name); $value = mp_card_text($raw);
         if ($key === '' || $value === '' || mb_strlen($name)>200 || mb_strlen($value)>2000) continue;
-        $a = $known[$key] ?? null;
+        $tradeCode=product_trade_code_group(['code'=>$name,'name'=>$name]);
+        if (preg_match('~^(?:номер )?(?:сертификат(?:а)?|деклараци[яи])(?: соответствия)?$~iu',$key)
+            && !str_contains($value,'://') && mb_strlen($value)<=100 && preg_match('~\d~',$value)) {
+          if (q("UPDATE products SET cert_no=? WHERE id=? AND trim(coalesce(cert_no,''))=''",[cert_clean($value),$id])->rowCount()) $changes['attrs']='attrs';
+          continue;
+        }
+        if (preg_match('~^(?:ссылка на |url )?(?:сертификат|деклараци)~iu',$key) && ($document=cert_registry_url($value))) {
+          if (q("UPDATE products SET cert_url=? WHERE id=? AND trim(coalesce(cert_url,''))=''",[$document,$id])->rowCount()) $changes['attrs']='attrs';
+          continue;
+        }
+        $canonical=$tradeCode ?? (isset(PRODUCT_DIMENSIONS[$name]) ? $name : null);
+        $a=$canonical ? ($byCode[$canonical] ?? null) : ($known[$key] ?? null);
         if (!$a) {
           $code = 'mp_' . substr(hash('sha256',$key),0,20);
           $aid = q_ins('attributes',['code'=>$code,'name'=>$name,'type'=>'text','filter'=>0,'sort'=>1000]);
-          $known[$key] = $a = ['id'=>$aid,'type'=>'text'];
+          $known[$key] = $a = ['id'=>$aid,'type'=>'text','code'=>$code];
         }
+        $sourceKey='wb_attribute.'.$a['id'];
+        if (!setting_raw($sourceKey)) setting_save($sourceKey,true);
         $num = null;
         if ($a['type']==='number') {
           $normalized = str_replace(',', '.', $value);
           if (!is_numeric($normalized)) continue;
           $num = (float)$normalized;
         }
-        if (q('INSERT OR IGNORE INTO product_attrs (product_id,attribute_id,value_text,value_num) VALUES (?,?,?,?)',
+        if (q("INSERT INTO product_attrs (product_id,attribute_id,value_text,value_num) VALUES (?,?,?,?) ON CONFLICT(product_id,attribute_id) DO UPDATE SET value_text=excluded.value_text,value_num=excluded.value_num WHERE product_attrs.value_num IS NULL AND trim(coalesce(product_attrs.value_text,''))=''",
           [$id,$a['id'],$num === null ? $value : null,$num])->rowCount()) $changes['attrs'] = 'attrs';
+        if ($draft && trim((string)($draft['attrs'][$a['code']] ?? ''))==='') {
+          $draft['attrs'][$a['code']]=$num ?? $value;
+          $draftFilled=true;
+        }
       }
-      $gallery = q_all('SELECT ph.file,ph.ext,ph.orig_name,pp.sort FROM product_photos pp JOIN photos ph ON ph.id=pp.photo_id WHERE pp.product_id=? ORDER BY pp.sort, ph.id',[$id]);
-      $preferred = null;
+      if (!empty($draftFilled)) draft_save('product',$id,$draft);
+      $gallery = q_all('SELECT ph.id,ph.file,ph.ext,ph.orig_name,pp.sort FROM product_photos pp JOIN photos ph ON ph.id=pp.photo_id WHERE pp.product_id=? ORDER BY pp.sort, ph.id',[$id]);
       $seen = [];
       foreach ($gallery as $photo) {
         if ($photo['ext'] !== 'cdn') continue;
         [$provider, $key] = mp_photo_identity($photo['file']);
-        $preferred ??= $provider;
         $seen[$provider][$key] = true;
       }
       $legacy = array_fill_keys(array_column(array_filter($gallery,fn($ph)=>$ph['ext'] !== 'cdn'),'orig_name'),true);
-      $seedCover = $gallery && preg_match('~^oz-.*\.jpg$~i',$gallery[0]['orig_name'] ?? '');
+      $seedCover = !$draft && $gallery && preg_match('~^oz-.*\.jpg$~i',$gallery[0]['orig_name'] ?? '');
       $sort = $gallery ? (int)end($gallery)['sort']+1 : 0;
       foreach ($urls as $url) {
         $file = basename(parse_url($url, PHP_URL_PATH));
         [$provider, $key] = mp_photo_identity($url);
-        $preferred ??= $provider;
-        if ($provider !== $preferred || isset($seen[$provider][$key]) || ($source === 'WB' && preg_match('~^\d+\.webp$~i',$file) && isset($legacy[$file]))) continue;
+        if (isset($seen[$provider][$key]) || ($code === 'wb' && preg_match('~^\d+\.webp$~i',$file) && isset($legacy[$file]))) continue;
         $seen[$provider][$key] = true;
         $ph = q_ins('photos',['file'=>$url,'ext'=>'cdn','orig_name'=>$file,'created_at'=>now()]);
         $position = $seedCover ? (int)$gallery[0]['sort']-1 : $sort++;
@@ -144,46 +263,103 @@ function mp_fill_card(&$id, $sku, $title, $category, $source, $link, $descriptio
         q_ins('product_photos',['product_id'=>$id,'photo_id'=>$ph,'sort'=>$position,'alt'=>'']);
         $changes['photos']='photos';
       }
+      if ($draft && isset($changes['photos']) &&
+          array_map('intval',array_column($draft['photos'] ?? [],'id'))===array_map('intval',array_column($gallery,'id'))) {
+        $draft['photos']=product_snapshot($id)['photos'];
+        draft_save('product',$id,$draft);
+      }
       if ($changes) {
         q('UPDATE products SET updated_at=? WHERE id=?',[now(),$id]);
         version_add('product',$id,product_snapshot($id),'publish','Фото и данные с маркетплейса');
+        $stamp = setting_raw('mp_import_stamp.'.$id) ?: [];
+        if (in_array('created', $changes, true)) $stamp['created'] = now();
+        $stamp['updated'] = now();
+        $stamp['source'] = ['wb'=>'WB','ozon'=>'Ozon','ymarket'=>'Яндекс Маркет'][$code];
+        setting_save('mp_import_stamp.'.$id, $stamp);
       }
       $db->commit();
       return array_values($changes);
   } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
 }
 
-function mp_import_content() {
+function mp_import_content(bool $restoreDeleted = false, string $only = '') {
   $lock = fopen(cfg('data_dir') . '/mp-content.lock','c');
   if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) return ['status'=>'busy'];
   try {
     q('CREATE TABLE IF NOT EXISTS mp_excluded_skus (sku TEXT PRIMARY KEY COLLATE NOCASE)');
-    $cfg = mp_api_settings(); $site=[];
-    foreach (q_all('SELECT id,sku,description FROM products') as $p) {
-      $k=norm_code($p['sku']);
-      $site[$k] = array_key_exists($k,$site) ? null : $p;
-    }
-    $report=['catalog_import'=>1,'at'=>now(),'status'=>'done','sources'=>[],'errors'=>[]];
-    $sources=[];
-    if ($cfg['wb_token']) $sources['WB']=mp_wb_content($cfg['wb_token']);
-    if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) $sources['Ozon']=mp_ozon_content($cfg,$site,$report['errors']);
-    if (!$sources) $report['errors'][]='Заполните ключи в разделе «Маркетплейсы».';
-    foreach ($sources as $source=>$cards) {
-      $stats=['excluded'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0];
+    $cfg=mp_api_settings();
+    $report=['catalog_import'=>1,'at'=>now(),'status'=>'done','sources'=>[],'errors'=>[],'conflicts'=>[],'excluded_examples'=>[],'unlinked_ozon'=>[],'unlinked_ymarket'=>[],'new_products'=>[]];
+    $photoProducts=[];
+    $loaders=[];
+    if ($cfg['wb_token']) $loaders['WB']=fn()=>mp_wb_content($cfg['wb_token']);
+    if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) $loaders['Ozon']=fn()=>mp_ozon_link_rows($cfg);
+    if ($cfg['ymarket_token'] && $cfg['ymarket_business_id']) $loaders['Яндекс Маркет']=fn()=>mp_ymarket_link_rows($cfg);
+    if (!$loaders) $report['errors'][]='Заполните ключи в разделе «Маркетплейсы».';
+    foreach ($loaders as $source=>$load) {
+      $code = ['WB'=>'wb','Ozon'=>'ozon','Яндекс Маркет'=>'ymarket'][$source];
+      if ($only!=='' && $only!==$code) continue;
+      $stats=['excluded'=>0,'deleted_skipped'=>0,'restored'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0,'identity'=>0,'links'=>0,'conflicts'=>0];
       try {
-        foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand]) {
+        $cards = iterator_to_array($load(),false);
+        $offers = [];
+        $externalIds = [];
+        $stats['received']=count($cards);
+        foreach ($cards as [$offer,,,,,,,,$externalId]) {
+          $offer = mb_strtolower(trim((string)$offer));
+          if ($offer !== '') $offers[$offer][$externalId] = true;
+          if ($externalId !== '') $externalIds[$externalId][$offer] = true;
+        }
+        foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand,$externalId,$taxonomy]) {
           $sku = trim((string)$sku);
-          $id = (int)q_val('SELECT id FROM products WHERE sku=?',[$sku]);
-          if (!$id && q_val('SELECT 1 FROM mp_excluded_skus WHERE sku=?',[$sku])) continue;
-          if ($id) $stats['matched']++;
+          if ($sku === '') { $stats['incomplete']++; continue; }
           try {
-            $changes=mp_fill_card($id,$sku,$title,$category,$source,$link,$desc,$attrs,$urls,$brand);
+            if (count($offers[mb_strtolower($sku)] ?? []) > 1 || count($externalIds[$externalId] ?? []) > 1) {
+              throw new DomainException('Площадка вернула неоднозначную пару артикула и ID.');
+            }
+            $matched = mp_resolve_product($code,$externalId,$sku,$link);
+            $id = $matched['id'];
+            $deleted = $matched['deleted'] || (!$id && q_val('SELECT 1 FROM mp_excluded_skus WHERE sku=?',[$sku]));
+            if ($deleted && !$restoreDeleted) { $stats['deleted_skipped']++; continue; }
+            if (!$id && $externalId === '') throw new DomainException('API не вернул ID карточки. Товар не создан.');
+            if (!$id && $code!=='wb') {
+              $report['unlinked_'.$code][]=['sku'=>$sku,'name'=>$title,'url'=>$link];
+              continue;
+            }
+            if ($id) $stats['matched']++;
+            if ($code==='ymarket' && $link==='') $stats['unmapped']=($stats['unmapped'] ?? 0)+1;
+            $changes=$code==='wb'
+              ? mp_fill_card($id,$sku,$title,$category,$code,$link,$desc,$attrs,$urls,$brand,$externalId,$restoreDeleted,$taxonomy)
+              : mp_attach_reference($id,$code,$sku,$link,$externalId,$restoreDeleted);
+            if (in_array('photos',$changes,true)) $photoProducts[(int)$id]=true;
+            if (in_array('excluded',$changes,true)) {
+              $label=$category ?: 'Без категории';
+              $report['excluded_examples'][$source][$label] ??= ['count'=>0,'example'=>$title];
+              $report['excluded_examples'][$source][$label]['count']++;
+            }
             if ($changes && !in_array($changes[0], ['incomplete','excluded'], true)) $stats['changed']++;
             foreach ($changes as $field) $stats[$field]++;
+            if ($deleted && (in_array('created',$changes,true) || ($matched['deleted'] && in_array('identity',$changes,true)))) {
+              q('DELETE FROM mp_excluded_skus WHERE sku=?',[$sku]);
+              $stats['restored']++;
+            }
+            if (in_array('created', $changes, true)) $report['new_products'][] = ['id'=>$id,'sku'=>$sku,'name'=>$title,'source'=>$source];
+          } catch (DomainException $e) {
+            $stats['conflicts']++;
+            $report['conflicts'][] = $source.' · '.$sku.($externalId !== '' ? ' · ID '.$externalId : '').': '.$e->getMessage();
           } catch (Throwable $e) { $report['errors'][]=$source.' · '.$sku.': '.$e->getMessage(); }
         }
       } catch (Throwable $e) { $report['errors'][]=$source.': '.$e->getMessage(); }
       $report['sources'][$source]=$stats;
+    }
+    $scopeKeys=['wb'=>'wb_token','ozon'=>'ozon_api_key','ymarket'=>'ymarket_token'];
+    if (isset($scopeKeys[$only])) {
+      foreach (array_diff_key($scopeKeys,[$only=>true]) as $key) $cfg[$key]='';
+    }
+    if ($photoProducts && cfg('mp_auto_fingerprint',true)) {
+      try {
+        require_once APP_DIR.'/lib/photo_scan.php';
+        $report['photo_scan']=gallery_scan_pending(160,array_keys($photoProducts));
+      } catch (Throwable $e) { $report['errors'][]='Проверка фотографий: '.$e->getMessage(); }
     }
     mp_refresh_prices($cfg,$report['errors']);
     setting_save('mp_content_last',$report);

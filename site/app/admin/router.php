@@ -79,6 +79,7 @@ if (!admin_user()) {
 $r0 = $a[0] ?? '';
 switch ($r0) {
   case '': case 'login': require __DIR__ . '/dashboard.php'; break;
+  case 'notifications': require __DIR__.'/notifications.php'; break;
   case 'products': require __DIR__ . '/products.php'; break;
   case 'upload': require __DIR__ . '/upload.php'; break;
   case 'images': require __DIR__ . '/images.php'; break;

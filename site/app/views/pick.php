@@ -31,7 +31,7 @@ $attrsF = array_filter(attributes_all(), fn($a) => $a['filter'] && $a['type'] ==
         <div class="field"><span class="lbl"><?= h($a['name']) ?>, <?= h($a['unit']) ?></span>
           <div class="range"><label><span class="sr">от</span><input type="number" inputmode="decimal" name="a[<?= h($a['code']) ?>][min]" placeholder="от"></label><span aria-hidden="true">—</span><label><span class="sr">до</span><input type="number" inputmode="decimal" name="a[<?= h($a['code']) ?>][max]" placeholder="до"></label></div></div>
       <?php endforeach; ?>
-      <div class="field sel"><label for="pr-brand">Производитель</label>
+      <div class="field sel"><label for="pr-brand">Бренд</label>
         <select id="pr-brand" name="brand[]"><option value="">Любой</option><?php foreach (brands_all() as $b): if ($b['cnt']): ?><option value="<?= h($b['slug']) ?>"><?= h($b['name']) ?></option><?php endif; endforeach; ?></select></div>
       <button class="btn btn-primary btn-lg picker-go" type="submit" data-goal="pick_used"><?= icon('search') ?><span>Найти</span></button>
     </form>
@@ -42,7 +42,7 @@ $attrsF = array_filter(attributes_all(), fn($a) => $a['filter'] && $a['type'] ==
   <div class="section"><?php partial('measure'); ?></div>
 
   <section class="section" aria-labelledby="pk3">
-    <div class="sec-h"><h2 id="pk3">Марки в каталоге</h2></div>
+    <div class="sec-h"><h2 id="pk3">Бренды в каталоге</h2></div>
     <div class="makes2">
       <?php foreach (car_tree() as $mk): $n = count($mk['models']); ?>
         <a class="make2" href="/avto/<?= h($mk['slug']) ?>"><b><?= h($mk['name']) ?></b><small><?= $n ?> <?= plural($n, 'модель', 'модели', 'моделей') ?></small><?= icon('chevron-r') ?></a>

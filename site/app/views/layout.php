@@ -38,9 +38,12 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <?php if ($canon): ?><meta property="og:url" content="<?= h(site_url($canon)) ?>">
 <?php endif; ?>
 <meta property="og:image" content="<?= h($og) ?>">
+<?php if (!isset($M['og_image']) || !str_starts_with($M['og_image'],'https://') || str_starts_with($M['og_image'],rtrim(cfg('site_url'),'/').'/')): ?>
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<?php endif; ?>
 <meta property="og:image:alt" content="AVTO-M — автозапчасти с подбором по автомобилю">
+<meta name="twitter:image" content="<?= h($og) ?>">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="<?= h($M['og_title'] ?? $title) ?>">
 <meta name="twitter:description" content="<?= h($desc) ?>">
@@ -64,12 +67,9 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <div class="preview-bar" role="status"><?= icon('info') ?> Предпросмотр: показан черновик. Посетители видят опубликованную версию. <a href="/admin">Вернуться в админку</a></div>
 <?php endif; ?>
 
-<!-- 30.11: верхняя строка (логотип, адрес, часы, телефон) уезжает вместе со страницей; синяя строка с разделами, поиском,
-     сравнением и корзиной всегда на экране -->
 <header class="hd" id="top">
   <div class="wrap hd-top">
-    <a class="logo" href="/" aria-label="AVTO-M — на главную"><img class="logo-img" src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M. Качество по доступной цене"></a>
-    <p class="hd-slogan"><?= h($s['header_note']) ?></p>
+    <a class="hd-company-logo" href="/" aria-label="AVTO-M — на главную"><img src="<?= h($logo) ?>" alt="AVTO-M" width="220" height="68"></a>
     <span class="hd-info"><?= icon('pin') ?><span><?= h($s['address_short']) ?><small><?= h($s['region']) ?></small></span></span>
     <span class="hd-info"><?= icon('clock') ?><span><?= h($s['hours']) ?><small>Перед визитом позвоните</small></span></span>
     <div class="hd-contacts">
@@ -81,24 +81,30 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <div class="head" id="header" data-head>
 <div class="hbar">
   <div class="wrap">
-    <div class="hbar-in">
-      <a class="hb-logo" href="/" aria-label="AVTO-M — на главную"><img src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M"></a>
-      <button class="hd-cat" type="button" aria-expanded="false" aria-controls="menu" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span>Каталог продукции</span></button>
-      <nav class="hb-nav" aria-label="Основное меню">
-        <?php foreach ($sections as $k => [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?> data-k="<?= $k ?>"><?= $t ?></a><?php endforeach; ?>
-      </nav>
+    <div class="hbar-shell">
+      <div class="hbar-in">
+        <a class="hb-logo" href="/" aria-label="AVTO-M — на главную"><img src="<?= h($logo) ?>" width="220" height="68" alt="AVTO-M"></a>
+        <button class="hd-cat" type="button" aria-expanded="false" aria-controls="menu" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span>Каталог</span></button>
+        <nav class="hb-nav" aria-label="Основное меню">
+          <a class="hb-vin-link" href="/podbor" data-lead="vin">Подбор по VIN</a>
+          <?php foreach (array_slice($sections, 2) as [$url, $label]): ?>
+            <a href="<?= h($url) ?>"<?= $navActive($url) ?>><?= h($label) ?></a>
+          <?php endforeach; ?>
+        </nav>
+        <div class="hb-actions">
+          <a class="hb-btn hb-call" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click" aria-label="Позвонить: <?= h($s['phone']) ?>"><?= icon('phone') ?><span><?= h($s['phone']) ?></span></a>
+          <button class="hd-ic hd-ic-theme" type="button" data-theme-toggle aria-label="Тёмная тема" aria-pressed="false" title="Светлая или тёмная тема"><span class="th-ic th-ic-moon"><?= icon('moon') ?></span><span class="th-ic th-ic-sun"><?= icon('sun') ?></span><span class="th-l">Тема</span></button>
+          <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение" title="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
+          <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" title="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
+          <button class="hb-btn hb-menu" type="button" aria-expanded="false" aria-controls="menu" aria-label="Меню" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span><span>Меню</span></button>
+        </div>
+      </div>
       <form class="search" action="/search" method="get" role="search" data-search>
         <label class="sr" for="q">Поиск по названию, артикулу или номеру</label>
-        <?= icon('search', 'search-i') ?>
-        <input id="q" name="q" type="search" placeholder="Поиск детали" data-ph-long="Название, артикул или номер детали" autocomplete="off" value="<?= h($_GET['q'] ?? '') ?>" aria-autocomplete="list" aria-controls="suggest" enterkeyhint="search">
-        <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?></button>
+        <textarea id="q" name="q" rows="1" maxlength="160" placeholder="Название или артикул" autocomplete="off" aria-autocomplete="list" aria-controls="suggest" enterkeyhint="search" spellcheck="false"><?= h($_GET['q'] ?? '') ?></textarea>
+        <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?><span>Найти</span></button>
         <div class="suggest" id="suggest" role="listbox" hidden></div>
       </form>
-      <button class="hd-ic hd-ic-theme" type="button" data-theme-toggle aria-label="Тёмная тема" aria-pressed="false" title="Светлая или тёмная тема"><span class="th-ic th-ic-moon"><?= icon('moon') ?></span><span class="th-ic th-ic-sun"><?= icon('sun') ?></span><span class="th-l">Тема</span></button>
-      <a class="hd-ic hd-ic-cmp" href="/compare" aria-label="Сравнение" title="Сравнение"><?= icon('compare') ?><span>Сравнение</span><b class="badge" data-count="compare" hidden>0</b></a>
-      <a class="hd-ic hd-ic-cart" href="/cart" aria-label="Корзина" title="Корзина" data-cart-target><?= icon('bag') ?><span>Корзина</span><b class="badge" data-count="cart" hidden>0</b></a>
-      <a class="hb-btn hb-call" href="<?= h(phone_href($s['phone'])) ?>" data-goal="phone_click" aria-label="Позвонить: <?= h($s['phone']) ?>"><?= icon('phone') ?></a>
-      <button class="hb-btn hb-menu" type="button" aria-expanded="false" aria-controls="menu" aria-label="Меню" data-menu-open><span class="burger" aria-hidden="true"><i></i><i></i><i></i></span></button>
     </div>
   </div>
 </div>
@@ -139,20 +145,24 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
           <a href="mailto:<?= h($s['email']) ?>"><?= h($s['email']) ?></a>
           <span><?= h($s['address']) ?></span>
           <span><?= h($s['hours']) ?></span>
-          <div class="theme-pick" role="radiogroup" aria-label="Оформление сайта">
-            <span class="theme-pick-l">Оформление</span>
-            <div class="theme-seg">
-              <button type="button" role="radio" aria-checked="false" data-theme-set="auto" title="Как на устройстве, ночью — тёмная"><?= icon('auto') ?><span>Авто</span></button>
-              <button type="button" role="radio" aria-checked="false" data-theme-set="light"><?= icon('sun') ?><span>Светлая</span></button>
-              <button type="button" role="radio" aria-checked="false" data-theme-set="dark"><?= icon('moon') ?><span>Тёмная</span></button>
+          <div class="ft-preferences">
+            <div class="theme-pick" role="radiogroup" aria-label="Оформление сайта">
+              <span class="theme-pick-l">Оформление</span>
+              <div class="theme-seg">
+                <button type="button" role="radio" aria-checked="false" data-theme-set="auto" title="Как на устройстве, ночью — тёмная"><?= icon('auto') ?><span>Авто</span></button>
+                <button type="button" role="radio" aria-checked="false" data-theme-set="light"><?= icon('sun') ?><span>Светлая</span></button>
+                <button type="button" role="radio" aria-checked="false" data-theme-set="dark"><?= icon('moon') ?><span>Тёмная</span></button>
+              </div>
+            </div>
+            <div class="ft-studio">
+              <div class="ft-studio-credit">
+                <img src="/assets/img/baza-studio.webp" alt="" width="32" height="32" loading="lazy" decoding="async">
+                <p>Сайт создан креативной студией разработки <strong>Baza Digital</strong></p>
+              </div>
+              <a class="ft-studio-button" href="https://bazadigital.ru/" target="_blank" rel="noopener">Хочу такой сайт</a>
             </div>
           </div>
         </div>
-      </div>
-      <div class="studio-credit">
-        <img src="/assets/img/baza-studio.webp" alt="" width="44" height="44" loading="lazy">
-        <div><p>Сайт создан креативной студией разработки <strong>База Digital</strong></p><p>Собираем сайты, CRM и ботов в одну систему, чтобы вы быстрее отвечали клиентам, закрывали больше сделок и зарабатывали больше.</p></div>
-        <a class="btn studio-link" href="https://bazadigital.ru/" target="_blank" rel="noopener">Хочу такой сайт <?= icon('arrow') ?></a>
       </div>
       <div class="ft-bottom">
         <p>© <?= date('Y') ?> AVTO-M · <?= h($s['org_name']) ?> · ИНН <?= h($s['inn']) ?> · ОГРНИП <?= h($s['ogrnip']) ?>. Информация на сайте не является публичной офертой. Wildberries и Ozon — товарные знаки их правообладателей.</p>
@@ -190,23 +200,24 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       <button class="drawer-close" type="button" aria-label="Закрыть меню" data-menu-close><?= icon('close') ?></button>
     </div>
     <div class="drawer-body">
-      <p class="drawer-h">Каталог</p>
-      <div class="drawer-cats">
-        <?php foreach ($cats as $c): $ph = photo_row($c['photo_id']); ?>
-          <a class="drawer-cat" href="/catalog/<?= h($c['slug']) ?>"><span class="drawer-cat-img"><img src="<?= h($c['image']) ?>" alt="" loading="lazy" decoding="async"></span><span class="drawer-cat-t"><?= h($c['name']) ?><small><?= (int)$c['cnt'] ?> <?= plural($c['cnt'], 'товар', 'товара', 'товаров') ?></small></span></a>
-        <?php endforeach; ?>
-      </div>
-      <a class="drawer-wide" href="/catalog"><?= icon('catalog') ?><span>Весь каталог</span><?= icon('chevron-r') ?></a>
-      <a class="drawer-wide" href="/podbor"><?= icon('car') ?><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a>
-      <a class="drawer-wide" href="/podbor#vin"><?= icon('hash') ?><span>Подбор по VIN-номеру</span><?= icon('chevron-r') ?></a>
-      <?php $tree = car_tree(); if ($tree): ?>
-      <div class="drawer-makes"><?php foreach ($tree as $mk): ?><a href="/avto/<?= h($mk['slug']) ?>"><?= h($mk['name']) ?></a><?php endforeach; ?></div>
-      <?php endif; ?>
-
       <p class="drawer-h">Покупателям</p>
       <nav class="drawer-nav" aria-label="Разделы сайта">
         <?php foreach ($sections as [$u, $t]): ?><a href="<?= $u ?>"<?= $navActive($u) ?>><?= $t ?><?= icon('chevron-r') ?></a><?php endforeach; ?>
       </nav>
+      <div class="drawer-quick" aria-label="Каталог и подбор">
+        <a class="drawer-wide" href="/catalog"><?= icon('catalog') ?><span>Весь каталог</span><?= icon('chevron-r') ?></a>
+        <a class="drawer-wide" href="/podbor"><?= icon('car') ?><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a>
+        <a class="drawer-wide" href="/podbor#vin"><?= icon('hash') ?><span>Подбор по VIN-номеру</span><?= icon('chevron-r') ?></a>
+      </div>
+      <p class="drawer-h">Каталог</p>
+      <div class="drawer-cats">
+        <?php foreach ($cats as $c): ?>
+          <a class="drawer-cat" href="/catalog/<?= h($c['slug']) ?>"><span class="drawer-cat-img"><img src="<?= h($c['image']) ?>" alt="" loading="lazy" decoding="async"></span><span class="drawer-cat-t"><?= h($c['name']) ?><small><?= (int)$c['cnt'] ?> <?= plural($c['cnt'], 'товар', 'товара', 'товаров') ?></small></span></a>
+        <?php endforeach; ?>
+      </div>
+      <?php $tree = car_tree(); if ($tree): ?>
+      <div class="drawer-makes"><?php foreach ($tree as $mk): ?><a href="/avto/<?= h($mk['slug']) ?>"><?= h($mk['name']) ?></a><?php endforeach; ?></div>
+      <?php endif; ?>
 
       <div class="theme-pick theme-pick-drawer" role="radiogroup" aria-label="Оформление сайта">
         <span class="theme-pick-l">Оформление</span>

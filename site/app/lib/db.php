@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 10;
+const DB_SCHEMA_VERSION = 22;
 
 function db() {
   static $pdo = null;
@@ -168,6 +168,88 @@ SQL);
   $pdo->exec('CREATE INDEX IF NOT EXISTS products_sort ON products(sort,id);
     CREATE INDEX IF NOT EXISTS photos_product_order ON product_photos(product_id,sort,photo_id);
     CREATE INDEX IF NOT EXISTS compat_product ON compat(product_id)');
+  if ($from < 11) {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS lead_numbers(lead_id INTEGER PRIMARY KEY, day TEXT NOT NULL, seq INTEGER NOT NULL, UNIQUE(day,seq));
+      INSERT OR IGNORE INTO lead_numbers SELECT id,substr(created_at,1,10),row_number() OVER(PARTITION BY substr(created_at,1,10) ORDER BY id) FROM leads;
+      CREATE TRIGGER IF NOT EXISTS lead_daily_number AFTER INSERT ON leads BEGIN
+        INSERT INTO lead_numbers VALUES(NEW.id,substr(NEW.created_at,1,10),(SELECT COALESCE(MAX(seq),0)+1 FROM lead_numbers WHERE day=substr(NEW.created_at,1,10))); END;
+      CREATE TABLE IF NOT EXISTS inbox_messages(message_key TEXT PRIMARY KEY,lead_id INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS outbound_events(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL,title TEXT NOT NULL,kind TEXT NOT NULL,target INTEGER NOT NULL,attempt INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS admin_push(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,endpoint TEXT UNIQUE NOT NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,last_ok INTEGER);");
+  }
+  if ($from < 12) {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS lead_mail_delivery (
+      message_id TEXT PRIMARY KEY, lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      recipient TEXT NOT NULL, state TEXT NOT NULL
+    )");
+  }
+  if ($from < 13) {
+    $pdo->exec('ALTER TABLE products ADD COLUMN rating_override REAL');
+  }
+  if ($from < 14) {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS mp_product_ids (
+      market TEXT NOT NULL, external_id TEXT NOT NULL,
+      product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      offer_code TEXT NOT NULL, listing_key TEXT NOT NULL DEFAULT '', retired INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(market,external_id), UNIQUE(market,product_id)
+    )");
+  }
+  if ($from < 15) {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS lead_mail_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL UNIQUE REFERENCES lead_events(id) ON DELETE CASCADE
+    );
+    INSERT OR IGNORE INTO lead_mail_alerts(event_id)
+      SELECT id FROM lead_events WHERE user_name='Почтовый сервер' AND text LIKE 'Ответ не доставлен · %' ORDER BY id");
+  }
+  if ($from < 16) {
+    $pdo->exec("ALTER TABLE outbound_events ADD COLUMN delivery_key TEXT;
+      ALTER TABLE admin_push ADD COLUMN last_code INTEGER;
+      ALTER TABLE admin_push ADD COLUMN last_attempt INTEGER;
+      CREATE TRIGGER admin_push_clear_queue AFTER DELETE ON admin_push BEGIN
+        DELETE FROM outbound_events WHERE kind='push' AND target=OLD.id;
+      END;
+      CREATE TRIGGER admin_push_change_owner AFTER UPDATE OF user_id ON admin_push WHEN OLD.user_id<>NEW.user_id BEGIN
+        DELETE FROM outbound_events WHERE kind='push' AND target=OLD.id;
+      END");
+  }
+  if ($from < 17) {
+    $pdo->exec('ALTER TABLE products ADD COLUMN market_order TEXT');
+    $defaultCount = (int)$pdo->query("SELECT COUNT(*) FROM marketplaces WHERE (code='wb' AND sort=10)
+      OR (code='ozon' AND sort=20) OR (code='avito' AND sort=30) OR (code='ymarket' AND sort=40)")->fetchColumn();
+    if ($defaultCount===4) $pdo->exec("UPDATE marketplaces SET sort=CASE code WHEN 'ymarket' THEN 30 ELSE 40 END WHERE code IN ('ymarket','avito')");
+    $pdo->exec("UPDATE marketplaces SET active=1 WHERE code='avito' AND builtin=1");
+  }
+  if ($from < 18) $pdo->exec("ALTER TABLE products ADD COLUMN spec_public TEXT;
+    CREATE TABLE photo_fingerprints (
+      photo_id INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      signature TEXT NOT NULL DEFAULT '',
+      retry_at INTEGER NOT NULL DEFAULT 0
+    )");
+  if ($from < 19) {
+    $save=$pdo->prepare("INSERT OR IGNORE INTO attributes(code,name,type,sort) VALUES (?,?,'text',1000)");
+    foreach (['trade-tnved','trade-okpd2','trade-seller-code'] as $code) $save->execute([$code,PRODUCT_TRADE_CODES[$code]]);
+  }
+  if ($from < 20) {
+    $save=$pdo->prepare("INSERT OR IGNORE INTO attributes(code,name,type,sort) VALUES ('trade-ean',?,'text',1000)");
+    $save->execute([PRODUCT_TRADE_CODES['trade-ean']]);
+  }
+  if ($from < 21) {
+    $save=$pdo->prepare("INSERT OR IGNORE INTO attributes(code,name,type,sort) VALUES (?,'Модель автомобиля','text',1000)");
+    $save->execute([PRODUCT_VEHICLE_MODEL]);
+  }
+  if ($from < 22) {
+    $save=$pdo->prepare("INSERT OR IGNORE INTO attributes(code,name,type,unit,sort) VALUES (?,?,?,?,1000)");
+    $save->execute([PRODUCT_VEHICLE_MAKE,'Марка автомобиля','text','']);
+    foreach (PRODUCT_DIMENSIONS as $code=>[$label,$unit]) $save->execute([$code,$label,'number',$unit]);
+    $update=$pdo->prepare('UPDATE settings SET value=? WHERE key=?');
+    foreach ($pdo->query("SELECT key,value FROM settings WHERE key GLOB 'category_specs.*'")->fetchAll() as $row) {
+      $selected=json_decode($row['value'],true);
+      if (!is_array($selected)) continue;
+      $selected=array_values(array_unique(array_merge(['_sku','_brand','_category','_fit'],$selected,['_kit'])));
+      $update->execute([json_encode($selected),$row['key']]);
+    }
+  }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();
 }

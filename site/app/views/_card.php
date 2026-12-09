@@ -9,9 +9,14 @@ $b = product_brand($p);
 $ph = product_photo($p);
 $url = product_url($p);
 $match = $p['match'] ?? null;
+if (!empty($listReturn)) $url.='?'.http_build_query(['from'=>$listReturn]);
 $spec = [];
+$specKeys = [];
 foreach (attributes_all() as $a) {
-  if (!$a['in_card'] || !isset($p['attrs'][$a['code']]) || $a['type'] !== 'number') continue;
+  if (!$a['in_card'] || !isset($p['attrs'][$a['code']]) || $a['type'] !== 'number' || product_spec_internal($a)) continue;
+  $key=product_spec_key($a);
+  if (isset($specKeys[$key])) continue;
+  $specKeys[$key]=true;
   $spec[] = attr_value($a, $p['attrs'][$a['code']]);
   if (count($spec) >= 2) break;
 }
@@ -23,7 +28,7 @@ $title = $b ? trim(preg_replace('~\s{2,}~u', ' ', str_ireplace($b['name'], '', $
 $badge = $p['badge'] ? mb_strtolower($p['badge']) : '';
 $bc = $badge === '' ? '' : (str_contains($badge, 'нов') ? ' b-new' : (str_contains($badge, 'акци') ? ' b-sale' : (str_contains($badge, 'хит') ? ' b-hit' : '')));
 ?>
-<article class="pc<?= $view === 'list' ? ' pc-row' : '' ?><?= !empty($more) ? ' is-more' : '' ?>" data-product="<?= (int)$p['id'] ?>">
+<article class="pc<?= $view === 'list' ? ' pc-row' : '' ?><?= !empty($more) ? ' is-more' : '' ?>" <?= !empty($listReturn) ? 'id="catalog-item-'.(int)$p['id'].'" ' : '' ?>data-product="<?= (int)$p['id'] ?>">
   <a class="pc-img" href="<?= h($url) ?>" tabindex="-1" aria-hidden="true">
     <?php if ($ph): ?>
     <?= picture($ph, $p['name'], $view === 'list' ? '200px' : '(max-width: 599px) 46vw, (max-width: 1099px) 30vw, 240px', !empty($eager)) ?>
@@ -33,13 +38,14 @@ $bc = $badge === '' ? '' : (str_contains($badge, 'нов') ? ' b-new' : (str_con
   </a>
   <button class="pc-cmp" type="button" data-compare="<?= (int)$p['id'] ?>" aria-pressed="false" aria-label="Добавить к сравнению"><?= icon('compare') ?></button>
   <div class="pc-body">
-    <?php if ((!empty($p['price_from']) || !empty($p['site_offer']))): ?><div class="pc-mp-prices"><?php include __DIR__.'/_mp_prices.php'; ?></div><?php elseif ($p['price_from']): ?><p class="pc-price">от <?= h(fmt_price($p['price_from'])) ?></p><?php endif; ?>
-    <h3 class="pc-title"><a href="<?= h($url) ?>" title="<?= h($p['name']) ?>"><?= h($title) ?></a></h3>
-    <p class="pc-meta">Арт. <?= h($p['sku']) ?></p>
+    <div class="pc-mp-prices"><?php include __DIR__.'/_mp_prices.php'; ?></div>
+    <h3 class="pc-title"><a href="<?= h($url) ?>" title="<?= h($p['name']) ?>"><span class="pc-title-text"><?= h($title) ?></span></a></h3>
+    <?php partial('mp_rating', ['p'=>$p,'ratingLink'=>$url.'#reviews']); ?>
+    <p class="pc-meta"><span>Арт.&nbsp;<?= h($p['sku']) ?></span><button class="copy pc-copy" type="button" data-copy="<?= h($p['sku']) ?>" aria-label="Скопировать артикул <?= h($p['sku']) ?>"><?= icon('copy') ?></button></p>
     <?php if ($match === 'yes'): ?><p class="pc-fit ok"><?= icon('check-circle') ?>Подходит к вашей машине</p>
     <?php elseif ($match === 'check'): ?><p class="pc-fit warn"><?= icon('alert') ?>Уточните кузов</p>
     <?php else: ?><p class="pc-fit"><?= icon('car') ?><span><?= h($fit) ?></span></p><?php endif; ?>
-    <p class="pc-spec"><?= h(implode(' · ', $spec)) ?></p>
+    <?php if ($spec): ?><p class="pc-spec"><?= h(implode(' · ', $spec)) ?></p><?php endif; ?>
     <div class="pc-btns">
       <?php if (has_mp($p)): ?>
         <?= mp_buttons($p, '', true) ?>

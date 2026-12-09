@@ -152,7 +152,24 @@
   d.addEventListener('click', function (e) { var b = e.target.closest('[data-confirm]'); if (b && !confirm(b.getAttribute('data-confirm'))) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 
   // копирование
-  d.addEventListener('click', function (e) { var c = e.target.closest('[data-copy]'); if (c && navigator.clipboard) navigator.clipboard.writeText(c.getAttribute('data-copy')).then(function () { toast('Скопировано'); }); });
+  d.addEventListener('click', async function (e) {
+    const button = e.target.closest('[data-copy]');
+    if (!button) return;
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      toast('Артикул скопирован');
+    } catch (error) {
+      const sku = button.closest('[data-id]')?.querySelector('[data-row-sku]');
+      if (sku) {
+        const range = d.createRange();
+        range.selectNodeContents(sku);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      toast('Выделите значение и скопируйте вручную');
+    }
+  });
 
   // автоотправка фильтров
   $$('[data-autosubmit]').forEach(function (f) { var t; f.addEventListener('input', function (e) { clearTimeout(t); t = setTimeout(function () { if (f.closest('.a-main') && f.matches('.a-filters') && location.pathname.endsWith('/admin/products') && $('[data-product-loading]')) $('[data-product-loading]').hidden = false; f.submit(); }, e.target.type === 'search' ? 450 : 0); }); });
@@ -183,13 +200,21 @@
   if (slug && src && !slug.value) slug.placeholder = 'соберётся из названия';
 
   // проверка ссылок маркетплейсов на лету
-  $$('[data-mp-url]').forEach(function (inp) {
+  $$('[data-mp-domains]').forEach(function (inp) {
     inp.addEventListener('blur', function () {
-      var v = inp.value.trim(), mp = inp.getAttribute('data-mp-url'), fld = inp.closest('.a-field');
-      var ok = !v || (mp === 'wb' ? /^https:\/\/([a-z0-9-]+\.)?(wildberries\.ru|wb\.ru)\//i : /^https:\/\/([a-z0-9-]+\.)?ozon\.ru\//i).test(v);
-      fld.classList.toggle('is-err', !ok);
-      var e = $('.a-err', fld); if (!e) { e = d.createElement('p'); e.className = 'a-err'; fld.appendChild(e); }
-      e.textContent = ok ? '' : (mp === 'wb' ? 'Нужна ссылка с wildberries.ru' : 'Нужна ссылка с ozon.ru'); e.hidden = ok;
+      var value = inp.value.trim(), domains = JSON.parse(inp.getAttribute('data-mp-domains')), field = inp.closest('.a-field');
+      var ok = !value;
+      if (value) try {
+        var url = new URL(value);
+        ok = url.protocol === 'https:' && (!domains.length || domains.some(function (domain) {
+          return url.hostname === domain || url.hostname.endsWith('.' + domain);
+        }));
+      } catch (_) {}
+      field.classList.toggle('is-err', !ok);
+      var error = $('.a-err', field);
+      if (!error) { error = d.createElement('p'); error.className = 'a-err'; field.appendChild(error); }
+      error.textContent = ok ? '' : (domains.length ? 'Нужна ссылка с ' + domains.join(' или ') : 'Нужна ссылка с https://');
+      error.hidden = ok;
     });
   });
 
@@ -204,11 +229,32 @@
       list.insertBefore(drag, vertical ? over : over.nextSibling);
     });
     list.addEventListener('dragend', function () { if (!drag) return; drag.classList.remove('is-dragging'); drag = null; if (onDone) onDone(); });
-    list.addEventListener('mousedown', function (e) { var h = e.target.closest('.a-drag'); var row = e.target.closest('li, [data-rep-row]'); if (h && row) row.setAttribute('draggable', 'true'); });
+    if (list.hasAttribute('data-product-rows')) {
+      function clearDragArm() {
+        list.querySelector('[data-drag-armed]')?.removeAttribute('draggable');
+        list.querySelector('[data-drag-armed]')?.removeAttribute('data-drag-armed');
+      }
+      list.addEventListener('pointerdown', function (e) {
+        clearDragArm();
+        if (!list.hasAttribute('data-sortable') || !e.target.closest('.a-drag')) return;
+        const row = e.target.closest('li');
+        if (row?.parentNode === list) {
+          row.draggable = true;
+          row.setAttribute('data-drag-armed', '');
+        }
+      });
+      d.addEventListener('pointerup', clearDragArm);
+      list.addEventListener('dragend', clearDragArm);
+    } else {
+      list.addEventListener('mousedown', function (e) {
+        const row = e.target.closest('li, [data-rep-row]');
+        if (e.target.closest('.a-drag') && row) row.draggable = true;
+      });
+    }
   }
   $$('[data-sortable]').forEach(function (list) {
     var table = list.getAttribute('data-sortable'), base = { products: B + '/admin/products/order' }[table] || (B + '/admin/' + ({ makes: 'cars', models: 'cars' }[table] || table) + '/order');
-    $$('li[data-id]', list).forEach(function (li) { li.setAttribute('draggable', 'true'); });
+    if (table !== 'products') $$('li[data-id]', list).forEach(function (li) { li.draggable = true; });
     sortable(list, function () {
       var ids = $$('li[data-id]', list).map(function (li) { return li.getAttribute('data-id'); });
       post(base, { ids: ids, table: table }).then(function (r) { toast(r.ok ? 'Порядок сохранён' : 'Не удалось сохранить порядок'); });
@@ -385,63 +431,305 @@ document.addEventListener('click', function (e) {
     if (link && (link.matches('[data-product-nav]') || (link.origin === location.origin && link.pathname === productsPath)) && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) indicator.hidden=false;
   });
   document.addEventListener('submit',event => {
-    if (location.pathname.endsWith('/admin/products') && event.target.matches('.a-filters, .bulk-product-tools')) indicator.hidden=false;
-  });
-  const selectPage = document.querySelector('[data-select-page]');
-  if (selectPage) selectPage.addEventListener('change',() => {
-    document.querySelectorAll('input[form="bulk-remove"]').forEach(input => {input.checked=selectPage.checked;});
+    if (!event.defaultPrevented && location.pathname.endsWith('/admin/products') && event.target.matches('.a-filters, .bulk-product-tools')) indicator.hidden=false;
   });
   window.addEventListener('pageshow',() => {indicator.hidden=true;});
 })();
 
-(() => {
+function bindProductList(signal) {
+  const selectPage = document.querySelector('[data-select-page]');
+  if (selectPage) {
+    const rowBox = 'input[form="bulk-remove"][name="ids[]"]';
+    const list = document.querySelector('[data-product-rows]');
+    const count = document.querySelector('[data-selected-count]');
+    const syncSelection = () => {
+      const loaded = list.querySelectorAll(rowBox).length;
+      const selected = list.querySelectorAll(rowBox + ':checked').length;
+      selectPage.checked = loaded > 0 && selected === loaded;
+      selectPage.indeterminate = selected > 0 && selected < loaded;
+      count.textContent = 'Выбрано ' + selected + ' из ' + loaded;
+    };
+    selectPage.addEventListener('change',() => {
+      list.querySelectorAll(rowBox).forEach(input => {input.checked=selectPage.checked;});
+      syncSelection();
+    });
+    list.addEventListener('change',event => { if (event.target.matches(rowBox)) syncSelection(); });
+    list.addEventListener('productsappended',syncSelection);
+    window.addEventListener('pageshow',syncSelection,{signal});
+    syncSelection();
+  }
   const list = document.querySelector('[data-product-rows]');
   const continuation = document.querySelector('[data-product-continuation]');
   if (!list || !continuation) return;
   const next = () => continuation.querySelector('[data-product-next]');
   const status = continuation.querySelector('[data-product-load-status]');
+  const progress = continuation.querySelector('progress');
+  const label = continuation.querySelector('[data-product-progress]');
+  const spinner = continuation.querySelector('.product-list-spinner');
+  const total = Number(continuation.dataset.total);
+  const loadedIds = new Set(Array.from(list.children, row => row.dataset.id));
+  const bulk = document.getElementById('bulk-remove');
+  const bulkButtons = Array.from(bulk.querySelectorAll('button[name]')).filter(button => button.name !== 'discount_all');
+  const selectAll = bulk.querySelector('[data-select-page]');
   let loading = false;
-  const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) load();
-  }, {rootMargin:'320px'}) : null;
-  if (next()) observer?.observe(continuation);
-
-  async function load() {
-    const link = next();
-    if (!link || loading) return;
-    loading = true;
-    link.setAttribute('aria-busy','true');
-    status.textContent = 'Загружаем следующие товары…';
-    try {
-      const response = await fetch(link.href, {credentials:'same-origin'});
-      if (!response.ok) throw Error();
-      const page = new DOMParser().parseFromString(await response.text(),'text/html');
-      const rows = page.querySelector('[data-product-rows]');
-      if (!rows) throw Error();
-      for (const row of Array.from(rows.children)) {
-        if (list.querySelector('[data-id="'+row.dataset.id+'"]')) continue;
-        const checkbox = row.querySelector('input[form="bulk-remove"]');
-        if (checkbox) checkbox.checked = Boolean(document.querySelector('[data-select-page]')?.checked);
-        list.append(row);
-      }
-      list.querySelectorAll('.a-drag').forEach(handle => { handle.hidden=true; });
-      list.querySelectorAll('[draggable]').forEach(row => row.removeAttribute('draggable'));
-      continuation.querySelector('[data-product-progress]').textContent = page.querySelector('[data-product-progress]').textContent;
-      const more = page.querySelector('[data-product-next]');
-      if (more) link.setAttribute('href',more.getAttribute('href')); else {link.remove(); observer?.disconnect();}
-      status.textContent = '';
-    } catch (error) {
-      observer?.disconnect();
-      status.textContent = 'Не удалось загрузить. Нажмите «Загрузить ещё», чтобы повторить.';
-    } finally { loading=false; link.removeAttribute('aria-busy'); }
+  list.before(continuation);
+  let restore=location.hash.slice(1);
+  function restoreProduct() {
+    if (!/^product-row-\d+$/.test(restore)) return;
+    const row=document.getElementById(restore);
+    if (!row) return;
+    restore='';
+    requestAnimationFrame(()=>{row.scrollIntoView({block:'start'});row.classList.add('is-restored');});
   }
-  continuation.addEventListener('click',event => {
+  restoreProduct();
+  list.addEventListener('productsappended',restoreProduct);
+
+  function showProgress() {
+    const loaded=loadedIds.size;
+    progress.value=loaded;
+    label.textContent=loaded+' из '+total+' товаров · '+Math.min(100,Math.floor(loaded*100/total))+'%';
+    list.setAttribute('aria-busy',String(loading));
+    spinner.hidden=!loading;
+    bulkButtons.forEach(button => {button.disabled=loaded<total && selectAll.checked && !continuation.querySelector('[data-product-first]');});
+    list.classList.toggle('is-loading-rows',loading);
+
+    if (next()) next().hidden=loading;
+  }
+  selectAll.addEventListener('change',showProgress);
+
+  document.addEventListener('keydown', event => {
+    const field = event.target;
+    if (!field.matches('[data-percent-step]') || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    changePercent(field,event.key === 'ArrowUp' ? 1 : -1);
+  },{signal});
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-discount-step]');
+    if (button) changePercent(button.closest('.discount-step').querySelector('[data-percent-step]'),Number(button.dataset.discountStep));
+  },{signal});
+  function changePercent(field, delta) {
+    field.value = Math.max(0, Math.min(99, Math.round(((field.valueAsNumber || 0) + delta) * 100) / 100));
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+
+  const queuedEditors=new Set();
+  let editorTimer=0, editorBusy=false;
+  const editorObserver='IntersectionObserver' in window ? new IntersectionObserver(entries=>{
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      editorObserver.unobserve(entry.target);
+      queueEditor(entry.target);
+    }
+  },{rootMargin:'1100px 0px'}) : null;
+  signal.addEventListener('abort',()=>{clearTimeout(editorTimer);queuedEditors.clear();editorObserver?.disconnect();},{once:true});
+  function queueEditor(row) {
+    if (!row.querySelector('[data-editor-pending]')) return;
+    queuedEditors.add(row);
+    if (!editorTimer && !editorBusy) editorTimer=setTimeout(loadEditors,25);
+  }
+  function trackEditors(scope) {
+    for (const row of scope) {
+      if (!row.querySelector('[data-editor-pending]')) continue;
+      if (editorObserver) editorObserver.observe(row);
+      else queueEditor(row);
+    }
+  }
+  async function fetchMarkup(url,header) {
+    for (let attempt=0;attempt<3 && !signal.aborted;attempt++) {
+      const response=await fetch(url,{credentials:'same-origin',signal,headers:{[header]:'1'}}).catch(()=>null);
+      if (response?.ok) return response.text();
+      if (response && response.status<500 && response.status!==429) break;
+      if (attempt<2) await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+    }
+    throw Error('Запрос не выполнен');
+  }
+  async function loadEditors() {
+    editorTimer=0;
+    if (editorBusy || !queuedEditors.size) return;
+    editorBusy=true;
+    const pending=Array.from(queuedEditors).slice(0,12);
+    pending.forEach(row=>queuedEditors.delete(row));
+    try {
+      const url=new URL(location.href);
+      url.hash='';
+      url.searchParams.set('editor_ids',pending.map(row=>row.dataset.id).join(','));
+      const temp=document.createElement('template');
+      temp.innerHTML=await fetchMarkup(url,'X-Product-Editors');
+      const editors=new Map(Array.from(temp.content.children,part=>[part.dataset.editorFor,part.firstElementChild]));
+      for (const row of pending) {
+        const editor=editors.get(row.dataset.id);
+        const placeholder=row.querySelector('[data-editor-pending]');
+        if (editor) {
+          if (row.dataset.updatedAt) editor.querySelectorAll('[name="stamp"]').forEach(input=>{input.value=row.dataset.updatedAt;});
+          placeholder?.replaceWith(editor);
+        } else if (placeholder) placeholder.textContent='Товар изменился. Обновите список.';
+      }
+    } catch {
+      for (const row of pending) {
+        const placeholder=row.querySelector('[data-editor-pending]');
+        if (!placeholder) continue;
+        const retry=document.createElement('button');
+        retry.className='a-btn a-btn-soft';retry.type='button';retry.textContent='Повторить загрузку полей';
+        retry.addEventListener('click',()=>{placeholder.textContent='Загружаем параметры товара…';queueEditor(row);},{once:true});
+        placeholder.replaceChildren(retry);
+      }
+    } finally {
+      editorBusy=false;
+      if (queuedEditors.size) editorTimer=setTimeout(loadEditors,25);
+    }
+  }
+  trackEditors(list.children);
+  async function load() {
+    const link=next();
+    if (!link || loading) return;
+    loading=true;
+    status.textContent='';
+    showProgress();
+    try {
+      const temp=document.createElement('template');
+      temp.innerHTML=await fetchMarkup(link.href,'X-Product-Index');
+      const index=temp.content.querySelector('[data-product-rows]');
+      const state=temp.content.querySelector('[data-product-continuation]');
+      if (!index || !state || Number(state.dataset.total)!==total) throw Error();
+      const rows=Array.from(index.children).filter(row=>!loadedIds.has(row.dataset.id));
+      if (rows.length+loadedIds.size!==total) throw Error();
+      for (let i=0;i<rows.length;i+=120) {
+        const portion=rows.slice(i,i+120);
+        const chunk=document.createDocumentFragment();
+        for (const row of portion) {
+          loadedIds.add(row.dataset.id);
+          row.querySelector('input[form="bulk-remove"]').checked=selectAll.checked;
+          chunk.appendChild(row);
+        }
+        list.appendChild(chunk);
+        trackEditors(portion);
+        list.dispatchEvent(new Event('productsappended'));
+        if (i+120<rows.length) {
+          showProgress();
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+      }
+      link.remove();
+    } catch {
+      status.textContent='Список изменился или загрузка прервалась. Продолжите загрузку либо обновите страницу.';
+      link.textContent='Продолжить загрузку';
+    } finally { loading=false;showProgress(); }
+  }
+  continuation.addEventListener('click',event=>{
     if (!event.target.closest('[data-product-next]') || event.metaKey || event.ctrlKey) return;
     event.preventDefault();
     load();
   });
+  if (!continuation.querySelector('[data-product-first]') && next()) load();
 
-  const bulk=document.getElementById('bulk-remove');
+  const categoryOptions=document.querySelector('[data-product-category-options]');
+  if (categoryOptions) list.addEventListener('focusin',event=>{
+    const select=event.target.closest('[data-product-category]');
+    if (!select || select.dataset.optionsLoaded) return;
+    const value=select.value;
+    const template=categoryOptions.content.querySelector('select');
+    select.replaceChildren(...Array.from(template.children,option=>option.cloneNode(true)));
+    select.value=value;
+    select.dataset.optionsLoaded='1';
+  });
+
+  if (list.hasAttribute('data-product-order')) {
+    let drag=null, saving=false, target=null;
+    function clearTarget() {
+      if (target) target.classList.remove('drop-before','drop-after');
+      target=null;
+    }
+    function updatePositions() {
+      Array.from(list.children).forEach((row,index)=>{row.querySelector('[data-product-position]').value=index+1;});
+    }
+    async function move(row,anchor,side) {
+      if (saving || loading || !anchor || row===anchor) return;
+      const originalNext=row.nextElementSibling;
+      saving=true;
+      list.insertBefore(row,side==='before' ? anchor : anchor.nextElementSibling);
+      try {
+        const body=new FormData();
+        body.set('_csrf',document.body.dataset.csrf);
+        body.set('product',row.dataset.id);
+        body.set('anchor',anchor.dataset.id);
+        body.set('side',side);
+        const reply=await fetch(list.dataset.productOrder,{method:'POST',body});
+        if (!reply.ok || !(await reply.json()).ok) throw Error();
+        status.textContent='Порядок сохранён.';
+      } catch {
+        list.insertBefore(row,originalNext);
+        status.textContent='Не удалось сохранить порядок. Повторите перемещение.';
+      } finally { saving=false; updatePositions(); }
+    }
+    list.addEventListener('change',event=>{
+      const field=event.target;
+      if (!field.matches('[data-product-position]')) return;
+      const row=field.closest('.a-prow');
+      const position=field.valueAsNumber-1;
+      const current=Array.from(list.children).indexOf(row);
+      if (loading || saving || !Number.isInteger(position) || position<0 || position>=list.children.length) {
+        field.value=current+1;
+        return;
+      }
+      if (position!==current) move(row,list.children[position],position<current?'before':'after');
+    });
+    list.addEventListener('keydown',event=>{
+      if (event.key==='Enter' && event.target.matches('[data-product-position]')) {
+        event.preventDefault();
+        event.target.blur();
+      }
+    });
+    function sideOf(event,row) {
+      const rect=row.getBoundingClientRect();
+      return event.clientY<rect.top+rect.height/2?'before':'after';
+    }
+    list.addEventListener('dragstart',event=>{
+      const handle=event.target.closest('.a-drag');
+      if (!handle || loading || saving) {event.preventDefault();return;}
+      drag=handle.closest('.a-prow');
+      drag.classList.add('is-dragging');
+      event.dataTransfer.setData('text/plain',drag.dataset.id);
+      event.dataTransfer.effectAllowed='move';
+    });
+    list.addEventListener('dragover',event=>{
+      if (!drag) return;
+      const row=event.target.closest('.a-prow');
+      if (!row || row===drag) return;
+      event.preventDefault();
+      clearTarget();
+      target=row;
+      target.classList.add('drop-'+sideOf(event,row));
+    });
+    list.addEventListener('drop',event=>{
+      if (!drag) return;
+      event.preventDefault();
+      const row=event.target.closest('.a-prow');
+      if (row) move(drag,row,sideOf(event,row));
+      clearTarget();
+    });
+    list.addEventListener('dragend',()=>{
+      drag?.classList.remove('is-dragging');
+      drag=null;
+      clearTarget();
+    });
+    function moveOne(control,direction) {
+      const row=control.closest('.a-prow');
+      const other=direction<0?row.previousElementSibling:row.nextElementSibling;
+      if (!other || loading || saving) return;
+      move(row,other,direction<0?'before':'after');
+      control.focus({preventScroll:true});
+    }
+    list.addEventListener('click',event=>{
+      const button=event.target.closest('[data-product-move]');
+      if (button) moveOne(button,Number(button.dataset.productMove));
+    });
+    list.addEventListener('keydown',event=>{
+      if (!event.target.matches('.a-drag') || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      moveOne(event.target,event.key==='ArrowUp'?-1:1);
+    });
+  }
+
   bulk?.addEventListener('formdata',event => {
     const ids=event.formData.getAll('ids[]');
     event.formData.delete('ids[]');
@@ -451,11 +739,40 @@ document.addEventListener('click', function (e) {
   list.addEventListener('change',event=>{
     if(event.target.matches('[data-publication-toggle]')) event.target.form.requestSubmit();
   });
-  list.addEventListener('input',event=>{
-    const form=event.target.closest('.median-row');
-    if (!form || event.target.name!=='discount' || !form.dataset.median || !event.target.validity.valid) return;
-    const price=Math.ceil(Number((Number(form.dataset.median)*(1-event.target.valueAsNumber/100)).toFixed(8)));
-    form.querySelector('[data-price-preview]').textContent=price.toLocaleString('ru-RU')+' ₽';
+  function refreshPrice(form) {
+    const prices = JSON.parse(form.dataset.priceInputs);
+    const source = form.elements.price_source.value;
+    const discount = form.elements.discount;
+    const selected = [];
+    form.querySelectorAll('[data-market-cell]').forEach(cell => {
+      const code = cell.dataset.marketCell;
+      const field = cell.querySelector('input[inputmode]');
+      const entered = field.value.replace(/[\s\u00a0]/g, '').replace(',', '.');
+      const value = entered ? (/^\d{1,9}(?:\.\d{1,2})?$/.test(entered) && Number(entered) > 0 ? Number(entered) : null) : prices.automatic[code];
+      prices[code] = value;
+      cell.classList.toggle('has-price',value !== null);
+      if (value !== null && cell.querySelector('input[type=checkbox]').checked) selected.push(value);
+    });
+    selected.sort((a,b)=>a-b);
+    const n = selected.length;
+    const median = n ? (selected[Math.floor((n-1)/2)] + selected[Math.floor(n/2)]) / 2 : null;
+    const base = source === 'median' ? median : prices[source] ?? null;
+    const percent = discount.validity.valid ? discount.valueAsNumber || 0 : 0;
+    const halfKopecks = base === null ? null : Math.round(base * 200);
+    const basisPoints = Math.round(percent * 100);
+    const current = halfKopecks === null ? null : Math.max(1, Math.ceil(halfKopecks * (10000 - basisPoints) / 2000000));
+    const fmt = amount => Math.ceil(amount).toLocaleString('ru-RU') + ' ₽';
+    const before = form.querySelector('[data-base-price]');
+    before.textContent = base === null ? '—' : fmt(base);
+    before.classList.toggle('price-before', base !== null && current < Math.ceil(base));
+    form.querySelector('[data-price-preview]').textContent = current === null ? 'По запросу' : fmt(current);
+    form.closest('.row-pricing').querySelector('[data-price-stats]').textContent = n
+      ? 'Медиана '+fmt(median)+' · Средняя '+fmt(selected.reduce((sum,v)=>sum+v,0)/n)+' · Площадок '+n
+      : 'Нет подтверждённых цен для медианы';
+  }
+  list.addEventListener('input', event => {
+    const form = event.target.closest('.median-row');
+    if (form && (['discount','price_source'].includes(event.target.name) || event.target.closest('[data-market-cell]'))) refreshPrice(form);
   });
   list.addEventListener('submit',async event => {
     const form=event.target.closest('[data-product-editor]');
@@ -477,13 +794,46 @@ document.addEventListener('click', function (e) {
       const result=await response.json();
       feedback.textContent=result.message;
       if (!result.ok) {if(toggle) toggle.checked=!toggle.checked;feedback.classList.add('a-err');return;}
+      if (new URLSearchParams(location.search).get('st')==='attention') {
+        location.reload();
+        return;
+      }
+      if (result.links) {
+        const links=row.querySelector('[data-row-market-links]');
+        links.replaceChildren(...result.links.map(item=>{
+          const link=document.createElement('a');
+          link.className='a-btn a-btn-tone a-tone-violet';
+          link.href=item.url;
+          link.target='_blank';
+          link.rel='noopener';
+          link.textContent=item.label;
+          return link;
+        }));
+      }
       if (result.product) {
-        const stamp=row.querySelector('input[name=stamp]');
         row.querySelectorAll('input[name=stamp]').forEach(s=>s.value=result.product.updated_at);
         row.querySelectorAll('input[name=sku]').forEach(s=>s.value=result.product.sku);
         row.querySelector('[data-public-link]').hidden=!Number(result.product.published);
-        row.querySelector('[data-base-price]').textContent=result.base;
-        row.querySelector('[data-price-preview]').textContent=result.preview;
+        row.querySelector('[data-row-name]').textContent=result.product.name;
+        row.querySelector('[data-row-sku]').textContent=result.product.sku;
+        row.querySelector('[data-copy]').dataset.copy=result.product.sku;
+        row.querySelector('[data-row-category]').textContent = result.category;
+        row.dataset.updatedAt=result.product.updated_at;
+        const priceTotal=row.querySelector('[data-row-total]');
+        if (priceTotal) priceTotal.textContent=result.price;
+        const priceForm = row.querySelector('.median-row');
+        if (priceForm) {
+          const category=priceForm.elements.category_id;
+          if (!category.dataset.optionsLoaded) {
+            category.options[0].value=result.product.category_id || '0';
+            category.options[0].textContent=result.category;
+          }
+          category.value = result.product.category_id || '0';
+          priceForm.dataset.priceInputs = JSON.stringify(result.inputs);
+          priceForm.elements.price_source.value = result.source;
+          priceForm.elements.discount.value = result.discount;
+          refreshPrice(priceForm);
+        }
       }
     } catch (error) {
       if(toggle) toggle.checked=!toggle.checked;
@@ -491,4 +841,303 @@ document.addEventListener('click', function (e) {
       feedback.classList.add('a-err');
     } finally {form.removeAttribute('aria-busy');if(toggle)toggle.disabled=false;if(button)button.disabled=false;}
   });
+}
+
+(() => {
+  const form=document.querySelector('[data-product-filters]');
+  if (!form) return;
+  const results=document.querySelector('[data-product-results]');
+  const text=form.elements.q, category=form.elements.cat;
+  const indicator=document.querySelector('[data-product-loading]');
+  let bindings=new AbortController(), request, timer, revision=0;
+  bindProductList(bindings.signal);
+  const categorySearch=document.createElement('input');
+  categorySearch.type='search';categorySearch.placeholder='Найти категорию';
+  categorySearch.setAttribute('aria-label','Найти категорию');
+  category.before(categorySearch);
+  const options=Array.from(category.options,option=>option.cloneNode(true));
+  function showCategoryOptions() {
+    const selected=category.value, normalize=value=>value.toLocaleLowerCase('ru').replaceAll('ё','е');
+    const query=normalize(categorySearch.value.trim());
+    category.replaceChildren(...options.filter(option=>option.value==='' || option.value===selected || normalize(option.textContent).includes(query)).map(option=>option.cloneNode(true)));
+    category.value=selected;
+  }
+  categorySearch.addEventListener('input',showCategoryOptions);
+  categorySearch.addEventListener('keydown',event=>{
+    if (event.key!=='Enter') return;
+    event.preventDefault();
+    const choices=Array.from(category.options).filter(option=>option.value && option.textContent.toLocaleLowerCase('ru').replaceAll('ё','е').includes(categorySearch.value.trim().toLocaleLowerCase('ru').replaceAll('ё','е')));
+    if (choices.length===1) {
+      category.value=choices[0].value;
+      category.dispatchEvent(new Event('change',{bubbles:true}));
+    } else category.focus({preventScroll:true});
+  });
+  async function update(expected,push=false) {
+    request?.abort();
+    const current=new AbortController();
+    request=current;
+    const url=new URL(form.action);
+    for (const [key,value] of new FormData(form)) if (value!=='') url.searchParams.set(key,value);
+    results.setAttribute('aria-busy','true');
+    try {
+      const response=await fetch(url,{signal:current.signal});
+      if (!response.ok || response.redirected) throw Error();
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      const next=doc.querySelector('[data-product-results]');
+      if (!next || revision!==expected) return;
+      bindings.abort();
+      const heading=doc.querySelector('[data-product-heading]');
+      if (heading) document.querySelector('[data-product-heading]')?.replaceWith(heading);
+      results.replaceChildren(...next.childNodes);
+      if (push) history.pushState(null,'',url);
+      else history.replaceState(null,'',url);
+      bindings=new AbortController();
+      bindProductList(bindings.signal);
+    } catch (error) {
+      if (!current.signal.aborted && revision===expected) {
+        let notice=results.querySelector('[data-search-error]');
+        if (!notice) {
+          notice=document.createElement('p');notice.dataset.searchError='';notice.className='a-err';
+          results.prepend(notice);
+        }
+        notice.textContent='Не удалось обновить список. Нажмите «Найти», чтобы повторить.';
+      }
+    } finally {
+      if (request===current) results.removeAttribute('aria-busy');
+      if (indicator) indicator.hidden=true;
+    }
+  }
+  function schedule(delay,push=false) {
+    clearTimeout(timer);
+    request?.abort();
+    const expected=++revision;
+    timer=setTimeout(()=>update(expected,push),delay);
+  }
+  text.addEventListener('input',event=>{if (!event.isComposing) schedule(320);});
+  text.addEventListener('compositionend',()=>schedule(320));
+  form.addEventListener('change',event=>{if (event.target.matches('select')) schedule(0,true);});
+  form.addEventListener('submit',event=>{event.preventDefault();schedule(0,true);});
+  window.addEventListener('popstate',()=>{
+    const params=new URL(location.href).searchParams;
+    categorySearch.value='';
+    showCategoryOptions();
+    for (const field of form.elements) if (field.name) field.value=params.get(field.name)??'';
+    schedule(0);
+  });
 })();
+
+(() => {
+  const enable=document.querySelector('[data-enable-push]');
+  if (!enable) return;
+  const test=document.querySelector('[data-test-push]');
+  const disable=document.querySelector('[data-disable-push]');
+  const status=document.querySelector('[data-push-status]');
+  const base=document.documentElement.dataset.base;
+  const usable='serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const key=Uint8Array.from(atob(enable.dataset.enablePush.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  let registration, subscription, reconnect=false;
+  const describe=(text,connected=false)=>{
+    status.textContent=text;
+    test.disabled=!connected;
+    disable.hidden=!connected;
+    enable.textContent=connected?'Переподключить':'Подключить это устройство';
+  };
+  const endpoint=base+'/admin/notifications';
+  async function post(name,value) {
+    const body=new FormData();
+    body.set(name,value);
+    body.set('_csrf',document.body.dataset.csrf);
+    const response=await fetch(endpoint,{method:'POST',body,headers:{Accept:'application/json'}});
+    if (response.redirected) throw Error('Войдите в админку и повторите.');
+    const result=await response.json();
+    if (!result.ok && !result.message) throw Error('Сервер не сохранил подписку.');
+    return result;
+  }
+  if (!usable) {
+    describe('Для уведомлений на iPhone добавьте админку на экран «Домой» и откройте её оттуда.');
+    enable.disabled=true;
+    return;
+  }
+  async function ready() {
+    registration=await navigator.serviceWorker.register(base+'/assets/admin-worker.php',{scope:base+'/',updateViaCache:'none'});
+    await registration.update().catch(()=>{});
+    return navigator.serviceWorker.ready;
+  }
+  const worker=ready();
+  function sameKey(sub) {
+    const old=sub.options?.applicationServerKey;
+    return !old || (old.byteLength===key.length && new Uint8Array(old).every((value,i)=>value===key[i]));
+  }
+  async function save(sub) {
+    const result=await post('subscription',JSON.stringify(sub));
+    if (!result.ok) throw Error(result.message);
+    subscription=sub;
+    describe(result.last_failed ? 'Устройство подключено. Последняя отправка завершилась ошибкой. Проверьте звук тестом.'
+      : result.last_ok ? 'Устройство подключено. Последняя отправка принята '+result.last_ok+'.' : 'Устройство подключено. Можно проверить звук.',true);
+  }
+  worker.then(async reg=>{
+    if (Notification.permission==='denied') return describe('Уведомления заблокированы в настройках устройства.');
+    const current=await reg.pushManager.getSubscription();
+    if (Notification.permission==='granted' && current && sameKey(current)) await save(current);
+    else describe('Подключите устройство для получения уведомлений.');
+  }).catch(()=>describe('Не удалось проверить подключение. Попробуйте ещё раз.'));
+  enable.addEventListener('click',async()=>{
+    enable.disabled=true;
+    try {
+      if (await Notification.requestPermission()!=='granted') throw Error('Разрешите уведомления в настройках устройства.');
+      const reg=await worker;
+      let current=await reg.pushManager.getSubscription();
+      if (current && (reconnect || subscription || !sameKey(current))) {
+        await post('device_off',current.endpoint);
+        await current.unsubscribe();
+        subscription=null;
+        current=null;
+      }
+      current ||= await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+      await save(current);
+      reconnect=false;
+    } catch(error) { describe(error.message,Boolean(subscription)); }
+    finally { enable.disabled=false; }
+  });
+  test.addEventListener('click',async()=>{
+    if (!subscription) return;
+    test.disabled=true;
+    try {
+      const result=await post('test_endpoint',subscription.endpoint);
+      reconnect=Boolean(result.reconnect);
+      if (reconnect) subscription=null;
+      describe(result.message,Boolean(subscription));
+    } catch(error) { describe(error.message,Boolean(subscription)); }
+  });
+  disable.addEventListener('click',async()=>{
+    if (!subscription) return;
+    try {
+      await post('device_off',subscription.endpoint);
+      await subscription.unsubscribe();
+      subscription=null;
+      describe('Уведомления на этом устройстве отключены.');
+    } catch(error) { describe(error.message,Boolean(subscription)); }
+  });
+})();
+
+if ((window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) && window.Notification?.permission === 'default') document.querySelector('[data-installed-prompt]')?.removeAttribute('hidden');
+
+(() => {
+  const data=document.querySelector('[data-spec-catalog]');
+  if (!data) return;
+  const {fields,sets}=JSON.parse(data.textContent);
+  const drafts=new WeakMap();
+  const controls=container=>Array.from(container.querySelectorAll('[data-spec-key] input'));
+  document.addEventListener('change',event=>{
+    const category=event.target;
+    if (!category.matches('select[name="category_id"]')) return;
+    const group=category.form.querySelector('[data-product-spec-group]');
+    if (!group) return;
+    const grid=group.querySelector('[data-spec-fields]');
+    const values=drafts.get(group) || {};
+    controls(grid).forEach(input=>{values[input.parentElement.dataset.specKey]=input.value;});
+    drafts.set(group,values);
+    const keys=(sets[category.value] || []).filter(key=>key!==group.dataset.fixedSpec);
+    grid.replaceChildren(...keys.filter(key=>fields[key]).map(key=>{
+      const label=document.createElement('label');
+      label.dataset.specKey=key;
+      const title=document.createElement('span');
+      title.textContent=fields[key].label;
+      const input=document.createElement('input');
+      input.name='attrs['+key+']';
+      input.value=values[key] ?? '';
+      if (fields[key].number) input.inputMode='decimal';
+      else input.maxLength=300;
+      label.append(title,input);
+      return label;
+    }));
+    group.querySelector('[data-spec-empty]').hidden=keys.length>0;
+    group.querySelector('[data-spec-empty]').textContent=Number(category.value)
+      ? 'Для этой категории набор параметров пока не задан.' : 'Выберите категорию, чтобы увидеть её параметры.';
+    const suggestions=JSON.parse(group.dataset.specSuggest);
+    group.querySelector('[data-fill-specs]').hidden=!keys.some(key=>suggestions[key]&&!values[key]);
+    group.querySelector('[data-spec-feedback]').textContent='';
+    const link=category.form.querySelector('[data-spec-config]');
+    if (link) {
+      const path=(document.documentElement.dataset.base || '')+'/admin/categories';
+      const params=new URLSearchParams({product:link.dataset.product,list:link.dataset.productList});
+      link.href=Number(category.value) ? path+'/'+category.value+'?'+params+'#category-specs' : path;
+    }
+  });
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-fill-specs]');
+    if (!button) return;
+    const group=button.closest('[data-product-spec-group]');
+    const suggestions=JSON.parse(group.dataset.specSuggest);
+    let added=0;
+    for (const input of controls(group)) {
+      const suggestion=suggestions[input.parentElement.dataset.specKey];
+      if (input.value.trim() || !suggestion) continue;
+      input.value=suggestion;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      added++;
+    }
+    group.querySelector('[data-spec-feedback]').textContent=added?'Заполнено полей: '+added:'Свободных полей с данными в описании нет.';
+  });
+})();
+
+(() => {
+  const link=document.querySelector('[data-spec-config]');
+  if (!link || !Number(link.dataset.product)) return;
+  const form=link.closest('form');
+  const key='avtom.spec-return.'+link.dataset.product;
+  const fields=()=>Array.from(form.querySelectorAll('input[name],textarea[name],select[name]')).filter(field=>
+    field.name!=='_csrf' && field.type!=='hidden' && field.type!=='file' && field.type!=='button');
+  link.addEventListener('click',()=>{
+    const values=fields().map(field=>[field.name,field.value,field.checked]);
+    try {sessionStorage.setItem(key,JSON.stringify(values));} catch {}
+  });
+  if (location.hash!=='#specs') return;
+  try {
+    const saved=JSON.parse(sessionStorage.getItem(key)||'null');
+    sessionStorage.removeItem(key);
+    if (!saved) return;
+    const category=form.elements.category_id, selected=saved.find(([name])=>name==='category_id');
+    if (selected && category.value!==selected[1]) {
+      category.value=selected[1];category.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    const remaining=fields();
+    for (const [name,value,checked] of saved) {
+      const i=remaining.findIndex(field=>field.name===name);
+      if (i<0) continue;
+      const [field]=remaining.splice(i,1);
+      if (field.type==='checkbox') field.checked=checked;
+      else field.value=value;
+    }
+  } catch {}
+})();
+
+document.querySelectorAll('[data-spec-order]').forEach(list => {
+  const rows = () => Array.from(list.children);
+  const refresh = () => {
+    const ordered = rows();
+    ordered.forEach((row, index) => {
+      row.querySelector('[data-spec-move="-1"]').disabled = index === 0;
+      row.querySelector('[data-spec-move="1"]').disabled = index === ordered.length - 1;
+    });
+  };
+  refresh();
+  list.addEventListener('click', event => {
+    const button = event.target.closest('[data-spec-move]');
+    if (!button) return;
+    const row = button.closest('li');
+    const direction = Number(button.dataset.specMove);
+    const adjacent = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (!adjacent) return;
+    list.insertBefore(row, direction < 0 ? adjacent : adjacent.nextElementSibling);
+    rows().forEach((item, index) => {
+      item.querySelector('[data-spec-rank]').value = index + 1;
+      const number = item.querySelector('[data-spec-number]');
+      if (number) number.textContent = index + 1;
+    });
+    refresh();
+    const focus = button.disabled ? row.querySelector('[data-spec-move="' + (-direction) + '"]') : button;
+    focus.focus();
+    row.querySelector('[data-spec-rank]').dispatchEvent(new Event('change', { bubbles: true }));
+  });
+});

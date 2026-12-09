@@ -4,7 +4,8 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 /* ---------- настройки и тексты ---------- */
 
 function setting_raw($key) {
-  static $cache = [];
+  $cache=&$GLOBALS['avtom_settings_cache'];
+  if (!is_array($cache)) $cache=[];
   if (!array_key_exists($key, $cache)) {
     $v = q_val('SELECT value FROM settings WHERE key = ?', [$key]);
     $cache[$key] = $v === null ? null : json_decode($v, true);
@@ -12,6 +13,7 @@ function setting_raw($key) {
   return $cache[$key];
 }
 function setting_save($key, $value) {
+  unset($GLOBALS['avtom_settings_cache'][$key]);
   q('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)', [$key, json_encode($value, JSON_UNESCAPED_UNICODE), now()]);
 }
 
@@ -28,6 +30,9 @@ function site_defaults() {
     'city' => 'Балашиха',
     'region' => 'Московская область',
     'street' => 'ул. Граничная, д. 36, помещение 4',
+    'map_api_key' => '',
+    'map_latitude' => '',
+    'map_longitude' => '',
     'map_query' => 'Московская область, Балашиха, улица Граничная, 36',
     'hours' => 'Ежедневно с 9:00 до 18:00',
     'hours_short' => 'Пн–Вс 9:00–18:00',
@@ -126,7 +131,7 @@ function home_block_names() {
     'products' => 'Популярные товары',
     'signs' => 'Когда пора менять упоры',
     'advantages' => 'Почему выбирают AVTO-M',
-    'brands' => 'Марки деталей',
+    'brands' => 'Бренды',
     'about' => 'О компании и помощь с подбором',
     'howto' => 'Как купить',
     'faq' => 'Вопросы и ответы',

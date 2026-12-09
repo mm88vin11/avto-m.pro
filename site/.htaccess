@@ -7,16 +7,15 @@ AddDefaultCharset utf-8
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
-  # 1. HTTPS и адрес без www. Включайте после выпуска SSL-сертификата (см. docs/DEPLOY.md, шаг 4).
+  # Allow certificate validation and serve public pages directly on either hostname.
+  RewriteRule ^\.well-known/acme-challenge/[A-Za-z0-9_-]+$ - [END]
+  # Use HTTPS for administration and requests that submit data.
   RewriteCond %{HTTPS} !=on
-  RewriteCond %{ENV:HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !=https
-  RewriteCond %{HTTP:PORT} !=443
   RewriteCond %{SERVER_PORT} !=443
-  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$
-  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
-  RewriteCond %{HTTP_HOST} ^www\.(.+)$ [NC]
-  RewriteRule ^ https://%1%{REQUEST_URI} [L,R=301]
+  RewriteCond %{REQUEST_URI} ^/admin(?:/|$) [OR]
+  RewriteCond %{REQUEST_METHOD} !^(GET|HEAD)$
+  RewriteRule ^ https://avto-m.pro%{REQUEST_URI} [R=307,L]
 
   # 2. Служебное закрыто
   RewriteRule ^app(/|$) - [F,L]
@@ -26,7 +25,7 @@ AddDefaultCharset utf-8
   # 3. Существующие файлы отдаём напрямую, остальное — в index.php
   RewriteCond %{REQUEST_FILENAME} -f
   RewriteRule ^(assets|uploads)/ - [L]
-  RewriteRule ^(favicon\.ico|index\.php)$ - [L]
+  RewriteRule ^(favicon\.ico|admin-sw\.js|admin\.webmanifest|index\.php)$ - [L]
   RewriteRule ^ index.php [L,QSA]
 </IfModule>
 

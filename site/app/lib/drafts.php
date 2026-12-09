@@ -37,6 +37,9 @@ function product_snapshot($id) {
   if (!$p) return null;
   $d = [];
   foreach (['name', 'slug', 'sku', 'category_id', 'brand_id', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc', 'published'] as $f) $d[$f] = $p[$f] ?? '';
+  $d['rating_override'] = $p['rating_override'];
+  $d['market_order'] = product_market_order($p['market_order']);
+  $d['spec_public'] = product_spec_selection($p['spec_public'] ?? null);
   $one = [$id => $p]; product_links_load($one); $d['links'] = $one[$id]['links'];
   $d['attrs'] = [];
   foreach (q_all('SELECT a.code, pa.value_num, pa.value_text FROM product_attrs pa JOIN attributes a ON a.id = pa.attribute_id WHERE pa.product_id = ?', [$id]) as $a)
@@ -66,10 +69,18 @@ function product_validate($id, array $d) {
   if ($slug !== '' && !preg_match('~^[a-z0-9-]+$~', $slug)) $e['slug'] = 'Адрес — только латиница, цифры и дефис.';
   elseif ($slug !== '' && q_val('SELECT id FROM products WHERE slug = ? AND id != ?', [$slug, (int)$id])) $e['slug'] = 'Такой адрес уже занят.';
   if (empty($d['category_id']) || !q_val('SELECT id FROM categories WHERE id = ?', [(int)$d['category_id']])) $e['category_id'] = 'Выберите категорию.';
+  $price = $d['price_from'] ?? '';
+  if ($price !== '' && (!is_numeric($price) || (float)$price <= 0)) $e['price_from'] = 'Укажите положительную цену или очистите поле.';
+  try { product_rating_override($d['rating_override'] ?? null); }
+  catch (DomainException $err) { $e['rating_override'] = $err->getMessage(); }
   foreach (draft_links($d) as $code => $url) {
     if (!mp_link_ok(trim((string)$url), $code)) { $m = marketplaces_all()[$code] ?? null; $e['link_' . $code] = 'Нужна ссылка https://' . ($m && $m['domains'] ? 'на ' . trim(list_split($m['domains'])[0]) : '…') . ' — скопируйте адрес со страницы товара.'; }
+    elseif ($reason = mp_link_conflict((int)$id,$code,mp_clean($url))) $e['link_'.$code] = $reason;
   }
-  if (!cert_url_ok(trim((string)($d['cert_url'] ?? '')))) $e['cert_url'] = 'Нужна ссылка вида https://pub.fsa.gov.ru/…';
+  $certUrl=trim((string)($d['cert_url'] ?? ''));
+  if ($certUrl!=='' && !cert_registry_document($certUrl) && (!cert_url_ok($certUrl) || $certUrl!==(string)q_val('SELECT cert_url FROM products WHERE id=?',[(int)$id]))) {
+    $e['cert_url']='Скопируйте адрес открытого сертификата или декларации из реестра Росаккредитации.';
+  }
   foreach ($d['compat'] ?? [] as $i => $c) {
     if (!q_val('SELECT id FROM models WHERE id = ?', [(int)($c['model_id'] ?? 0)])) { $e['compat'] = 'В строке ' . ($i + 1) . ' совместимости не выбрана модель.'; break; }
     $yf = (int)($c['year_from'] ?? 0); $yt = (int)($c['year_to'] ?? 0);
@@ -77,14 +88,17 @@ function product_validate($id, array $d) {
   }
   foreach (attributes_all() as $a) {
     $v = $d['attrs'][$a['code']] ?? '';
-    if ($a['type'] === 'number' && $v !== '' && $v !== null && !is_numeric(num_clean($v))) $e['attr_' . $a['code']] = 'Нужно число, например 1000 или 0,6.';
+    if (isset(PRODUCT_DIMENSIONS[$a['code']]) && $v!=='' && $v!==null && !product_dimension_amount($v,$a['unit'])) {
+      $e['attr_'.$a['code']]='Укажите число больше нуля или очистите поле.';
+    } elseif ($a['type'] === 'number' && $v !== '' && $v !== null && !is_numeric(num_clean($v))) $e['attr_' . $a['code']] = 'Нужно число, например 1000 или 0,6.';
   }
   return $e;
 }
 
 /** Публикация: переносит данные черновика в таблицы, пишет версию в историю */
 function product_publish($id, array $d, $note = 'Опубликовано') {
-  db()->beginTransaction();
+  $ownsTransaction = !db()->inTransaction();
+  if ($ownsTransaction) db()->beginTransaction();
   try {
     $sku = trim($d['sku']);
     $slug = trim($d['slug'] ?? '') ?: slugify($sku . ' ' . $d['name']);
@@ -96,13 +110,19 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
       'short' => trim((string)($d['short'] ?? '')), 'description' => trim((string)($d['description'] ?? '')),
       'oem' => $oem, 'analogs' => $analogs, 'oem_norm' => implode(' ', array_unique(array_filter(array_map('norm_code', array_merge(list_split($oem), list_split($analogs)))))), 'kit' => trim((string)($d['kit'] ?? '')),
       'wb_url' => mp_clean($d['wb_url'] ?? ''), 'ozon_url' => mp_clean($d['ozon_url'] ?? ''), 'avito_url' => mp_clean($d['avito_url'] ?? ''),
-      'cert_no' => cert_clean($d['cert_no'] ?? ''), 'cert_url' => trim((string)($d['cert_url'] ?? '')), 'delivery' => !isset($d['delivery']) || !empty($d['delivery']) ? 1 : 0,
+      'cert_no' => cert_clean($d['cert_no'] ?? ''), 'cert_url' => cert_registry_url($d['cert_url'] ?? '') ?: trim((string)($d['cert_url'] ?? '')), 'delivery' => !isset($d['delivery']) || !empty($d['delivery']) ? 1 : 0,
       'price_from' => ($d['price_from'] ?? '') !== '' && $d['price_from'] !== null ? (float)$d['price_from'] : null,
       'stock' => in_array($d['stock'] ?? '', ['in', 'order', 'request'], true) ? $d['stock'] : 'request',
       'badge' => trim((string)($d['badge'] ?? '')), 'sort' => (int)($d['sort'] ?? 0),
       'seo_title' => trim((string)($d['seo_title'] ?? '')), 'seo_desc' => trim((string)($d['seo_desc'] ?? '')),
       'published' => !empty($d['published']) ? 1 : 0, 'updated_at' => now(),
     ];
+    if (array_key_exists('rating_override',$d)) $row['rating_override'] = product_rating_override($d['rating_override']);
+    if (array_key_exists('market_order',$d)) $row['market_order']=json_encode(product_market_order($d['market_order']));
+    if (array_key_exists('spec_public',$d)) {
+      $chosen = product_spec_selection($d['spec_public']);
+      $row['spec_public'] = $chosen === null ? null : json_encode($chosen);
+    }
     if ($row['published']) $row['published_at'] = now();
     q_upd('products', $row, $id);
     q('DELETE FROM product_attrs WHERE product_id = ?', [$id]);
@@ -125,9 +145,9 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
     }
     draft_drop('product', $id);
     version_add('product', $id, product_snapshot($id), 'publish', $note);
-    db()->commit();
+    if ($ownsTransaction) db()->commit();
   } catch (Throwable $e) {
-    db()->rollBack();
+    if ($ownsTransaction) db()->rollBack();
     throw $e;
   }
 }

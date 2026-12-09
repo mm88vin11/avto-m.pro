@@ -33,13 +33,30 @@ function mail_conf() {
  * Отправка письма через SMTP (почта на домене). Без SMTP — через mail() хостинга.
  * Возвращает null при успехе или текст ошибки.
  */
-function mail_send($to, $subject, $html, $text = '', $replyTo = '') {
+function mail_message_id(): string {
+  $domain = parse_url((string)cfg('site_url'), PHP_URL_HOST) ?: 'avto-m.pro';
+  return bin2hex(random_bytes(16)) . '@' . $domain;
+}
+
+function mail_brand_html(string $html): string {
+  $logo = h(rtrim((string)cfg('site_url'), '/') . '/assets/img/mail-logo.png');
+  return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+    . '<body><div style="max-width:620px;margin:0 auto;padding:20px 16px;font:16px/1.55 Arial,sans-serif;">'
+    . '<div style="margin:0 0 18px;padding:0 0 14px;border-bottom:1px solid #dbe4ef;">'
+    . '<img src="' . $logo . '" width="165" height="51" alt="Auto‑M" style="display:block;max-width:100%;height:auto;background:#fff;"></div>'
+    . $html . '</div></body></html>';
+}
+
+function mail_send($to, $subject, $html, $text = '', $replyTo = '', $messageId = '') {
   $to = array_values(array_filter(array_map('trim', is_array($to) ? $to : preg_split('~[,;\s]+~', (string)$to)), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL)));
   if (!$to) return 'Не указан адрес получателя.';
   $mc = mail_conf();
   $from = $mc['from'] ?: 'noreply@' . (parse_url(cfg('site_url'), PHP_URL_HOST) ?: 'localhost');
+  if (!filter_var($from, FILTER_VALIDATE_EMAIL)) return 'Некорректный адрес отправителя.';
+  $messageId = $messageId && filter_var($messageId, FILTER_VALIDATE_EMAIL) ? $messageId : mail_message_id();
   $fromName = $mc['name'];
   $text = $text ?: trim(html_entity_decode(strip_tags(str_replace(['<br>', '</p>', '</tr>', '</h2>'], "\n", $html)), ENT_QUOTES, 'UTF-8'));
+  $html = mail_brand_html($html);
   $b = 'b' . bin2hex(random_bytes(8));
   $enc = fn($s) => '=?UTF-8?B?' . base64_encode($s) . '?=';
   $headers = [
@@ -47,7 +64,7 @@ function mail_send($to, $subject, $html, $text = '', $replyTo = '') {
     'From: ' . $enc($fromName) . ' <' . $from . '>',
     'To: ' . implode(', ', $to),
     'Subject: ' . $enc($subject),
-    'Message-ID: <' . bin2hex(random_bytes(10)) . '@' . (parse_url(cfg('site_url'), PHP_URL_HOST) ?: 'avto-m.pro') . '>',
+    'Message-ID: <' . $messageId . '>',
     'MIME-Version: 1.0',
     'Content-Type: multipart/alternative; boundary="' . $b . '"',
   ];

@@ -8,7 +8,7 @@ meta('canonical', '/brand/' . $b['slug']);
 jsonld(['@context' => 'https://schema.org', '@type' => 'Brand', 'name' => $b['name'], 'description' => md_plain($b['description'], 300), 'url' => site_url('/brand/' . $b['slug'])]);
 ?>
 <div class="wrap">
-  <?= breadcrumbs([['Марки деталей', null], [$b['name'], null]]) ?>
+  <?= breadcrumbs([['Бренды', null], [$b['name'], null]]) ?>
   <div class="brand-hero panel" data-reveal>
     <div>
       <p class="brand-mark brand-mark-lg"><?php if ($logo): ?><img src="<?= h(img_url($logo, 800)) ?>" alt="<?= h($b['name']) ?>"><?php else: ?><?= h($b['name']) ?><?php endif; ?></p>

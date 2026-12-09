@@ -14,7 +14,7 @@ function categories_all($onlyPublished = true) {
 }
 /** Категории для витрины: опубликованные и с товарами */
 function categories_visible() { return array_filter(catalog_groups(), fn($c) => $c['cnt'] > 0); }
-function category_by_slug($slug) { foreach (catalog_groups() as $group) if ($group['slug']===$slug) return $group; $legacy = q_one('SELECT name FROM categories WHERE slug = ? AND published = 1', [$slug]); return $legacy ? catalog_groups()[catalog_group_code($legacy['name'])] : null; }
+function category_by_slug($slug) { foreach (catalog_groups() as $group) if ($group['slug']===$slug) return $group; $legacy = q_one('SELECT id,name FROM categories WHERE slug = ? AND published = 1', [$slug]); return $legacy ? catalog_groups()[catalog_group_for($legacy)] : null; }
 
 function brands_all($onlyPublished = true) {
   static $b = [];
@@ -38,17 +38,9 @@ function photo_row($id) {
 
 /* ================= товары ================= */
 
-/** Все опубликованные товары с характеристиками, фото и совместимостью — каталог небольшой, фильтруем в памяти */
-function products_all($includeHidden = false) {
-  static $cache = [];
-  $k = (int)$includeHidden;
-  if (isset($cache[$k])) return $cache[$k];
-  $rows = q_all('SELECT * FROM products ' . ($includeHidden ? '' : 'WHERE published = 1 ') . 'ORDER BY sort, id');
-  $list = [];
-  foreach ($rows as $r) { $r['attrs'] = []; $r['photos'] = []; $r['compat'] = []; $list[$r['id']] = $r; }
-  if (!$list) return $cache[$k] = [];
-  $ids = implode(',', array_map('intval', array_keys($list)));
-  $attrs = attributes_all();
+function catalog_compat_model_index(): array {
+  static $models;
+  if ($models!==null) return $models;
   $models=[];
   foreach(q_all('SELECT m.id AS model_id,m.name AS model_name,m.slug AS model_slug,m.aliases AS model_aliases,mk.name AS make_name,mk.slug AS make_slug,mk.aliases AS make_aliases FROM models m JOIN makes mk ON m.make_id=mk.id') as $model){
     $name = preg_replace(['~\biii\b~i','~\bii\b~i','~\bi\b~i'],['3','2','1'],$model['model_name']);
@@ -57,56 +49,80 @@ function products_all($includeHidden = false) {
       if (mb_strlen($key)>2) $models[$key][$model['model_id']]=$model;
     }
   }
-  $importFits=[];
+  return $models;
+}
+
+function catalog_inferred_models(string $label,string $value): array {
+  if (!product_vehicle_model_label($label) && product_spec_label_key($label)!=='маркаавтомобиля') return [];
+  $index=catalog_compat_model_index();
+  $found=[];
+  foreach (list_split($value) as $token) {
+    $matches=$index[norm_code($token)] ?? [];
+    if (count($matches)===1) $found[array_key_first($matches)]=reset($matches);
+  }
+  return $found;
+}
+
+function catalog_product_inferred_models(array $product): array {
+  $values=$product['attrs'] ?? [];
+  $fields=product_spec_fields();
+  $hasModel=trim((string)($values[PRODUCT_VEHICLE_MODEL] ?? ''))!=='';
+  $found=[];
+  foreach ($values as $code=>$value) {
+    $field=$fields[$code] ?? null;
+    if (!$field || ($hasModel && $code!==PRODUCT_VEHICLE_MODEL && product_vehicle_model_label($field['name']))) continue;
+    $found+=catalog_inferred_models($field['name'],(string)$value);
+  }
+  return $found;
+}
+
+function catalog_append_inferred_compat(array &$product,array $models): void {
+  if (!$models) return;
+  $known=array_column($product['compat'],'model_id');
+  foreach ($models as $model) if (!in_array($model['model_id'],$known)) {
+    $product['compat'][]=compat_row_norm($model+['year_from'=>null,'year_to'=>null,'bodies'=>'','engines'=>'','note'=>'По данным маркетплейса','inferred'=>true]);
+  }
+}
+
+/** Все опубликованные товары с характеристиками, фото и совместимостью — каталог небольшой, фильтруем в памяти */
+function products_all($includeHidden = false) {
+  static $cache = [];
+  $k = (int)$includeHidden;
+  if (isset($cache[$k])) return $cache[$k];
+  $rows = q_all('SELECT * FROM products ' . ($includeHidden ? '' : 'WHERE published = 1 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.id=products.category_id AND c.published=0) ') . 'ORDER BY sort, id');
+  $list = [];
+  foreach ($rows as $r) { $r['attrs'] = []; $r['photos'] = []; $r['compat'] = []; $list[$r['id']] = $r; }
+  if (!$list) return $cache[$k] = [];
+  $ids = implode(',', array_map('intval', array_keys($list)));
+  $attrs = attributes_all();
   foreach (q_all("SELECT * FROM product_attrs WHERE product_id IN ($ids)") as $a) {
     if (!isset($attrs[$a['attribute_id']])) continue;
     $at = $attrs[$a['attribute_id']];
     $label=mb_strtolower($at['name']);
-    $text=(string)$a['value_text'];
-    if (preg_match('~(?:oem|оем|оэм)~iu',$label)) {
+    $text=(string)($a['value_text'] ?? $a['value_num'] ?? '');
+    if (preg_match('~(?:[oо][eеэ][mм]|оригинальн.*номер|номер.*оригинал|кросс.*номер)~iu',$label)) {
       foreach(list_split($text) as $code) $list[$a['product_id']]['oem_norm'].=' '.norm_code($code);
-    }
-    if (in_array($label,['модель','модель автомобиля','марка автомобиля'],true)) {
-      foreach(list_split($text) as $token) {
-        $matches=$models[norm_code($token)] ?? [];
-        if(count($matches)===1) $importFits[$a['product_id']][array_key_first($matches)]=reset($matches);
-      }
     }
     $list[$a['product_id']]['attrs'][$at['code']] = $a['value_num'] !== null ? (float)$a['value_num'] : $a['value_text'];
   }
   product_links_load($list);
   $savedPrices = setting_raw('mp_display_prices') ?: [];
-  $priceSettings = setting_raw('mp_api') ?: [];
   $manual=array_flip(array_column(q_all("SELECT substr(key,14) AS id FROM settings WHERE key LIKE 'manual_price.%' AND value='true'"),'id'));
+  $sales=setting_raw('wb_sales_month') ?: [];
+  $salesByListing=setting_raw('wb_sales_by_listing') ?: [];
   $discounts = mp_discount_rules();
   $defaultDiscount = mp_discount_default();
   $manualMarketPrices = mp_manual_price_rows(array_keys($list));
   foreach ($list as &$entry) {
-    $entry['mp_prices'] = [];
-    foreach ($savedPrices as $code => $snapshot) {
-      $pair = $snapshot['items'][$entry['sku']] ?? null;
-      if ($code==='wb' && !empty($pair['listing_id']) && preg_match('~/catalog/(\d+)(?:/|$)~',parse_url($entry['links'][$code] ?? '',PHP_URL_PATH) ?? '',$wbId)
-          && (int)$wbId[1] !== (int)$pair['listing_id']) continue;
-      if ($pair && in_array($pair['kind'] ?? '', ['display','seller'], true) && ($snapshot['at'] ?? 0) > time()-2*86400 && !empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
-    }
+    $listing=mp_price_listing_id('wb',$entry['links']['wb'] ?? '');
+    $entry['market_sales']=$salesByListing[$listing] ?? ($sales[$entry['sku']] ?? 0);
     $manualPrices = $manualMarketPrices[$entry['id']] ?? [];
-    foreach ($manualPrices as $code=>$pair) {
-      if (!empty($entry['links'][$code]) && !empty(marketplaces_all()[$code]['active'])) $entry['mp_prices'][$code] = $pair;
-    }
     $entry['manual_price']=isset($manual[$entry['id']]);
-    $entry['site_offer'] = mp_site_offer($savedPrices,$entry['sku'],$discounts[$entry['id']] ?? ($entry['manual_price'] ? false : $defaultDiscount),$manualPrices);
-    if ($entry['site_offer']) {
-      $entry['price_from'] = $entry['site_offer']['current'];
-      continue;
-    }
-    if ($entry['manual_price']) { $entry['price_from']=ceil((float)$entry['price_from']); continue; }
-    $mode=$priceSettings['price'] ?? '';
-    if (isset($entry['mp_prices'][$mode])) $entry['price_from']=$entry['mp_prices'][$mode]['current'];
-    elseif ($mode==='min' && $entry['mp_prices']) $entry['price_from']=min(array_column($entry['mp_prices'],'current'));
-    elseif ($mode && ($entry['links']['wb'] ?? $entry['links']['ozon'] ?? null)) {
-      // A synced seller price is not the price a buyer sees on the marketplace.
-      $entry['price_from']=null;
-    }
+    $rule = $discounts[$entry['id']] ?? $defaultDiscount;
+    $source = mp_offer_source($rule, $entry['manual_price']);
+    $inputs = mp_calculation_inputs($savedPrices, $entry, $manualPrices, $rule);
+    $entry['site_offer'] = mp_calculate_offer($inputs, $source, $rule);
+    $entry['price_from'] = $entry['site_offer']['current'] ?? null;
   }
   unset($entry);
   foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort") as $p) {
@@ -116,12 +132,8 @@ function products_all($includeHidden = false) {
       FROM compat c JOIN models m ON m.id = c.model_id JOIN makes mk ON mk.id = m.make_id WHERE c.product_id IN ($ids) ORDER BY c.sort, c.id") as $c) {
     $list[$c['product_id']]['compat'][] = compat_row_norm($c);
   }
-  foreach($importFits as $id=>$modelsForProduct) {
-    $known=array_column($list[$id]['compat'],'model_id');
-    foreach($modelsForProduct as $model) if (!in_array($model['model_id'],$known)) {
-      $list[$id]['compat'][]=compat_row_norm($model+['year_from'=>null,'year_to'=>null,'bodies'=>'','engines'=>'','note'=>'По данным маркетплейса','inferred'=>true]);
-    }
-  }
+  foreach ($list as &$entry) catalog_append_inferred_compat($entry,catalog_product_inferred_models($entry));
+  unset($entry);
   foreach(q_all("SELECT key,value FROM settings WHERE key GLOB 'row_stock.*'") as $item) {
     $id=(int)substr($item['key'],10);
     $value=json_decode($item['value'],true);
@@ -145,7 +157,7 @@ function list_split($s) { return array_values(array_filter(array_map('trim', pre
 function product_by_slug($slug) {
   $id = q_val('SELECT id FROM products WHERE slug = ?', [$slug]);
   if (!$id) return null;
-  $all = products_all(true);
+  $all = products_all((bool)preview_mode());
   $p = $all[$id] ?? null;
   if (!$p) return null;
   if (preview_mode()) {
@@ -156,15 +168,38 @@ function product_by_slug($slug) {
   return $p['published'] ? $p : null;
 }
 
+const PRODUCT_RATING_DEFAULT = 5.0;
+
+function product_rating_override($value): ?float {
+  if ($value === null) return null;
+  if (!is_string($value) && !is_int($value) && !is_float($value)) {
+    throw new DomainException('Укажите оценку от 0 до 5 или оставьте поле пустым для 5.0.');
+  }
+  $value = str_replace(',', '.', trim((string)$value));
+  if ($value === '') return null;
+  if (!preg_match('~^[0-5](?:\.\d{1,2})?$~D',$value) || (float)$value>5) {
+    throw new DomainException('Укажите оценку от 0 до 5, до двух знаков после точки.');
+  }
+  return (float)$value;
+}
+
+function product_rating_label($value): string {
+  $label = rtrim(number_format($value ?? PRODUCT_RATING_DEFAULT,2,'.',''),'0');
+  return str_ends_with($label,'.') ? $label.'0' : $label;
+}
+
 /** Товар в виде для витрины из данных черновика (предпросмотр) */
 function product_from_draft($p, $d) {
-  foreach (['name', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
+  foreach (['name', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'delivery', 'price_from', 'stock', 'badge', 'seo_title', 'seo_desc', 'rating_override', 'market_order', 'spec_public'] as $f) if (array_key_exists($f, $d)) $p[$f] = $d[$f];
   if (isset($d['links']) && is_array($d['links'])) $p['links'] = array_filter($d['links'], fn($u) => trim((string)$u) !== '');
   if (isset($d['category_id'])) $p['category_id'] = $d['category_id'];
   if (isset($d['brand_id'])) $p['brand_id'] = $d['brand_id'];
   if (isset($d['attrs'])) {
     $p['attrs'] = [];
-    foreach ($d['attrs'] as $code => $v) if ($v !== '' && $v !== null) $p['attrs'][$code] = is_numeric($v) ? (float)$v : $v;
+    $fieldTypes=array_column(attributes_all(),'type','code');
+    foreach ($d['attrs'] as $code=>$v) if ($v!=='' && $v!==null) {
+      $p['attrs'][$code]=($fieldTypes[$code] ?? '')==='number' && is_numeric($v) ? (float)$v : $v;
+    }
   }
   if (isset($d['photos'])) {
     $p['photos'] = [];
@@ -179,11 +214,12 @@ function product_from_draft($p, $d) {
         'year_from' => $c['year_from'] ?? null, 'year_to' => $c['year_to'] ?? null, 'bodies' => $c['bodies'] ?? '', 'engines' => $c['engines'] ?? '', 'note' => $c['note'] ?? '']);
     }
   }
+  catalog_append_inferred_compat($p,catalog_product_inferred_models($p));
   return $p;
 }
 
 function product_url($p) { return '/product/' . $p['slug']; }
-function product_photo($p, $i = 0) { return $p['photos'][$i] ?? null; }
+function product_photo($p, $i = 0) { return product_gallery_sources($p['photos'] ?? [])[$i] ?? null; }
 function product_category($p) { $c = categories_all(false); return $c[$p['category_id']] ?? null; }
 function product_brand($p) { $b = brands_all(false); return $b[$p['brand_id']] ?? null; }
 function stock_label($s) { return ['in' => 'В наличии', 'order' => 'Под заказ', 'request' => 'Наличие по запросу'][$s] ?? 'Наличие по запросу'; }
@@ -322,9 +358,9 @@ function filters_from_query() {
     'brand' => array_values(array_filter(array_map(fn($s) => preg_replace('~[^a-z0-9-]~', '', (string)$s), (array)($_GET['brand'] ?? [])))),
     'car' => car_from_query(),
     'a' => [],
-    'sort' => in_array($_GET['sort'] ?? '', ['popular', 'name', 'new'], true) ? $_GET['sort'] : 'popular',
+    'sort' => in_array($_GET['sort'] ?? '', ['popular', 'name', 'new', 'price'], true) ? $_GET['sort'] : 'popular',
     'view' => ($_GET['view'] ?? '') === 'list' ? 'list' : 'grid',
-    'q' => trim(mb_substr((string)($_GET['q'] ?? ''), 0, 80)),
+    'q' => trim(mb_substr((string)($_GET['q'] ?? ''), 0, 160)),
   ];
   foreach ((array)($_GET['a'] ?? []) as $code => $r) {
     if (!is_array($r) || !attribute_by_code((string)$code)) continue;
@@ -350,10 +386,18 @@ function name_suggestions($catId = null) {
 }
 
 /** Применяет фильтры. Возвращает ['items' => [...товар + match], 'facets' => ...] */
-function catalog_query($catId, $f) {
+function catalog_query($catId, $f, $suggestions = false, $needFacets = true) {
   $all = products_all();
   $base = array_filter($all, fn($p) => catalog_category_matches($catId,$p));
-  if ($f['q'] !== '') $base = array_intersect_key($base, array_flip(search_ids($f['q'])));
+  $section = is_string($_GET['section'] ?? null) ? $_GET['section'] : '';
+  $sub = $catId ? (catalog_sections($catId)[$section] ?? null) : null;
+  if ($sub) $base = array_filter($base, fn($p) => (int)$p['category_id'] === (int)$sub['id']);
+  $scope = $base;
+  $used=$f['q']; $kind='exact';
+  if ($f['q'] !== '') {
+    [$ids,$used,$kind] = search_resolve($f['q'], false, $base);
+    $base = array_intersect_key($base, array_flip($ids));
+  }
   $brands = brands_all();
   $items = [];
   foreach ($base as $p) {
@@ -375,13 +419,34 @@ function catalog_query($catId, $f) {
   usort($items, function ($a, $b) use ($f) {
     if ($f['car'] && $a['match'] !== $b['match']) return $a['match'] === 'yes' ? -1 : 1;
     if ($f['sort'] === 'name') return strnatcasecmp($a['name'], $b['name']);
+    if ($f['sort'] === 'price') return [$a['price_from'] ?: INF, $a['id']] <=> [$b['price_from'] ?: INF, $b['id']];
     if ($f['sort'] === 'new') return $b['id'] <=> $a['id'];
-    return [$a['sort'], -$a['views'], $a['id']] <=> [$b['sort'], -$b['views'], $b['id']];
+    return [empty($a['price_from']), -($a['market_sales'] ?? 0), $a['sort'],$a['id']] <=> [empty($b['price_from']), -($b['market_sales'] ?? 0), $b['sort'],$b['id']];
   });
-  return ['items' => $items, 'facets' => catalog_facets($base)];
+  $elsewhere = [];
+  if ($suggestions && (!$items || $kind==='fuzzy') && $catId && $f['q'] !== '') {
+    $outside = array_diff_key($all,$scope);
+    [$matches,$searched,$matchedBy] = search_resolve($f['q'], false, $outside);
+    if (!$items || ($matches && $matchedBy !== 'fuzzy')) {
+      $elsewhere = array_replace(array_fill_keys(array_slice($matches,0,4),null),array_intersect_key($outside,array_flip(array_slice($matches,0,4))));
+      if ($elsewhere) { $items=[]; $used=$searched; $kind=$matchedBy; }
+    }
+  }
+  return ['items'=>$items, 'facets'=>$needFacets ? catalog_facets($base) : [], 'elsewhere'=>$elsewhere, 'searched'=>$used, 'matchedBy'=>$kind];
 }
 
 /** Доступные значения фильтров в пределах категории */
+function popular_products(array $products,int $limit): array {
+  $recent=array_column(q_all('SELECT product_id,SUM(n) AS total FROM clicks WHERE day>=? GROUP BY product_id',[date('Y-m-d',strtotime('-29 days'))]),'total','product_id');
+  $products=array_values($products);
+  usort($products,fn($a,$b)=>[
+      -(int)($a['market_sales'] ?? 0), -(int)($recent[$a['id']] ?? 0), -(int)$a['views'], $a['sort'], $a['id']
+    ]<=>[
+      -(int)($b['market_sales'] ?? 0), -(int)($recent[$b['id']] ?? 0), -(int)$b['views'], $b['sort'], $b['id']
+    ]);
+  return array_slice($products,0,$limit);
+}
+
 function catalog_facets($products) {
   $brands = brands_all();
   $fb = []; $fa = [];
@@ -391,7 +456,7 @@ function catalog_facets($products) {
     foreach ($p['attrs'] as $code => $v) {
       if (!is_numeric($v)) continue;
       $a = null; foreach ($attrs as $x) if ($x['code'] === $code) $a = $x;
-      if (!$a || !$a['filter']) continue;
+      if (!$a || !$a['filter'] || product_spec_internal($a)) continue;
       $fa[$code] = $fa[$code] ?? ['name' => $a['name'], 'unit' => $a['unit'], 'min' => $v, 'max' => $v, 'sort' => $a['sort']];
       $fa[$code]['min'] = min($fa[$code]['min'], $v);
       $fa[$code]['max'] = max($fa[$code]['max'], $v);
@@ -411,13 +476,37 @@ function search_norm($s) {
   $t = array_map(fn($w) => $roman[$w] ?? $w, preg_split('~\s+~', trim($s)));
   return implode(' ', array_filter($t, 'strlen'));
 }
-function product_search_text($p) {
+function product_search_text($p, bool $description = false) {
+  static $cache = [];
+  $key=$p['id'].':'.(int)$description;
+  if (isset($cache[$key])) return $cache[$key];
   $parts = [$p['name'], $p['sku'], $p['oem'], $p['short'], $p['analogs'] ?? ''];
   $b = product_brand($p); if ($b) $parts[] = $b['name'];
   $c = product_category($p); if ($c) $parts[] = $c['name'];
   foreach ($p['compat'] as $x) array_push($parts, $x['make_name'], $x['model_name'], $x['make_aliases'], $x['model_aliases'], implode(' ', $x['bodies']));
-  return ' ' . search_norm(implode(' ', $parts)) . ' ';
+  if ($description) {
+    $parts[]=strip_tags(mb_substr((string)($p['description'] ?? ''),0,8000));
+    $parts[]=$p['kit'] ?? '';
+    foreach ($p['attrs'] ?? [] as $value) if (is_scalar($value)) $parts[]=$value;
+  }
+  return $cache[$key] = ' ' . search_norm(implode(' ', $parts)) . ' ';
 }
+
+function search_terms($text): array {
+  static $stems=[];
+  $unique=[];
+  foreach (explode(' ',trim($text)) as $word) {
+    if ($word==='' || in_array($word,['для','на','к','из','под','и','с','в','по','от','у','до'],true)) continue;
+    $stem=$stems[$word] ??= preg_replace('~^(?<root>[а-я]{4,}?)(?:иями|ями|ами|ого|ему|ому|ыми|ими|ая|яя|ое|ее|ые|ие|ый|ий|ой|ом|ем|ах|ях|ов|ев|ы|и|а|я|у|ю|е|о)$~uD','$1',$word);
+    $unique[$stem]=true;
+  }
+  return $unique;
+}
+
+function search_part_alias($text): string {
+  return preg_replace('~(?:амортизатор[а-я]* (?:крышк[а-я]* )?багажник[а-я]*|газов[а-я]* упор[а-я]* (?:крышк[а-я]* )?багажник[а-я]*)~u','газов упор багажник',$text);
+}
+
 /** id товаров, подходящих под запрос: все слова запроса (начало слова) или совпадение кода артикула/номера */
 function search_ids($q) {
   return search_resolve($q)[0];
@@ -428,39 +517,43 @@ function search_ids($q) {
  * запрос, набранный не в той раскладке («egjh» → «упор», «ащкв» → «ford»), латиницу вместо кириллицы («upor», «bachok»)
  * и опечатку в одну-две буквы («уппр» → «упор»). Возвращает [id товаров, запрос, по которому нашли].
  */
-function search_resolve($q, $includeHidden = false) {
+function search_resolve($q, $includeHidden = false, ?array $pool = null) {
   $q = trim((string)$q);
   if ($q === '') return [[], $q, 'exact'];
-  $ids = search_exact($q,$includeHidden);
+  $ids = search_exact($q,$includeHidden,$pool);
   if ($ids) return [$ids, $q, 'exact'];
-  foreach (search_variants($q) as $v) {
+  $variants=search_variants($q);
+  foreach ($variants as $v) {
     if ($v === '' || search_norm($v) === search_norm($q)) continue;
-    $ids = search_exact($v,$includeHidden);
+    $ids = search_exact($v,$includeHidden,$pool);
     if ($ids) return [$ids, $v, 'fixed'];
   }
-  $ids = search_fuzzy($q,$includeHidden);
+  $ids = search_fuzzy($q,$includeHidden,$pool);
   if ($ids) return [$ids, $q, 'fuzzy'];
-  foreach (search_variants($q) as $v) if ($ids = search_fuzzy($v,$includeHidden)) return [$ids, $v, 'fuzzy'];
+  foreach ($variants as $v) if ($ids = search_fuzzy($v,$includeHidden,$pool)) return [$ids, $v, 'fuzzy'];
   return [[], $q, 'exact'];
 }
 
-function search_exact($q, $includeHidden = false) {
+function search_exact($q, $includeHidden = false, ?array $pool = null) {
   $qn = search_norm($q);
   $code = norm_code($q);
   if ($qn === '' && $code === '') return [];
-  $words = array_filter(explode(' ', $qn), 'strlen');
-  $ids = [];
-  foreach (products_all($includeHidden) as $p) {
-    $hit = false;
-    if (strlen($code) >= 4 && (strpos(norm_code($p['sku']), $code) !== false || strpos(' ' . $p['oem_norm'] . ' ', $code) !== false)) $hit = true;
-    if (!$hit && $words) {
-      $t = product_search_text($p);
-      $hit = true;
-      foreach ($words as $w) if (mb_strpos($t, ' ' . $w) === false) { $hit = false; break; }
-    }
-    if ($hit) $ids[] = $p['id'];
+  $terms=search_terms(search_part_alias(' '.$qn.' '));
+  $hits=[];
+  foreach ($pool ?? products_all($includeHidden) as $p) {
+    $sku=norm_code($p['sku']);
+    if (strlen($code)>=4 && ($sku===$code || in_array($code,explode(' ',$p['oem_norm']),true))) { $hits[$p['id']]=100; continue; }
+    if (strlen($code)>=4 && (str_contains($sku,$code) || str_contains($p['oem_norm'],$code))) { $hits[$p['id']]=80; continue; }
+    if (!$terms) continue;
+    $title=search_norm($p['name']);
+    $titleTerms=search_terms(search_part_alias($title));
+    if (!array_diff_key($terms,$titleTerms)) { $hits[$p['id']]=str_contains($title,$qn)?60:50; continue; }
+    $productTerms=search_terms(search_part_alias(product_search_text($p,true)));
+    if (!array_diff_key($terms,$productTerms)) $hits[$p['id']]=20+count(array_intersect_key($terms,$titleTerms));
+    elseif (count($terms)===1 && mb_strlen($qn)>=3 && str_contains(product_search_text($p,true),' '.$qn)) $hits[$p['id']]=10;
   }
-  return $ids;
+  arsort($hits,SORT_NUMERIC);
+  return array_keys($hits);
 }
 
 /** Варианты запроса: другая раскладка клавиатуры и транслитерация */
@@ -472,7 +565,15 @@ function search_variants($q) {
   $out = [];
   $out[] = strtr($q, $toRu);                       // набрали русское слово в английской раскладке
   $out[] = strtr($q, $toEn);                       // и наоборот
-  $out[] = search_translit($q);                    // написали по-русски латиницей
+  $out[] = search_translit($q);
+  $terms = [
+    '~\b(?:амортизатор(?:ы)? кузовн\w*|газлифт\w*)\b~iu'=>'газовые упоры',
+    '~\bрасширительн\w* резервуар\w*\b~iu'=>'расширительный бачок',
+    '~\bвоздухан\w*\b~iu'=>'фильтр воздушный',
+    '~\bмасляник\w*\b~iu'=>'фильтр масляный',
+    '~\bручник\w*\b~iu'=>'стояночный тормоз',
+  ];
+  $out[] = preg_replace(array_keys($terms),array_values($terms),$q);                    // написали по-русски латиницей
   return array_values(array_unique(array_filter($out, fn($v) => $v !== $q)));
 }
 function search_translit($q) {
@@ -483,11 +584,11 @@ function search_translit($q) {
 }
 
 /** Поиск с опечатками: каждое слово запроса (от 4 букв) может отличаться от слова товара на одну букву, длинное — на две */
-function search_fuzzy($q, $includeHidden = false) {
+function search_fuzzy($q, $includeHidden = false, ?array $pool = null) {
   $words = array_filter(explode(' ', search_norm($q)), fn($w) => mb_strlen($w) >= 3);
   if (!$words) return [];
   $ids = [];
-  foreach (products_all($includeHidden) as $p) {
+  foreach ($pool ?? products_all($includeHidden) as $p) {
     $tw = array_filter(explode(' ', trim(product_search_text($p))), 'strlen');
     $ok = true;
     foreach ($words as $w) {
@@ -541,7 +642,14 @@ function products_public_json($ids) {
     if (!$p) continue;
     $ph = product_photo($p);
     $attrs = [];
-    foreach (attributes_all() as $a) if (isset($p['attrs'][$a['code']]) && $a['in_card']) $attrs[] = [$a['name'], attr_value($a, $p['attrs'][$a['code']])];
+    $specKeys=[];
+    foreach (attributes_all() as $a) {
+      if (!isset($p['attrs'][$a['code']]) || !$a['in_card'] || product_spec_internal($a)) continue;
+      $key=product_spec_key($a);
+      if (isset($specKeys[$key])) continue;
+      $specKeys[$key]=true;
+      $attrs[] = [$a['name'], attr_value($a,$p['attrs'][$a['code']])];
+    }
     $b = product_brand($p); $c = product_category($p);
     $out[] = [
       'id' => (int)$p['id'], 'name' => $p['name'], 'sku' => $p['sku'], 'url' => product_url($p),

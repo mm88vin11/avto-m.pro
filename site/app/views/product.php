@@ -1,9 +1,12 @@
 <?php
 /** @var array $p */
+$p['photos'] = product_gallery_unique($p['photos']);
 $b = product_brand($p);
 $cat = product_category($p);
 $ph0 = product_photo($p);
 $url = product_url($p);
+$editorShortcut = $p['published'] ? $url . '/admin' : '';
+$showEditorLink = $editorShortcut !== '' && admin_user_quiet();
 if (!preview_mode()) { try { q('UPDATE products SET views = views + 1 WHERE id = ?', [$p['id']]); } catch (Throwable $e) {} }
 
 $title = $p['seo_title'] ?: $p['name'] . ' — артикул ' . $p['sku'] . ' | AVTO-M';
@@ -16,23 +19,74 @@ meta('og_title', $p['name']);
 if ($ph0) meta('og_image', site_url(img_og($ph0)));
 meta('body_class', 'page-product');
 
-$attrs = []; $buyAttrs = []; $seenCustoms=false;
-foreach (attributes_all() as $a) if (isset($p['attrs'][$a['code']])) {
-  $key=norm_code($a['name']);
-  if (str_starts_with($key,'дата') && (str_contains($key,'сертификат') || str_contains($key,'декларац'))) continue;
-  if(in_array($key,['кодтнвэд','тнвэд'],true)){if($seenCustoms)continue; $seenCustoms=true;}
-  $attrs[] = [attr_name($a), attr_value($a, $p['attrs'][$a['code']])];
-  if (!empty($a['in_buy'])) $buyAttrs[] = [attr_name($a), attr_value($a, $p['attrs'][$a['code']])];
-}
-$oems = list_split($p['oem']);
+$oems = list_split(product_oem_field($p));
 $analogs = list_split($p['analogs'] ?? '');
 // применимость коротко: модели без повторов, с годами
 $fits = [];
 foreach ($p['compat'] as $c) { $k = $c['make_name'] . ' ' . $c['model_name']; $fits[$k] ??= ['/avto/' . $c['make'] . '/' . $c['model'], years_label($c['year_from'], $c['year_to'])]; }
-$hasMp = has_mp($p);
+$attrs = product_public_specs(array_replace($p, [
+  'brand_id'=>$b ? $p['brand_id'] : 0,'category_id'=>$cat ? $p['category_id'] : 0,'public_fit'=>(bool)$fits,
+]));
+$dimensions = product_dimension_specs($p);
+$hasSpecs = $attrs || $oems || $analogs;
+$markets = product_mp_list($p);
+$hasMp = (bool)$markets;
 $stockCls = ['in' => 'ok', 'order' => 'warn'][$p['stock']] ?? 'muted';
 $deliveryUrl = site('delivery_url') ?: '/how-to-buy#dostavka';
-$certUrl = trim((string)($p['cert_url'] ?? ''));
+$certUrl = product_certificate_url($p);
+$certExempt=!empty(product_category_rules((int)$p['category_id'])['cert_exempt']);
+$hasCertificate=$certExempt || $certUrl || !empty($p['cert_no']);
+$description = product_public_description($p['description'] ?? '');
+$from = is_string($_GET['from'] ?? null) ? $_GET['from'] : '';
+$backUrl = $cat ? catalog_section_url($cat) : '/catalog';
+$originPath = '';
+$originQuery = [];
+$resolveOrigin = static function(string $origin): array {
+  if ($origin==='' || strlen($origin)>3000 || str_contains($origin,chr(92)) || preg_match('~[\x00-\x20\x7f]~',$origin)) return [];
+  $parts=parse_url($origin);
+  if ($parts===false || isset($parts['user'])) return [];
+  if (!empty($parts['host']) && (strtolower($parts['scheme'] ?? '')!=='https' ||
+      preg_replace('~^www\.~','',strtolower($parts['host'])) !== preg_replace('~^www\.~','',strtolower((string)parse_url(site_url('/'),PHP_URL_HOST))))) return [];
+  $path=$parts['path'] ?? '';
+  if (BASE!=='' && str_starts_with($path,BASE.'/')) $path=substr($path,strlen(BASE));
+  if (!preg_match('~^/(?:catalog(?:/[a-z0-9-]+)?|search)?$~D',$path)) return [];
+  parse_str($parts['query'] ?? '',$params);
+  return [$path,$params];
+};
+$origin=$resolveOrigin($from);
+if (!$origin) {
+  $previous=$resolveOrigin((string)($_SERVER['HTTP_REFERER'] ?? ''));
+  if ($previous && $previous[0]!=='/') $origin=$previous;
+}
+if ($origin) {
+  [$originPath,$originQuery]=$origin;
+  if (str_starts_with($originPath,'/catalog')) $originQuery['focus']=(int)$p['id'];
+  $query=http_build_query($originQuery);
+  $backUrl=$originPath.($query!==''?'?'.$query:'').'#catalog-item-'.(int)$p['id'];
+}
+$backLabel = match ($originPath) {
+  '/' => 'Назад на главную',
+  '/search' => 'Назад к поиску',
+  '' => 'Назад в каталог',
+  default => 'Назад к товарам',
+};
+$trail = [['Каталог', '/catalog']];
+if ($originPath === '/') {
+  $trail = [['Популярные товары', '/#prod-title']];
+} elseif ($originPath === '/search') {
+  $trail = [['Поиск', explode('#', $backUrl, 2)[0]]];
+} else {
+  $store = $originQuery['store'] ?? null;
+  $store = is_string($store) ? (marketplaces_all(true)[$store] ?? null) : null;
+  if ($store) {
+    $trail[] = ['Товары ' . $store['name'], explode('#', $backUrl, 2)[0]];
+  } elseif ($cat) {
+    $trail[] = [$cat['name'], $originPath ? explode('#', $backUrl, 2)[0] : catalog_section_url($cat)];
+  }
+}
+$trail[] = ['Товар', $url];
+
+$reviewLinks = product_review_links($p);
 /** Список номеров: первые $n видны, остальные — под «Показать все» (раскрывается без скрипта) */
 $chips = function ($list, $n = 3) {
   $btn = fn($o) => '<li><button type="button" class="oem" data-copy="' . h($o) . '" title="Скопировать">' . h($o) . icon('copy') . '</button></li>';
@@ -42,25 +96,17 @@ $chips = function ($list, $n = 3) {
 };
 
 $ld = ['@context' => 'https://schema.org', '@type' => 'Product', 'name' => $p['name'], 'sku' => $p['sku'], 'mpn' => $p['sku'],
-  'description' => md_plain($p['description'] ?: $p['short'], 500), 'url' => site_url($url), 'category' => $cat['name'] ?? ''];
+  'description' => md_plain($description ?: $p['short'], 500), 'url' => site_url($url), 'category' => $cat['name'] ?? ''];
 if ($b) $ld['brand'] = ['@type' => 'Brand', 'name' => $b['name']];
 if ($p['photos']) $ld['image'] = array_map(fn($x) => site_url(img_og($x)), $p['photos']);
-foreach ($attrs as [$n, $v]) $ld['additionalProperty'][] = ['@type' => 'PropertyValue', 'name' => $n, 'value' => $v];
+foreach ($attrs + $dimensions as [$n, $v]) if ($v !== '') $ld['additionalProperty'][] = ['@type' => 'PropertyValue', 'name' => $n, 'value' => $v];
 if ($p['price_from']) $ld['offers'] = ['@type' => 'Offer', 'priceCurrency' => 'RUB', 'price' => (float)$p['price_from'], 'availability' => $p['stock'] === 'in' ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder', 'url' => site_url($url)];
 jsonld($ld);
 ?>
 <div class="wrap">
-  <?= breadcrumbs(array_filter([['Каталог', '/catalog'], $cat ? [$cat['name'], '/catalog/' . $cat['slug']] : null, [$p['name'], null]])) ?>
-  <div class="pp" data-pp="<?= (int)$p['id'] ?>" data-name="<?= h($p['name']) ?>" data-sku="<?= h($p['sku']) ?>" data-img="<?= $ph0 ? h(img_url($ph0, 400)) : '' ?>">
-    <div class="pp-head">
-      <h1><?= h($p['name']) ?></h1>
-      <p class="pp-sub">
-        <?php if ($b): ?><a href="/brand/<?= h($b['slug']) ?>"><?= h($b['name']) ?></a><span>·</span><?php endif; ?>
-        Артикул <b><?= h($p['sku']) ?></b>
-        <button class="copy" type="button" data-copy="<?= h($p['sku']) ?>" aria-label="Скопировать артикул"><?= icon('copy') ?></button>
-      </p>
-    </div>
-
+  <?= breadcrumbs($trail) ?>
+  <div class="product-back-rail"><a class="btn product-back" href="<?= h($backUrl) ?>" aria-label="<?= h($backLabel) ?>"><?= icon('arrow-left') ?><span><?= h($backLabel) ?></span></a></div>
+  <div class="pp" data-pp="<?= (int)$p['id'] ?>" data-product-editor="<?= h($editorShortcut) ?>" data-name="<?= h($p['name']) ?>" data-sku="<?= h($p['sku']) ?>" data-img="<?= $ph0 ? h(img_url($ph0, 400)) : '' ?>">
     <div class="pp-gallery panel" data-gallery>
       <div class="gal-main">
         <?php if ($p['photos']): foreach ($p['photos'] as $i => $ph): ?>
@@ -86,85 +132,68 @@ jsonld($ld);
       <?php endif; ?>
     </div>
 
-    <aside class="pp-buy panel" aria-label="Покупка">
-      <div class="buy-price">
-        <span class="buy-l">Стоимость</span>
-        <?php if ((!empty($p['price_from']) || !empty($p['site_offer']))): include __DIR__.'/_mp_prices.php'; elseif ($p['price_from']): ?><b class="buy-sum"><?= h(fmt_price($p['price_from'])) ?></b>
-        <?php else: ?><b class="buy-sum buy-sum-ask"><?= $hasMp ? 'На маркетплейсе' : 'По запросу' ?></b><?php endif; ?>
+    <div class="pp-summary">
+      <div class="pp-head">
+        <h1><?= h($p['name']) ?></h1>
+        <p class="pp-sub">
+          <?php if ($b): ?><a href="/brand/<?= h($b['slug']) ?>"><?= h($b['name']) ?></a><span class="pp-sub-sep" aria-hidden="true">·</span><?php endif; ?>
+          <span class="pp-sku"><span>Арт.&nbsp;<b><?= h($p['sku']) ?></b></span>
+            <button class="copy" type="button" data-copy="<?= h($p['sku']) ?>" aria-label="Скопировать артикул"><?= icon('copy') ?></button>
+          </span>
+        </p>
+        <?php if ($showEditorLink): ?><a class="btn btn-soft" href="<?= h($editorShortcut) ?>">Редактировать товар</a><?php endif; ?>
+      </div>
+      <div id="reviews" class="pp-feedback">
+        <?php partial('mp_rating', ['p'=>$p]); ?>
+      <?php if ($reviewLinks): ?>
+        <nav class="pp-reviews" aria-label="Отзывы на маркетплейсах">
+          <span><?= icon('chat') ?>Отзывы</span>
+          <?php foreach ($reviewLinks as $name => $href): ?>
+            <a href="<?= h($href) ?>" target="_blank" rel="noopener noreferrer" aria-label="Отзывы на <?= h($name) ?>"><?= h($name) ?><?= icon('external') ?></a>
+          <?php endforeach; ?>
+        </nav>
+      <?php else: ?><span class="pp-review-empty">Отзывы пока не подключены.</span><?php endif; ?>
       </div>
 
-      <?php if ($hasMp): ?>
-      <div class="buy-mp">
-        <p class="buy-h">Купить на маркетплейсе</p>
-        <div class="mp-grid"><?= mp_buttons($p, 'btn-lg') ?></div>
-        <p class="buy-note"><?= icon('info') ?>Цена при покупке, оплата и доставка указаны в карточке на площадке.</p>
-      </div>
+      <?php if ($hasSpecs || $dimensions || $hasCertificate || $description !== ''): ?>
+      <button class="btn btn-soft pp-details-trigger" type="button" commandfor="product-details" command="show-modal" aria-haspopup="dialog" data-product-details>
+        <span>Характеристики и описание</span><?= icon('chevron-r') ?>
+      </button>
       <?php endif; ?>
 
-      <ul class="buy-facts">
-        <?php if (!isset($p['delivery']) || $p['delivery']): ?>
-        <li><span class="bf-ic"><?= icon('truck') ?></span><span><b>Доставка по России</b><a href="<?= h($deliveryUrl) ?>">Условия доставки<?= icon('chevron-r') ?></a></span></li>
-        <?php endif; ?>
-        <li class="bf-<?= $stockCls ?>"><span class="bf-ic"><?= icon($p['stock'] === 'in' ? 'check-circle' : 'clock') ?></span><span><b><?= h(($stock=$p['stock_text'] ?? '')!=='' ? (ctype_digit((string)$stock) ? 'В наличии: '.$stock.' шт.' : 'Наличие: '.$stock) : stock_label($p['stock'])) ?></b><small><?= $p['stock'] === 'in' ? 'Отправим или отложим для самовывоза' : 'Уточним наличие и срок за пару минут' ?></small></span></li>
-      </ul>
-
-      <div class="buy-btns">
-        <button class="btn <?= $hasMp ? 'btn-soft' : 'btn-primary' ?> btn-lg" type="button" data-lead="availability" data-product-id="<?= (int)$p['id'] ?>" data-title="Задать вопрос"><?= icon('chat') ?>Задать вопрос</button>
-        <div class="buy-row">
-          <button class="btn btn-soft" type="button" data-cart="<?= (int)$p['id'] ?>" aria-pressed="false"><?= icon('plus') ?><span>В корзину</span></button>
-          <button class="btn btn-soft" type="button" data-compare="<?= (int)$p['id'] ?>" aria-pressed="false"><?= icon('compare') ?><span>Сравнить</span></button>
+      <aside class="pp-buy panel" aria-label="Покупка">
+        <div class="buy-price">
+          <?php include __DIR__.'/_mp_prices.php'; ?>
         </div>
-      </div>
 
-      <?php if ($buyAttrs || $p['kit']): ?>
-      <dl class="specs specs-buy">
-        <?php foreach ($buyAttrs as [$n, $v]): ?><div><dt><?= h($n) ?></dt><dd><?= h($v) ?></dd></div><?php endforeach; ?>
-        <?php if ($p['kit']): ?><div><dt>В комплекте</dt><dd><?= h($p['kit']) ?></dd></div><?php endif; ?>
-      </dl>
-      <?php endif; ?>
-    </aside>
+        <?php if ($hasMp): ?>
+        <div class="buy-mp">
+          <p class="buy-h">Купить на маркетплейсе</p>
+          <div class="mp-grid"><?= mp_buttons($p, 'btn-lg', true) ?></div>
+          <p class="buy-note"><?= icon('info') ?>Цена при покупке, оплата и доставка указаны в карточке на площадке.</p>
+        </div>
+        <?php endif; ?>
+
+        <ul class="buy-facts">
+          <?php if (!isset($p['delivery']) || $p['delivery']): ?>
+          <li><span class="bf-ic"><?= icon('truck') ?></span><span><b>Доставка по России</b><a href="<?= h($deliveryUrl) ?>">Условия доставки<?= icon('chevron-r') ?></a></span></li>
+          <?php endif; ?>
+          <li class="bf-<?= $stockCls ?>"><span class="bf-ic"><?= icon($p['stock'] === 'in' ? 'check-circle' : 'clock') ?></span><span><b><?= h(($stock=$p['stock_text'] ?? '')!=='' ? (ctype_digit((string)$stock) ? 'В наличии: '.$stock.' шт.' : 'Наличие: '.$stock) : stock_label($p['stock'])) ?></b><small><?= $p['stock'] === 'in' ? 'Отправим или отложим для самовывоза' : 'Уточним наличие и срок за пару минут' ?></small></span></li>
+        </ul>
+
+        <div class="buy-btns">
+          <button class="btn <?= $hasMp ? 'btn-soft' : 'btn-primary' ?> btn-lg" type="button" data-lead="availability" data-product-id="<?= (int)$p['id'] ?>" data-title="Задать вопрос"><?= icon('chat') ?>Задать вопрос</button>
+          <div class="buy-row">
+            <button class="btn btn-soft" type="button" data-cart="<?= (int)$p['id'] ?>" aria-pressed="false"><?= icon('plus') ?><span>В корзину</span></button>
+            <button class="btn btn-soft" type="button" data-compare="<?= (int)$p['id'] ?>" aria-pressed="false"><?= icon('compare') ?><span>Сравнить</span></button>
+          </div>
+        </div>
+      </aside>
+    </div>
 
     <div class="pp-info">
       <?php if ($p['short']): ?><p class="pp-short"><?= h($p['short']) ?></p><?php endif; ?>
 
-      <section class="panel pp-sec" aria-labelledby="sec-specs">
-        <h2 id="sec-specs">Характеристики</h2>
-        <dl class="specs specs-full">
-          <div><dt>Артикул</dt><dd><?= h($p['sku']) ?></dd></div>
-          <?php if ($b): $facts = json_decode($b['facts'] ?: '[]', true); ?>
-          <div class="spec-brand"><dt>Производитель</dt><dd>
-            <details class="brand-pop">
-              <summary><?= h($b['name']) ?><?= icon('chevron') ?></summary>
-              <div class="brand-pop-box">
-                <?php if ($facts): ?><div class="brand-facts brand-facts-row"><?php foreach ($facts as [$k, $v]): ?><span><small><?= h($k) ?></small><b><?= h($v) ?></b></span><?php endforeach; ?></div><?php endif; ?>
-                <div class="prose prose-sm"><?= md(implode("\n\n", array_slice(preg_split('~\n{2,}~', trim((string)$b['description'])), 0, 2))) ?></div>
-                <a class="link-arrow" href="/brand/<?= h($b['slug']) ?>">Все товары <?= h($b['name']) ?><?= icon('arrow') ?></a>
-              </div>
-            </details>
-          </dd></div>
-          <?php endif; ?>
-          <?php if ($cat): ?><div><dt>Категория</dt><dd><a href="/catalog/<?= h($cat['slug']) ?>"><?= h($cat['name']) ?></a></dd></div><?php endif; ?>
-          <?php if ($fits): $fk = array_keys($fits); ?>
-          <div class="spec-fit"><dt>Применимость</dt><dd>
-            <?php $fitLink = fn($k) => '<a href="' . h($fits[$k][0]) . '">' . h($k) . '</a>' . ($fits[$k][1] ? ' <small>' . h($fits[$k][1]) . '</small>' : ''); ?>
-            <span class="fit-list"><?= implode('<br>', array_map($fitLink, array_slice($fk, 0, 3))) ?></span>
-            <?php if (count($fk) > 3): ?><details class="more-list more-inline"><summary><span class="ml-open">ещё <?= count($fk) - 3 ?></span><span class="ml-close">свернуть</span></summary><span class="fit-list"><?= implode('<br>', array_map($fitLink, array_slice($fk, 3))) ?></span></details><?php endif; ?>
-          </dd></div>
-          <?php endif; ?>
-          <?php foreach ($attrs as [$n, $v]): ?><div><dt><?= h($n) ?></dt><dd><?= h($v) ?></dd></div><?php endforeach; ?>
-          <?php if ($p['kit']): ?><div><dt>В комплекте</dt><dd><?= h($p['kit']) ?></dd></div><?php endif; ?>
-          <?php if (!empty($p['cert_no'])): ?><div><dt>Сертификат</dt><dd class="nowrap-code"><?php if ($certUrl): ?><a href="<?= h($certUrl) ?>" target="_blank" rel="noopener" title="Открыть в реестре Росаккредитации"><?= h($p['cert_no']) ?><?= icon('external') ?></a><?php else: ?><?= h($p['cert_no']) ?><?php endif; ?></dd></div><?php endif; ?>
-        </dl>
-        <?php if ($oems): ?><h3 class="oem-h">OEM-номер</h3><?= $chips($oems) ?><?php endif; ?>
-        <?php if ($analogs): ?><h3 class="oem-h">Альтернативные артикулы товара</h3><?= $chips($analogs) ?><?php endif; ?>
-      </section>
-
-      <?php if ($p['description']): ?>
-      <section class="panel pp-sec" aria-labelledby="sec-desc">
-        <h2 id="sec-desc">Описание</h2>
-        <div class="prose"><?= md($p['description']) ?></div>
-      </section>
-      <?php endif; ?>
       <section class="panel help-pick help-pick-panel" aria-label="Помощь с подбором">
         <span class="help-pick-ic" aria-hidden="true"><?= icon('car') ?></span>
         <div><b>Не уверены, что подойдёт?</b><span>Пришлите VIN-номер или номер кузова — проверим по каталогу производителя и перезвоним.</span></div>
@@ -182,6 +211,77 @@ jsonld($ld);
   </section>
   <?php endif; ?>
 </div>
+
+<?php if ($hasSpecs || $dimensions || $hasCertificate || $description !== ''): ?>
+<dialog id="product-details" class="pp-details-dialog" aria-labelledby="pp-details-heading" data-product-details-dialog>
+  <header class="pp-details-header">
+    <div><h2 id="pp-details-heading">О товаре</h2><p><?= h($p['name']) ?></p></div>
+    <form method="dialog" data-product-details-close>
+      <button class="icon-btn" type="submit" aria-label="Закрыть характеристики" autofocus><?= icon('close') ?></button>
+    </form>
+  </header>
+  <div class="pp-details-body" data-product-details-body>
+      <?php if ($hasSpecs): ?>
+      <section class="panel pp-sec" aria-labelledby="dialog-sec-specs">
+        <h2 id="dialog-sec-specs">Характеристики</h2>
+        <dl class="specs specs-full">
+          <?php foreach ($attrs as $code => [$n, $v]): ?>
+          <?php if ($code==='_sku'): ?><div><dt>Артикул</dt><dd><?= h($p['sku']) ?></dd></div>
+          <?php elseif ($code==='_brand' && $b): $facts = json_decode($b['facts'] ?: '[]', true); ?>
+          <div class="spec-brand"><dt>Бренд</dt><dd>
+            <details class="brand-pop">
+              <summary><?= h($b['name']) ?><?= icon('chevron') ?></summary>
+              <div class="brand-pop-box">
+                <?php if ($facts): ?><div class="brand-facts brand-facts-row"><?php foreach ($facts as [$k, $v]): ?><span><small><?= h($k) ?></small><b><?= h($v) ?></b></span><?php endforeach; ?></div><?php endif; ?>
+                <div class="prose prose-sm"><?= md(implode("\n\n", array_slice(preg_split('~\n{2,}~', trim((string)$b['description'])), 0, 2))) ?></div>
+                <a class="link-arrow" href="/brand/<?= h($b['slug']) ?>">Все товары <?= h($b['name']) ?><?= icon('arrow') ?></a>
+              </div>
+            </details>
+          </dd></div>
+          <?php elseif ($code==='_category' && $cat): ?><div><dt>Категория</dt><dd><a href="/catalog/<?= h($cat['slug']) ?>"><?= h($cat['name']) ?></a></dd></div>
+          <?php elseif ($code==='_fit' && $fits): $fk = array_keys($fits); ?>
+          <div class="spec-fit"><dt>Применимость</dt><dd>
+            <?php $fitLink = fn($k) => '<a href="' . h($fits[$k][0]) . '">' . h($k) . '</a>' . ($fits[$k][1] ? ' <small>' . h($fits[$k][1]) . '</small>' : ''); ?>
+            <span class="fit-list"><?= implode('<br>', array_map($fitLink, array_slice($fk, 0, 3))) ?></span>
+            <?php if (count($fk) > 3): ?><details class="more-list more-inline"><summary><span class="ml-open">ещё <?= count($fk) - 3 ?></span><span class="ml-close">свернуть</span></summary><span class="fit-list"><?= implode('<br>', array_map($fitLink, array_slice($fk, 3))) ?></span></details><?php endif; ?>
+          </dd></div>
+          <?php elseif ($code==='_kit'): ?><div><dt>В комплекте</dt><dd><?= h($p['kit']) ?></dd></div>
+          <?php else: ?><div><dt><?= h($n) ?></dt><dd><?= h($v) ?></dd></div><?php endif; ?>
+          <?php endforeach; ?>
+        </dl>
+        <?php if ($oems): ?><h3 class="oem-h">OEM-номер</h3><?= $chips($oems) ?><?php endif; ?>
+        <?php if ($analogs): ?><h3 class="oem-h">Альтернативные артикулы товара</h3><?= $chips($analogs) ?><?php endif; ?>
+      </section>
+
+      <?php endif; ?>
+      <?php if ($dimensions): ?>
+      <section class="panel pp-sec" aria-labelledby="dialog-sec-dimensions">
+        <h2 id="dialog-sec-dimensions">Габариты</h2>
+        <dl class="specs specs-full">
+          <?php foreach ($dimensions as [$label,$value]): ?><div><dt><?= h($label) ?></dt><dd><?= h($value) ?></dd></div><?php endforeach; ?>
+        </dl>
+      </section>
+      <?php endif; ?>
+      <?php if ($hasCertificate): ?>
+      <section class="panel pp-sec" aria-labelledby="sec-certificate">
+        <h2 id="sec-certificate">Сертификат или декларация</h2>
+        <?php if ($certExempt): ?><p>Сертификат не требуется</p><?php endif; ?>
+        <?php if (!empty($p['cert_no'])): ?>
+          <p class="pp-sku"><span><?= h($p['cert_no']) ?></span><button class="copy" type="button" data-copy="<?= h($p['cert_no']) ?>" aria-label="Скопировать номер документа"><?= icon('copy') ?></button></p>
+        <?php endif; ?>
+        <?php if ($certUrl): ?><a class="link-arrow" href="<?= h($certUrl) ?>" target="_blank" rel="noopener">Открыть документ в Росаккредитации <?= icon('external') ?></a>
+        <?php elseif (!empty($p['cert_no'])): ?><a class="link-arrow" href="https://pub.fsa.gov.ru/" target="_blank" rel="noopener">Найти документ по номеру в Росаккредитации <?= icon('external') ?></a><?php endif; ?>
+      </section>
+      <?php endif; ?>
+      <?php if ($description !== ''): ?>
+      <section class="panel pp-sec" aria-labelledby="dialog-sec-desc">
+        <h2 id="dialog-sec-desc">Описание</h2>
+        <div class="prose"><?= md($description) ?></div>
+      </section>
+      <?php endif; ?>
+  </div>
+</dialog>
+<?php endif; ?>
 
 <div class="buybar" data-buybar>
   <?php if ($hasMp): ?><?= mp_buttons($p) ?><?php else: ?><button class="btn btn-primary" type="button" data-lead="availability" data-product-id="<?= (int)$p['id'] ?>" data-title="Задать вопрос"><?= icon('chat') ?>Задать вопрос</button><?php endif; ?>

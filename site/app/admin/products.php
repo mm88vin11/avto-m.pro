@@ -4,6 +4,32 @@ $sub = $a[1] ?? '';
 if ($sub === 'mp') { require __DIR__ . '/marketplaces.php'; return; }
 
 require_once APP_DIR.'/lib/product_list_edit.php';
+require_once __DIR__.'/product-spec-fields.php';
+require_once __DIR__.'/product-attention.php';
+if ($sub==='attention' && a_require_post()) {
+  $id=(int)($_POST['id'] ?? 0);
+  $reason=is_string($_POST['reason'] ?? null) ? $_POST['reason'] : '';
+  $db=db();
+  $db->beginTransaction();
+  try {
+    // Write the individual decision atomically so two tabs can acknowledge different reasons.
+    if (isset(products_all(true)[$id]) && isset(product_attention_reasons(products_all(true)[$id])[$reason])) {
+      $key='product_attention.'.$id;
+      q("INSERT INTO settings(key,value,updated_at) VALUES (?,json_object(?,1),?)
+         ON CONFLICT(key) DO UPDATE SET value=json_patch(settings.value,excluded.value),updated_at=excluded.updated_at",
+        [$key,$reason,now()]);
+    }
+    $db->commit();
+  } catch (Throwable $e) {
+    $db->rollBack();
+    throw $e;
+  }
+  $back=['st'=>'attention'];
+  foreach (['q','cat','brand','src','sort','assign','page'] as $filter) {
+    if (is_string($_GET[$filter] ?? null)) $back[$filter]=mb_substr($_GET[$filter],0,120);
+  }
+  redirect('/admin/products?'.http_build_query($back));
+}
 if ($sub === 'list-edit' && a_require_post()) {
   $db=db();
   $inline = ($_SERVER['HTTP_X_PRODUCT_EDIT'] ?? '')==='1';
@@ -14,17 +40,106 @@ if ($sub === 'list-edit' && a_require_post()) {
   try {
     $db->beginTransaction();
     if (isset($_POST['discount_selected']) || isset($_POST['discount_all']) || isset($_POST['discount_one'])) {
-      $discount = ['source'=>'median','percent'=>wb_discount_value($_POST['discount'] ?? '')];
-      if (isset($_POST['discount_all'])) {
-        q("DELETE FROM settings WHERE key GLOB 'wb_discount.*' OR key GLOB 'mp_discount.*'");
-        setting_save('mp_discount_default', $discount);
-        $message = 'Скидка от цены площадки применена ко всему каталогу.';
+      $percent = wb_discount_value($_POST['discount'] ?? '');
+      $rules = mp_discount_rules();
+      $all = isset($_POST['discount_all']);
+      if ($all) {
+        setting_save('mp_discount_default', ['percent'=>$percent]);
+        $ids = array_keys($rules);
       } else {
-        $ids = isset($_POST['discount_one']) ? [(int)$_POST['discount_one']] : array_unique(array_filter(array_map('intval',$idsInput)));
+        $ids = isset($_POST['discount_one']) ? [(int)$_POST['discount_one']] : array_unique(array_filter(array_map('intval', $idsInput)));
         if (!$ids) throw new DomainException('Выберите товары.');
-        foreach ($ids as $id) if (q_val('SELECT id FROM products WHERE id=?',[$id])) setting_save('mp_discount.'.$id,$discount);
-        $message = 'Скидка от цены площадки сохранена.';
       }
+      foreach ($ids as $id) {
+        if (!q_val('SELECT id FROM products WHERE id=?', [$id])) continue;
+        $rule = (array)($rules[$id] ?? []);
+        $rule['percent'] = $percent;
+        setting_save('mp_discount.'.$id, $rule);
+      }
+      $message = $all ? 'Скидка применена ко всему каталогу.' : 'Скидка сохранена.';
+    } elseif (isset($_POST['bulk_certificate'])) {
+      $url=cert_registry_url((string)($_POST['bulk_cert_url'] ?? ''));
+      $number=cert_clean($_POST['bulk_cert_no'] ?? '');
+      if ($url==='') throw new DomainException('Вставьте ссылку на конкретный сертификат или декларацию из реестра Росаккредитации.');
+      $ids=array_values(array_unique(array_filter(array_map('intval',$idsInput),fn($id)=>$id>0)));
+      if (!$ids) throw new DomainException('Отметьте товары для привязки сертификата.');
+      $items=q_all('SELECT id,cert_no FROM products WHERE id IN ('.implode(',',$ids).')');
+      if (!$items) throw new DomainException('Выбранные товары отсутствуют. Обновите список.');
+      $replaceNumber=$number!=='';
+      if ($replaceNumber && (mb_strlen($number)>100 || cert_number_key($number)==='')) {
+        throw new DomainException('Укажите действительный номер документа длиной до 100 символов.');
+      }
+      if (!$replaceNumber) {
+        $existing=array_unique(array_filter(array_map(fn($item)=>cert_number_key($item['cert_no']),$items)));
+        if (count($existing)!==1) throw new DomainException('Введите номер документа, чтобы применить одну ссылку к товарам с разными номерами.');
+        foreach ($items as $item) {
+          if (cert_number_key($item['cert_no'])!=='') { $number=$item['cert_no']; break; }
+        }
+      }
+      foreach ($items as $item) {
+        $targetNumber=$replaceNumber || cert_number_key($item['cert_no'])==='' ? $number : $item['cert_no'];
+        list_assign_certificate((int)$item['id'],$targetNumber,$url,$replaceNumber);
+      }
+      $message=($replaceNumber ? 'Номер и ссылка документа обновлены. Товаров: ' : 'Ссылка документа привязана. Товаров: ').count($items).'.';
+    } elseif (isset($_POST['certificate_table'])) {
+      $input = trim((string)($_POST['certificate_rows'] ?? ''));
+      if ($input==='' || strlen($input)>500000) throw new DomainException('Вставьте таблицу из трёх столбцов. Максимум 2 000 строк за раз.');
+      $lines=preg_split('~\R~u',$input) ?: [];
+      if (count($lines)>2001) throw new DomainException('Максимум 2 000 строк за раз.');
+      $seen=[];
+      foreach ($lines as $i=>$line) {
+        if (trim($line)==='') continue;
+        $cells=array_map('trim',explode("\t",$line));
+        if (count($cells)===1) $cells=array_map('trim',str_getcsv($line,';','"',''));
+        [$sku,$number,$url]=array_pad($cells,3,'');
+        if ($i===0 && product_spec_label_key($sku)==='артикул') continue;
+        $number=cert_clean($number);
+        $url=cert_registry_url($url);
+        if (count($cells)!==3 || $sku==='' || $number==='' || mb_strlen($number)>100 || $url==='') {
+          throw new DomainException('Строка '.($i+1).': проверьте артикул, номер и адрес открытого документа.');
+        }
+        $ids=q_all('SELECT id FROM products WHERE sku=? COLLATE NOCASE',[$sku]);
+        if (count($ids)!==1) throw new DomainException('Строка '.($i+1).': нужен точный артикул одного товара.');
+        $id=(int)$ids[0]['id'];
+        if (isset($seen[$id]) && $seen[$id]!==[$number,$url]) throw new DomainException('Строка '.($i+1).': для артикула указаны разные документы.');
+        $seen[$id]=[$number,$url];
+      }
+      if (!$seen) throw new DomainException('В таблице нет товаров.');
+      foreach ($seen as $id=>[$number,$url]) list_assign_certificate($id,$number,$url);
+      $message='Документы привязаны. Товаров: '.count($seen).'.';
+    } elseif (isset($_POST['bulk_source'])) {
+      $source = (string)($_POST['bulk_price_source'] ?? '');
+      if (!isset(mp_price_sources()[$source])) throw new DomainException('Выберите источник цены.');
+      $ids = array_values(array_unique(array_filter(array_map('intval',$idsInput),fn($id)=>$id>0)));
+      if (!$ids) throw new DomainException('Отметьте товары, у которых меняется цена.');
+      $rules = mp_discount_rules();
+      $default = (array)mp_discount_default();
+      $changed = 0;
+      foreach ($ids as $id) {
+        if (!q_val('SELECT id FROM products WHERE id=?',[$id])) continue;
+        $rule = (array)($rules[$id] ?? $default);
+        setting_save('mp_discount.'.$id,['source'=>$source]+$rule);
+        $changed++;
+      }
+      $message = 'Источник цены «'.mp_price_sources()[$source].'» применён. Товаров: '.$changed.'.';
+    } elseif (isset($_POST['bulk_category'])) {
+      $category = (int)($_POST['bulk_category_id'] ?? 0);
+      if (!isset(categories_all(false)[$category])) throw new DomainException('Выберите категорию для переноса.');
+      $ids = array_values(array_unique(array_filter(array_map('intval', $idsInput))));
+      if (!$ids) throw new DomainException('Отметьте товары для переноса.');
+      $changed = 0;
+      foreach ($ids as $id) {
+        $product = product_snapshot($id);
+        if (!$product || (int)$product['category_id'] === $category) continue;
+        q('UPDATE products SET category_id=?,updated_at=? WHERE id=?', [$category, now(), $id]);
+        if ($draft = draft_get('product', $id)) {
+          $draft['category_id'] = $category;
+          draft_save('product', $id, $draft);
+        }
+        version_add('product', $id, product_snapshot($id), 'publish', 'Перенос в категорию из списка');
+        $changed++;
+      }
+      $message = 'Перенесено товаров: '.$changed.'.';
     } elseif (isset($_POST['visibility'])) {
       $id=(int)$_POST['id'];
       $product=product_snapshot($id);
@@ -42,19 +157,85 @@ if ($sub === 'list-edit' && a_require_post()) {
       $message=$visible ? 'Товар опубликован.' : 'Товар скрыт.';
     } elseif (isset($_POST['row_save'])) {
       $id=(int)$_POST['id'];
-      $original=q_one('SELECT sku,updated_at FROM products WHERE id=?',[$id]);
+      $original=q_one('SELECT sku,name,category_id,updated_at,rating_override FROM products WHERE id=?',[$id]);
       if (!$original || $original['updated_at']!==($_POST['stamp'] ?? '')) throw new DomainException('Обновите строку: товар изменился.');
       $sku=trim($_POST['sku'] ?? '');
       if ($sku==='' || mb_strlen($sku)>120 || q_val('SELECT id FROM products WHERE sku=? AND id!=?',[$sku,$id])) throw new DomainException('Проверьте артикул.');
+      $name = trim((string)($_POST['product_name'] ?? $original['name']));
+      $category = (int)($_POST['category_id'] ?? $original['category_id']);
+      if ($name === '' || mb_strlen($name) > 250) throw new DomainException('Укажите название до 250 символов.');
+      if ($category && !isset(categories_all(false)[$category])) throw new DomainException('Выберите категорию из списка.');
+      $category = $category ?: null;
       $stock=mb_strtolower(trim($_POST['quantity'] ?? ''));
       if (!preg_match('~^(?:[0-9]{1,8}|много|мало)?$~uD',$stock)) throw new DomainException('Введите количество, «много» или «мало».');
       $pct=wb_discount_value($_POST['discount'] ?? '0');
+      $source = (string)($_POST['price_source'] ?? 'median');
+      if (!isset(mp_price_sources()[$source])) throw new DomainException('Выберите источник цены.');
+      $rating=array_key_exists('rating_override',$_POST) ? product_rating_override($_POST['rating_override']) : $original['rating_override'];
+      $currentLinks=draft_links(product_snapshot($id));
+      $newLinks=$currentLinks;
+      foreach (marketplaces_all() as $code=>$market) {
+        $raw=$_POST['links'][$code] ?? null;
+        if (!is_string($raw)) continue;
+        $url=mp_clean($raw);
+        if ($url!=='' && (!filter_var($url,FILTER_VALIDATE_URL) || !mp_link_ok($url,$code))) {
+          throw new DomainException('Проверьте ссылку на '.$market['name'].'.');
+        }
+        if ($url==='') unset($newLinks[$code]); else $newLinks[$code]=$url;
+      }
+      if ($newLinks!==$currentLinks) product_links_save($id,$newLinks);
       if ($sku!==$original['sku']) list_block_sku($original['sku']);
-      q('UPDATE products SET sku=?,sku_norm=?,updated_at=? WHERE id=?',[$sku,norm_code($sku),now(),$id]);
-      if ($draft=draft_get('product',$id)) { $draft['sku']=$sku; draft_save('product',$id,$draft); }
+      q('UPDATE products SET sku=?,sku_norm=?,name=?,category_id=?,rating_override=?,updated_at=? WHERE id=?',[$sku,norm_code($sku),$name,$category,$rating,now(),$id]);
+      $draft=draft_get('product',$id);
+      $values=a_product_spec_values([$id])[$id] ?? [];
+      $incoming=is_array($_POST['attrs'] ?? null) ? $_POST['attrs'] : [];
+      foreach (attributes_all() as $attribute) {
+        $code=$attribute['code'];
+        if (!isset($incoming[$code]) || !is_string($incoming[$code])) continue;
+        $value=trim($incoming[$code]);
+        $number=$attribute['type']==='number';
+        if ($number) $value=num_clean($value);
+        if (($number && $value!=='' && !is_numeric($value)) || (!$number && mb_strlen($value)>300)) {
+          throw new DomainException('Проверьте поле «'.$attribute['name'].'».');
+        }
+        $old=$values[$code] ?? '';
+        if ($number && $value!=='' && is_numeric($old) && (float)$old===(float)$value) continue;
+        if ((string)$old===$value) continue;
+        if ($value==='') q('DELETE FROM product_attrs WHERE product_id=? AND attribute_id=?',[$id,$attribute['id']]);
+        else q('INSERT OR REPLACE INTO product_attrs(product_id,attribute_id,value_num,value_text) VALUES (?,?,?,?)',[$id,$attribute['id'],$number?(float)$value:null,$number?null:$value]);
+        if ($draft) $draft['attrs'][$code]=$value;
+      }
+      if ($draft) {
+        if ($newLinks!==$currentLinks) {
+          $draft['links']=draft_links($draft);
+          foreach (array_unique(array_merge(array_keys($currentLinks),array_keys($newLinks))) as $code) {
+            if (($newLinks[$code] ?? '')===($currentLinks[$code] ?? '')) continue;
+            $draft['links'][$code]=$newLinks[$code] ?? '';
+          }
+          foreach (['wb','ozon','avito'] as $code) $draft[$code.'_url']=$draft['links'][$code] ?? '';
+        }
+        $draft['sku']=$sku;
+        if ($name !== $original['name']) $draft['name']=$name;
+        if ($category !== $original['category_id']) $draft['category_id']=$category;
+        if ($rating !== ($original['rating_override'] === null ? null : (float)$original['rating_override'])) $draft['rating_override']=$rating;
+        draft_save('product',$id,$draft);
+      }
       setting_save('row_stock.'.$id,$stock);
-      setting_save('mp_discount.'.$id,['source'=>'median','percent'=>$pct]);
-      $message='Строка сохранена.';
+      $rule = ['source'=>$source,'percent'=>$pct];
+      if (isset($_POST['market_settings'])) {
+        $rule['markets'] = array_values(array_intersect(array_keys(mp_price_markets()), array_filter((array)($_POST['markets'] ?? []), 'is_string')));
+        $prices = setting_raw('mp_prices.'.$id) ?: [];
+        foreach (array_keys(mp_price_markets()) as $code) {
+          if (!array_key_exists($code, (array)($_POST['manual_market'] ?? []))) continue;
+          $entered = list_edit_price((string)$_POST['manual_market'][$code]);
+          if ($entered === null) unset($prices[$code]);
+          elseif ((float)($prices[$code]['current'] ?? 0) !== $entered) $prices[$code] = ['current'=>$entered,'old'=>null,'kind'=>'verified'];
+        }
+        setting_save('mp_prices.'.$id, $prices);
+      }
+      setting_save('mp_discount.'.$id,$rule);
+      version_add('product', $id, product_snapshot($id), 'publish', 'Быстрое редактирование');
+      $message='Изменения сохранены. Опубликованный товар обновлён.';
     } elseif (isset($_POST['market_price'])) {
       $id = (int)$_POST['market_price'];
       $source = (string)($_POST['source'] ?? '');
@@ -63,7 +244,7 @@ if ($sub === 'list-edit' && a_require_post()) {
       $old = list_edit_price($_POST['mp_old'] ?? '');
       if (($current !== null && $current <= 0) || ($old !== null && ($current === null || $old <= $current))) throw new DomainException('Исходная цена должна быть выше текущей. Чтобы вернуть автозагрузку, очистите обе цены.');
       $prices = setting_raw('mp_prices.'.$id) ?: [];
-      if ($current === null) unset($prices[$source]); else $prices[$source] = ['current'=>$current,'old'=>$old,'kind'=>'manual'];
+      if ($current === null) unset($prices[$source]); else $prices[$source] = ['current'=>$current,'old'=>$old,'kind'=>'card'];
       setting_save('mp_prices.'.$id,$prices);
       $message = 'Цена площадки сохранена.';
     } elseif (isset($_POST['remove'])) {
@@ -80,12 +261,24 @@ if ($sub === 'list-edit' && a_require_post()) {
     $db->commit();
     if ($inline) {
       $rowId=(int)($_POST['market_price'] ?? $_POST['discount_one'] ?? $_POST['id'] ?? 0);
-      $value=q_one('SELECT sku,published,price_from,updated_at FROM products WHERE id=?',[$rowId]);
+      $value=q_one('SELECT id,sku,name,category_id,published,price_from,updated_at,wb_url FROM products WHERE id=?',[$rowId]);
+      $hasManual=(bool)setting_raw('manual_price.'.$rowId);
       $manual=mp_manual_price_rows([$rowId])[$rowId] ?? [];
       $rules=mp_discount_rules();
-      $preview=$value ? mp_site_offer(setting_raw('mp_display_prices') ?: [],$value['sku'],$rules[$rowId] ?? mp_discount_default(),$manual) : null;
-      json_out(['ok'=>true,'message'=>$message,'product'=>$value,'base'=>$preview ? fmt_price($preview['base']) : '—',
-        'preview'=>$preview ? fmt_price($preview['current']) : ($value['price_from'] ? fmt_price(ceil($value['price_from'])) : '—')]);
+      $rule = $rules[$rowId] ?? mp_discount_default();
+      $source = mp_offer_source($rule, $hasManual);
+      $priceProduct = $value ? [$rowId=>$value] : [];
+      product_links_load($priceProduct);
+      $inputs = mp_calculation_inputs(setting_raw('mp_display_prices') ?: [], $priceProduct[$rowId] ?? ['sku'=>''], $manual, $rule);
+      $preview = mp_calculate_offer($inputs, $source, $rule);
+      $rowLinks=[];
+      if (isset($_POST['row_save'])) foreach (product_links($priceProduct[$rowId] ?? []) as $code=>$url) {
+        if ($url && mp_link_ok($url,$code)) $rowLinks[]=['url'=>$url,'label'=>mp_short($code,marketplaces_all()[$code]['name'] ?? $code)];
+      }
+      json_out(['ok'=>true,'message'=>$message,'product'=>$value,'links'=>isset($_POST['row_save']) ? $rowLinks : null,'source'=>$source,'inputs'=>$inputs,
+        'discount'=>$rule['percent'] ?? 0,'manual'=>$manual,'stats'=>mp_offer_stats($preview),
+        'category'=>$value ? (categories_all(false)[$value['category_id']]['name'] ?? 'Без категории') : '',
+        'quantity'=>setting_raw('row_stock.'.$rowId), 'price'=>$preview ? fmt_price($preview['current']) : 'По запросу']);
     }
     flash($message);
   } catch (Throwable $e) {
@@ -94,130 +287,248 @@ if ($sub === 'list-edit' && a_require_post()) {
     if ($inline) json_out(['ok'=>false,'message'=>$message],422);
     flash(h($message),'err');
   }
+  if (isset($_POST['bulk_category'],$_POST['category_assignment']) && (int)$_POST['category_assignment']===(int)($_POST['bulk_category_id'] ?? 0) && isset(categories_all(false)[(int)$_POST['category_assignment']])) {
+    redirect('/admin/products?cat='.(int)$_POST['category_assignment']);
+  }
   $back = array_filter(['q'=>mb_substr((string)($_GET['q'] ?? ''),0,120), 'cat'=>(int)($_GET['cat'] ?? 0),
-    'brand'=>(int)($_GET['brand'] ?? 0),'st'=>(string)($_GET['st'] ?? ''), 'page'=>max(1,(int)($_GET['page'] ?? 1))]);
+    'brand'=>(int)($_GET['brand'] ?? 0),'st'=>(string)($_GET['st'] ?? ''), 'src'=>(string)($_GET['src'] ?? ''), 'sort'=>(string)($_GET['sort'] ?? '')]);
   redirect('/admin/products?'.http_build_query($back));
 }
 /* ================= список ================= */
 if ($sub === '') {
+  $fragment = ($_SERVER['HTTP_X_PRODUCT_ROWS'] ?? '') === '1';
+  $indexOnly = ($_SERVER['HTTP_X_PRODUCT_INDEX'] ?? '') === '1';
+  $editorBatch = ($_SERVER['HTTP_X_PRODUCT_EDITORS'] ?? '') === '1';
+  $editorIds = $editorBatch ? array_values(array_unique(array_filter(array_map('intval',explode(',',(string)($_GET['editor_ids'] ?? ''),17)),fn($id)=>$id>0))) : [];
+  if ($editorBatch && (!$editorIds || count($editorIds)>16)) { http_response_code(400); return; }
+  $assign=(int)($_GET['assign'] ?? 0);
+  $assignCategory=categories_all(false)[$assign] ?? null;
+  if (!$assignCategory) $assign=0;
   $qs = trim((string)($_GET['q'] ?? ''));
   $fc = (int)($_GET['cat'] ?? 0);
   $fs = (string)($_GET['st'] ?? '');
+  $mpHistory = "SELECT MAX(v.created_at) FROM versions v WHERE v.entity='product' AND v.entity_id=CAST(p.id AS TEXT) AND v.note='Фото и данные с маркетплейса'";
+  $mpCreated = "EXISTS (SELECT 1 FROM versions v WHERE v.entity='product' AND v.entity_id=CAST(p.id AS TEXT)
+      AND v.note='Фото и данные с маркетплейса' AND v.id=(SELECT MIN(v0.id) FROM versions v0 WHERE v0.entity='product' AND v0.entity_id=v.entity_id)
+      AND v.created_at BETWEEN p.created_at AND datetime(p.created_at, '+3 seconds'))";
+  $newImport = "(json_extract(import_stamp.value, '$.created') IS NOT NULL OR $mpCreated)";
+  $sorts = [''=>'Порядок каталога','popular'=>'По заказам WB за 30 дней','qty_desc'=>'По количеству: больше','qty_asc'=>'По количеству: меньше','views'=>'По просмотрам','new'=>'Сначала новые','name'=>'По названию'];
+  $sort = is_string($_GET['sort'] ?? null) && isset($sorts[$_GET['sort']]) ? $_GET['sort'] : '';
   $conditions = [];
   $params = [];
   $draft = "EXISTS (SELECT 1 FROM drafts d WHERE d.entity='product' AND d.entity_id=CAST(p.id AS TEXT))";
-  if ($qs !== '') {
+  if ($qs !== '' && !$editorBatch) {
     $ids = search_resolve(mb_substr($qs,0,120),true)[0];
     $conditions[] = $ids ? 'p.id IN ('.implode(',',array_map('intval',$ids)).')' : '0';
   }
   $brand=(int)($_GET['brand'] ?? 0);
   if ($brand>0) { $conditions[]='p.brand_id=?'; $params[]=$brand; }
   if ($brand===-1) $conditions[]='p.brand_id IS NULL';
+  if ($assign) { $conditions[]='p.category_id IS NOT ?'; $params[]=$assign; }
   if ($fc) { $conditions[] = 'p.category_id=?'; $params[] = $fc; }
+  $src = is_string($_GET['src'] ?? null) && isset(mp_price_sources()[$_GET['src']]) ? $_GET['src'] : '';
+  if ($src !== '' && !$editorBatch) {
+    $validSources = "'".implode("','",array_keys(mp_price_sources()))."'";
+    $defaultSource = (string)(mp_discount_default()['source'] ?? '');
+    if (!isset(mp_price_sources()[$defaultSource])) $defaultSource='';
+    $sourceExpr = "CASE
+      WHEN EXISTS (SELECT 1 FROM settings ds WHERE ds.key='mp_discount.'||p.id)
+        THEN (SELECT json_extract(ds.value,'$.source') FROM settings ds WHERE ds.key='mp_discount.'||p.id)
+      WHEN EXISTS (SELECT 1 FROM settings ws WHERE ws.key='wb_discount.'||p.id AND json_type(ws.value) IN ('real','integer'))
+        THEN 'wb'
+      ELSE ?
+    END";
+    $conditions[] = "coalesce((SELECT CASE WHEN s IN ($validSources) THEN s END FROM (SELECT $sourceExpr AS s)),
+      CASE WHEN (SELECT json_extract(fp.value,'$') FROM settings fp WHERE fp.key='manual_price.'||p.id) THEN 'manual' ELSE 'median' END)=?";
+    $params[]=$defaultSource;
+    $params[]=$src;
+  }
+  $attention = !$editorBatch && (!$fragment && !$indexOnly || $fs==='attention') ? product_attention_list() : [];
+  $attentionCount = count($attention);
+  if ($fs==='attention') $conditions[]=$attention ? 'p.id IN ('.implode(',',array_keys($attention)).')' : '0';
   if ($fs === 'pub') $conditions[] = 'p.published=1';
   if ($fs === 'draft') $conditions[] = $draft;
+  if ($fs === 'import_new') $conditions[] = $newImport;
+  if ($fs === 'import_updated') $conditions[] = "(import_stamp.key IS NOT NULL OR ($mpHistory) IS NOT NULL)";
   if ($fs === 'hidden') $conditions[] = 'p.published=0';
   if ($fs === 'nolinks') $conditions[] = 'NOT EXISTS (SELECT 1 FROM product_links WHERE product_id=p.id)';
+  if ($editorBatch) {
+    $conditions=['p.id IN ('.implode(',',$editorIds).')'];
+    $params=[];
+  }
   $where = $conditions ? ' WHERE '.implode(' AND ',$conditions) : '';
-  $total = (int)q_val('SELECT COUNT(*) FROM products p'.$where,$params);
-  $pageSize = 32;
+  $productFrom = " FROM products p LEFT JOIN settings import_stamp ON import_stamp.key='mp_import_stamp.'||p.id";
+  $total = (int)q_val('SELECT COUNT(*)'.$productFrom.$where,$params);
+  $draftCount = (int)q_val("SELECT COUNT(*) FROM drafts WHERE entity='product'");
+  $qty = "CASE WHEN coalesce(stock.value,'') != '' AND json_valid(stock.value) AND json_extract(stock.value,'$') NOT GLOB '*[^0-9]*' THEN CAST(json_extract(stock.value,'$') AS INTEGER) END";
+  $orders = "(SELECT CAST(j.value AS INTEGER) FROM settings sales, json_each(sales.value) j WHERE sales.key='wb_sales_month' AND j.key=p.sku LIMIT 1)";
+  $order = match ($sort) {
+    'popular' => "coalesce($orders,0) DESC, p.views DESC, p.sort,p.id",
+    'qty_desc' => "$qty IS NULL,$qty DESC,p.sort,p.id",
+    'qty_asc' => "$qty IS NULL,$qty ASC,p.sort,p.id",
+    'views' => 'p.views DESC,p.sort,p.id',
+    'new' => 'p.id DESC',
+    'name' => 'p.name COLLATE NOCASE,p.id',
+    default => match ($fs) {
+      'import_new' => "COALESCE(json_extract(import_stamp.value,'$.created'),p.created_at) DESC,p.id DESC",
+      'import_updated' => "COALESCE(json_extract(import_stamp.value,'$.updated'),($mpHistory)) DESC,p.id DESC",
+      default => 'p.sort,p.id',
+    },
+  };
+  $pageSize = 16;
   $pages = max(1,(int)ceil($total/$pageSize));
   $page = max(1,min($pages,(int)($_GET['page'] ?? 1)));
-  $offset = ($page-1)*$pageSize;
-  $rows = q_all("SELECT p.*, (SELECT ph.file || '|' || ph.ext FROM product_photos pp JOIN photos ph ON ph.id=pp.photo_id WHERE pp.product_id=p.id ORDER BY pp.sort,pp.photo_id LIMIT 1) AS ph,
-    (SELECT COUNT(*) FROM compat c WHERE c.product_id=p.id) AS nc, $draft AS draft_at
-    FROM products p$where ORDER BY p.sort,p.id LIMIT $pageSize OFFSET $offset",$params);
+  $offset = $editorBatch ? 0 : ($page-1)*$pageSize;
+  $limit = $indexOnly ? -1 : $pageSize;
+  $columns = $editorBatch ? 'p.*' : ($indexOnly ? 'p.id,p.name,p.slug,p.sku,p.category_id,p.published,p.created_at,p.wb_url,p.ozon_url,p.avito_url' : 'p.*');
+  $extras = $editorBatch ? '' : ", (SELECT ph.file || '|' || ph.ext FROM product_photos pp JOIN photos ph ON ph.id=pp.photo_id WHERE pp.product_id=p.id ORDER BY pp.sort,pp.photo_id LIMIT 1) AS ph,
+    $draft AS draft_at, import_stamp.value AS import_stamp, $newImport AS imported_new, ($mpHistory) AS imported_at";
+  $rows = q_all("SELECT $columns $extras
+    $productFrom LEFT JOIN settings stock ON stock.key='row_stock.'||p.id $where ORDER BY $order LIMIT $limit OFFSET $offset",$params);
   $cats = categories_all(false);
   $plinks = array_column($rows,null,'id');
   product_links_load($plinks);
-  $snapshots = setting_raw('mp_display_prices') ?: [];
-  $discounts = mp_discount_rules();
+  $editorProducts=$indexOnly ? [] : ($editorBatch || $fragment || $page>1 ? $rows : array_slice($rows,0,5));
+  $snapshots = $editorProducts ? (setting_raw('mp_display_prices') ?: []) : [];
+  $discounts = $editorProducts ? mp_discount_rules() : [];
   $defaultDiscount = mp_discount_default();
-  $manualMarketPrices = mp_manual_price_rows(array_column($rows,'id'));
-  $listQuery = array_filter(['q'=>$qs,'cat'=>$fc,'brand'=>$brand,'st'=>$fs]);
+  $manualMarketPrices = mp_manual_price_rows(array_column($editorProducts,'id'));
+  $rowSettings=[];
+  if ($editorProducts) {
+    $keys=[];
+    foreach ($editorProducts as $product) {
+      $keys[]='row_stock.'.$product['id'];
+      $keys[]='manual_price.'.$product['id'];
+    }
+    $marks=implode(',',array_fill(0,count($keys),'?'));
+    foreach(q_all("SELECT key,value FROM settings WHERE key IN ($marks)",$keys) as $setting) {
+      $rowSettings[$setting['key']]=json_decode($setting['value'],true);
+    }
+  }
+  $listQuery = array_filter(['q'=>$qs,'cat'=>$fc,'brand'=>$brand,'st'=>$fs,'src'=>$src,'sort'=>$sort,'assign'=>$assign]);
   $pageHref = fn($n) => '/admin/products?'.http_build_query($listQuery + ['page'=>$n]);
+  $listBack=http_build_query($listQuery);
   $editHref = '/admin/products/list-edit?'.http_build_query($listQuery+['page'=>$page]);
+  $sales = setting_raw('wb_sales_month') ?: [];
+  $editorReady=array_fill_keys(array_column($editorProducts,'id'),true);
+  if ($editorBatch) {
+    private_headers();
+    header('Content-Type: text/html; charset=utf-8');
+    foreach ($editorProducts as $p) {
+      echo '<div data-editor-for="'.(int)$p['id'].'">';
+      require __DIR__.'/product-row-editor.php';
+      echo '</div>';
+    }
+    return;
+  }
+  if ($fragment || $indexOnly) {
+    private_headers();
+    header('Content-Type: text/html; charset=utf-8');
+    require __DIR__.'/product-rows.php';
+    return;
+  }
   a_head('Товары', '/products');
   ?>
-  <div class="a-page-head"><div><h1>Товары</h1><p class="a-muted"><?= $total ?> <?= plural($total, 'товар', 'товара', 'товаров') ?><?= $total > $pageSize ? ' · '.($offset+1).'–'.($offset+count($rows)) : '' ?></p></div>
+  <div class="a-page-head" data-product-heading><div><h1><?= $assign ? 'Добавить товары в «'.h($assignCategory['name']).'»' : ($fc && isset($cats[$fc]) ? h($cats[$fc]['name']) : 'Товары') ?></h1>
+  <?php if ($assign): ?><a class="a-back" href="/admin/products?cat=<?= $assign ?>">Товары категории</a><?php elseif ($fc && isset($cats[$fc])): ?><a class="a-btn a-btn-primary" href="/admin/products?assign=<?= $fc ?>">Добавить товары в категорию</a><?php endif; ?>
+  <p class="a-muted"><?= $total ?> <?= plural($total, 'товар', 'товара', 'товаров') ?></p></div>
     <div class="a-head-btns">
-      <a class="a-btn a-btn-ghost" href="/admin/products/mp"><?= a_icon('bag') ?><span>Маркетплейсы</span></a>
-      <a class="a-btn a-btn-ghost" href="/admin/products/export"><?= a_icon('external') ?><span>Выгрузить в Excel</span></a>
-      <a class="a-btn a-btn-soft" href="/admin/products/import"><?= a_icon('plus') ?><span>Загрузить таблицу</span></a>
+      <a class="a-btn a-btn-tone a-tone-violet" href="/admin/products/mp"><?= a_icon('bag') ?><span>Маркетплейсы</span></a>
+      <a class="a-btn a-btn-tone a-tone-mint" href="/admin/products/export"><?= a_icon('external') ?><span>Выгрузить в Excel</span></a>
+      <a class="a-btn a-btn-tone a-tone-sky" href="/admin/products/import"><?= a_icon('plus') ?><span>Загрузить таблицу</span></a>
       <a class="a-btn a-btn-primary" href="/admin/products/new"><?= a_icon('plus') ?>Добавить товар</a>
     </div></div>
-  <form class="a-filters" method="get" action="/admin/products" data-autosubmit>
-    <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($qs) ?>" placeholder="Артикул, номер или название" autofocus></label>
-    <select name="cat" aria-label="Категория"><option value="">Все категории</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $fc == $c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
-    <select name="brand" aria-label="Производитель"><option value="">Все производители</option><option value="-1"<?= $brand===-1?' selected':'' ?>>Без производителя</option><?php foreach(brands_all(false) as $br): ?><option value="<?= (int)$br['id'] ?>"<?= $brand==$br['id']?' selected':'' ?>><?= h($br['name']) ?></option><?php endforeach; ?></select>
-    <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус', 'pub' => 'На сайте', 'draft' => 'Есть черновик', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы'] as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
+  <nav class="a-product-statuses" aria-label="Быстрые фильтры">
+    <a class="a-btn a-btn-tone a-tone-violet" href="/admin/products?st=import_new">Добавлены с маркетплейсов</a>
+    <a class="a-btn a-btn-tone a-tone-sky" href="/admin/products?st=import_updated">Обновлены импортом</a>
+    <?php if ($attentionCount): ?><a class="a-btn publication-attention" href="/admin/products?st=attention"<?= $fs === 'attention' ? ' aria-current="true"' : '' ?>>Обратить внимание <b><?= $attentionCount ?></b></a><?php endif; ?>
+    <?php if ($draftCount): ?><a class="a-btn publication-attention" href="/admin/products?st=draft"<?= $fs === 'draft' ? ' aria-current="true"' : '' ?>>Требуют публикации <b><?= $draftCount ?></b></a><?php endif; ?>
+  </nav>
+  <form class="a-filters a-product-filters" method="get" action="/admin/products" data-product-filters>
+    <?php if ($assign): ?><input type="hidden" name="assign" value="<?= $assign ?>"><?php endif; ?>
+    <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($qs) ?>" placeholder="Артикул или название"></label>
+    <select name="cat" data-category-filter aria-label="Категория"><option value="">Все категории</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $fc == $c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
+    <select name="brand" aria-label="Бренд"><option value="">Все бренды</option><option value="-1"<?= $brand===-1?' selected':'' ?>>Без бренда</option><?php foreach(brands_all(false) as $br): ?><option value="<?= (int)$br['id'] ?>"<?= $brand==$br['id']?' selected':'' ?>><?= h($br['name']) ?></option><?php endforeach; ?></select>
+    <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус', 'pub' => 'На сайте', 'draft' => 'Требуют публикации', 'attention' => 'Обратить внимание', 'import_new' => 'Добавлены с площадок', 'import_updated' => 'Обновлены импортом', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы'] as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
+    <select name="src" aria-label="Фильтр по источнику цены"><option value="">Все источники цен</option><?php foreach (mp_price_sources() as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$src?' selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select>
+    <label class="a-product-sort"><span>Порядок</span><select name="sort">
+      <?php foreach ($sorts as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$sort ? ' selected' : '' ?>><?= h($label) ?></option><?php endforeach; ?>
+    </select></label>
+    <button class="a-btn a-btn-soft" type="submit">Найти</button>
   </form>
-  <?php if (!$rows): ?><div class="a-card a-empty"><p>Ничего не нашли.</p><a class="a-btn a-btn-primary" href="/admin/products/new">Добавить товар</a></div>
+  <div data-product-results>
+  <?php if (!$rows): ?><div class="a-card a-empty"><p><?= !$listQuery ? 'Каталог пока пуст.' : ($fs==='attention' ? 'Нет товаров, требующих внимания по выбранным фильтрам.' : 'Ничего не нашли.') ?></p><a class="a-btn a-btn-primary" href="/admin/products/new">Добавить товар</a> <a class="a-btn a-btn-soft" href="/admin/products/mp#card-content">Загрузить с маркетплейсов</a></div>
   <?php else: ?>
-  <div class="a-card a-card-flush">
+  <div class="a-product-workbench">
+    <?php if ($listQuery): ?><p class="a-muted"><a href="/admin/products">Открыть ручной порядок каталога</a></p><?php endif; ?>
     <form id="bulk-remove" class="bulk-product-tools" action="<?= h($editHref) ?>" method="post">
       <?= csrf_field() ?>
-      <span>От медианы цен</span>
-      <label>Скидка, % <input name="discount" type="number" min="0" max="99" step=".01" value="<?= h($defaultDiscount['percent'] ?? '') ?>"></label>
-      <button class="a-btn a-btn-soft" name="discount_selected" value="1">Применить к выбранным</button>
-      <button class="a-btn a-btn-soft" name="discount_all" value="1" data-confirm="Заменить скидку во всём каталоге?">Применить ко всем</button>
-      <label><input type="checkbox" data-select-page> Отметить загруженные</label>
-      <button class="a-btn a-btn-ghost" name="remove" value="1" formnovalidate data-confirm="Удалить все отмеченные товары?">Удалить выбранные</button>
+      <strong class="bulk-title"><?= $assign ? 'Выберите товары для переноса' : 'Групповые действия' ?></strong>
+      <?php if ($assign): ?><input type="hidden" name="category_assignment" value="<?= $assign ?>"><input type="hidden" name="bulk_category_id" value="<?= $assign ?>"><?php else: ?>
+      <div class="discount-step"><label>Скидка, %<input name="discount" type="number" min="0" max="99" step="any" data-percent-step value="<?= h($defaultDiscount['percent'] ?? '') ?>"></label><div class="discount-step-buttons">  <button type="button" data-discount-step="-1" aria-label="Уменьшить скидку на один процент">−</button><button type="button" data-discount-step="1" aria-label="Увеличить скидку на один процент">+</button></div></div>
+      <button class="a-btn a-btn-tone a-tone-mint" name="discount_selected" value="1">Скидка выбранным</button>
+      <button class="a-btn a-btn-tone a-tone-violet" name="discount_all" value="1" data-confirm="Заменить скидку во всём каталоге?">Скидка на весь каталог</button>
+
+      <label class="bulk-source">Источник цены<select name="bulk_price_source"><option value="">Выберите источник</option><?php foreach (mp_price_sources() as $key=>$label): ?><option value="<?= h($key) ?>"><?= h($label) ?></option><?php endforeach; ?></select></label>
+      <button class="a-btn a-btn-tone a-tone-mint" name="bulk_source" value="1" formnovalidate>Источник выбранным</button>
+      <label class="bulk-category">Перенести в<select name="bulk_category_id"><option value="">Выберите категорию</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"><?= h($c['name']) ?></option><?php endforeach; ?></select></label>
+      <?php endif; ?>
+      <div class="bulk-selection"><label class="bulk-check"><input type="checkbox" data-select-page> <?= $listQuery ? 'Выбрать все по фильтру' : 'Выбрать все товары' ?></label><output data-selected-count aria-live="polite">Выбрано 0</output></div> 
+      <button class="a-btn a-btn-tone a-tone-sky" name="bulk_category" value="1" formnovalidate><?= $assign ? 'Добавить выбранные товары' : 'Перенести выбранные' ?></button>
+      <?php if (!$assign): ?><button class="a-btn a-btn-tone a-tone-danger" name="remove" value="1" formnovalidate data-confirm="Удалить все отмеченные товары?">Удалить выбранные</button><?php endif; ?>
+      <?php if (!$assign): ?><details class="bulk-certificate"><summary>Сертификат для выбранных</summary>
+        <p class="a-muted">Чтобы заменить документ у всех выбранных товаров, введите новый номер и прямую ссылку. Для товаров с одним номером можно обновить только ссылку.</p>
+        <div class="bulk-certificate-fields"><label>Номер документа<input name="bulk_cert_no" maxlength="100" placeholder="Введите новый номер"></label>
+          <label>Прямая ссылка на документ<input type="url" name="bulk_cert_url" placeholder="https://pub.fsa.gov.ru/…"></label>
+          <button class="a-btn a-btn-tone a-tone-sky" type="submit" name="bulk_certificate" value="1" formnovalidate>Применить к выбранным</button>
+        </div></details><?php endif; ?>
     </form>
-    <ul class="a-plist" data-product-rows<?= !$listQuery ? ' data-sortable="products"' : '' ?>>
-      <?php foreach ($rows as $p): [$pf, $pe] = $p['ph'] ? explode('|', $p['ph']) : [null, null]; ?>
-      <li class="a-prow" data-id="<?= (int)$p['id'] ?>">
-        <input form="bulk-remove" name="ids[]" value="<?= (int)$p['id'] ?>" type="checkbox" aria-label="Выбрать <?= h($p['sku']) ?>">
-        <span class="a-drag" title="Перетащите, чтобы изменить порядок" aria-hidden="true"><?= a_icon('dots') ?></span>
-        <a class="a-prow-img" href="/admin/products/<?= (int)$p['id'] ?>"><?php if ($pf): ?><img src="<?= h(img_url(['file' => $pf, 'ext' => $pe], 400)) ?>" alt="" loading="lazy"><?php else: ?><?= a_icon('photo') ?><?php endif; ?></a>
-        <a class="a-prow-main" href="/admin/products/<?= (int)$p['id'] ?>"><b><?= h($p['name']) ?></b><small><?= h($p['sku']) ?> · <?= h($cats[$p['category_id']]['name'] ?? 'без категории') ?> <?= $p['nc'] ? ' · '.(int)$p['nc'].' авто' : '' ?></small></a>
-        <div class="row-destinations"><a data-public-link href="<?= h(product_url($p)) ?>" target="_blank" rel="noopener" <?= !$p['published']?'hidden':'' ?>>На витрину ↗</a>
-        <?php foreach($plinks[$p['id']]['links'] ?? [] as $code=>$link): if (!$link || !mp_link_ok($link,$code)) continue; ?><a href="<?= h($link) ?>" target="_blank" rel="noopener"><?= h(mp_short($code,marketplaces_all()[$code]['name'] ?? $code)) ?> ↗</a><?php endforeach; ?></div>
-        <form action="<?= h($editHref) ?>" method="post" data-product-editor><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="visibility" value="1"><label><input type="checkbox" name="published" value="1" <?= $p['published']?'checked':'' ?> data-publication-toggle> На сайте</label></form>
-        <?php $discount=$discounts[$p['id']] ?? $defaultDiscount;
-        $manualPrices=$manualMarketPrices[$p['id']] ?? [];
-        $siteOffer=mp_site_offer($snapshots,$p['sku'],$discount,$manualPrices); ?>
-        <div class="row-pricing">
-          <form method="post" action="<?= h($editHref) ?>" data-product-editor class="median-row" data-median="<?= h($siteOffer['raw'] ?? '') ?>">
-            <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="row_save" value="1"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>">
-            <label>Артикул<input name="sku" required value="<?= h($p['sku']) ?>"></label>
-            <label>Наличие<input name="quantity" placeholder="Число, много, мало" value="<?= h(setting_raw('row_stock.'.$p['id']) ?? '') ?>"></label>
-            <label>Медиана, ₽<output data-base-price><?= $siteOffer ? h(fmt_price($siteOffer['base'])) : '—' ?></output></label>
-            <label>Скидка, %<input type="number" step=".01" min="0" max="99" required name="discount" value="<?= h($discount['percent'] ?? 0) ?>"></label>
-            <label>Итого<output data-price-preview><?= $siteOffer || $p['price_from'] ? h(fmt_price($siteOffer['current'] ?? ceil($p['price_from']))) : '—' ?></output></label>
-            <button type="submit" class="a-btn a-btn-soft">Применить</button>
-          </form>
-          <details><summary>Цена вручную</summary><form method="post" action="<?= h($editHref) ?>" data-product-editor><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><input type="hidden" name="stamp" value="<?= h($p['updated_at']) ?>"><input type="hidden" name="sku" value="<?= h($p['sku']) ?>"><label>Цена, ₽<input name="price" inputmode="decimal" value="<?= h($p['price_from']) ?>"></label><button>Сохранить</button></form></details>
-          <details class="mp-row-edit"><summary>Цены площадок</summary>
-            <?php foreach (marketplaces_all() as $code=>$m): $pair=$manualPrices[$code] ?? $snapshots[$code]['items'][$p['sku']] ?? []; ?>
-            <form method="post" action="<?= h($editHref) ?>" data-product-editor><?= csrf_field() ?><input type="hidden" name="source" value="<?= h($code) ?>">
-              <label><?= h(mp_short($code,$m['name'])) ?> · до скидки<input name="mp_old" inputmode="decimal" value="<?= h($manualPrices[$code]['old'] ?? '') ?>" placeholder="<?= h($pair['old'] ?? '') ?>"></label>
-              <label>Текущая<input name="mp_current" inputmode="decimal" value="<?= h($manualPrices[$code]['current'] ?? '') ?>" placeholder="<?= h($pair['current'] ?? '') ?>"></label>
-              <button class="a-btn a-btn-soft" name="market_price" value="<?= (int)$p['id'] ?>">Сохранить</button>
-            </form>
-            <?php endforeach; ?>
-            <small>Подсказки в полях — последние значения из API. Покупательская цена показывается только при подтверждённой цене витрины или ручном вводе.</small>
-            <small>Очистите оба поля, чтобы вернуть цену из API.</small>
-          </details>
-          <small class="row-edit-status" data-row-edit-status role="status"></small>
-        </div>
-      </li>
-      <?php endforeach; ?>
-    </ul>
+    <?php if (!$assign): ?>
+    <details class="a-card" id="certificate-table">
+      <summary>Загрузить сертификаты из таблицы</summary>
+      <form method="post" action="<?= h($editHref) ?>#certificate-table">
+        <?= csrf_field() ?>
+        <p class="a-muted">Вставьте из Excel три столбца в порядке «Артикул», «Номер документа», «Ссылка на документ». Первая строка с заголовками необязательна. Проверьте таблицу перед отправкой: существующие документы указанных товаров будут обновлены.</p>
+        <label for="certificate-rows">Строки с документами</label>
+        <textarea id="certificate-rows" name="certificate_rows" rows="5" required></textarea>
+        <button class="a-btn a-btn-tone a-tone-sky" type="submit" name="certificate_table" value="1">Привязать документы из таблицы</button>
+      </form>
+    </details>
+    <?php endif; ?>
+    <template data-product-category-options><select><option value="0">Без категории</option><?php foreach ($cats as $category): ?><option value="<?= (int)$category['id'] ?>"><?= h($category['name']) ?></option><?php endforeach; ?></select></template>
+    <?php require __DIR__.'/product-rows.php'; ?>
   </div>
-  <nav class="list-pages" data-product-continuation aria-label="Загрузка списка товаров">
-    <span data-product-progress><?= min($offset+count($rows),$total) ?> из <?= $total ?> товаров</span>
-    <?php if ($page<$pages): ?><a class="a-btn a-btn-soft" data-product-next href="<?= h($pageHref($page+1)) ?>">Загрузить ещё</a><?php endif; ?>
-    <span class="a-muted" data-product-load-status role="status"></span>
-  </nav>
-  <?php endif;
-  a_foot();
+  <?php endif; ?>
+  </div>
+  <?php a_foot();
   return;
 }
 
 /* ================= порядок (перетаскивание) ================= */
 if ($sub === 'order') {
   if (!a_require_post()) json_out(['ok' => false], 405);
+  $move=(int)($_POST['product'] ?? 0);
+  $anchor=(int)($_POST['anchor'] ?? 0);
+  $side=$_POST['side'] ?? '';
+  if ($move || $anchor) {
+    if ($move<=0 || $anchor<=0 || $move===$anchor || !in_array($side,['before','after'],true)) json_out(['ok'=>false],400);
+    $db=db();
+    $db->beginTransaction();
+    try {
+      $ordered=q_all('SELECT id,sort FROM products ORDER BY sort,id');
+      $ids=array_map('intval',array_column($ordered,'id'));
+      if (!in_array($move,$ids,true) || !in_array($anchor,$ids,true)) { $db->rollBack(); json_out(['ok'=>false],409); }
+      $result=array_values(array_diff($ids,[$move]));
+      array_splice($result,array_search($anchor,$result,true)+(int)($side==='after'),0,[$move]);
+      if ($ids!==$result) {
+        $old=array_column($ordered,'sort','id');
+        $update=$db->prepare('UPDATE products SET sort=? WHERE id=?');
+        foreach ($result as $pos=>$id) if ((int)$old[$id]!==($pos+1)*10) $update->execute([($pos+1)*10,$id]);
+      }
+      $db->commit();
+    } catch (Throwable $e) { $db->rollBack(); throw $e; }
+    json_out(['ok'=>true]);
+  }
   $ids = array_values(array_unique(array_filter(array_map('intval',(array)($_POST['ids'] ?? [])))));
   if (!$ids || count($ids)>100) json_out(['ok'=>false],400);
   $db=db();
@@ -278,7 +589,14 @@ if ($sub === 'import') {
         }
       } catch (Throwable $ex) { flash($ex->getMessage(), 'err'); redirect('/admin/products/import'); }
       $col = function ($row, $names) use ($head) { foreach ($names as $n) { $i = array_search($n, $head, true); if ($i !== false) return trim((string)($row[$i] ?? '')); } return null; };
-      if (!empty($_POST['prices_only'])) {
+      $priceColumns = [
+        'wb'=>['card'=>'wb кошелёк','verified'=>'wb со скидкой'],
+        'ozon'=>['card'=>'ozon карта','verified'=>'ozon со скидкой'],
+        'ymarket'=>['verified'=>'яндекс маркет'],
+        'avito'=>['verified'=>'авито'],
+      ];
+      $marketImport = (bool)array_intersect(array_merge(...array_values(array_map('array_values', $priceColumns))), $head);
+      if (!empty($_POST['prices_only']) || $marketImport) {
         $db=db();$db->beginTransaction();
         try {
           $total=0;
@@ -287,6 +605,27 @@ if ($sub === 'import') {
             $sku=$col($line,['артикул','артикул продавца','offer_id','sku']);
             $raw=$col($line,['цена','стоимость','цена сайта','цена, руб.']);
             $id=q_val('SELECT id FROM products WHERE sku=?',[$sku]);
+            if ($marketImport) {
+              if (!$id) throw new DomainException('Неизвестный артикул в строке '.($n+2));
+              $prices=setting_raw('mp_prices.'.$id) ?: [];
+              $received = false;
+              foreach ($priceColumns as $market=>$columns) {
+                foreach ($columns as $kind=>$column) {
+                  $cell=$col($line,[$column]);
+                  if ($cell===null || $cell==='') continue;
+                  $price=list_edit_price($cell);
+                  if (!$price || $price<=0) throw new DomainException('Проверьте цену в строке '.($n+2));
+                  $prices[$market]=['current'=>$price,'old'=>null,'kind'=>$kind];
+                  $received = true;
+                  break;
+                }
+              }
+              if ($received) {
+                setting_save('mp_prices.'.$id,$prices);
+                $total++;
+              }
+              continue;
+            }
             if (!$id || $raw===null || $raw==='') throw new DomainException('Проверьте артикул и цену в строке '.($n+2));
             list_edit_product($id,$sku,list_edit_price($raw));$total++;
           }
@@ -317,7 +656,7 @@ if ($sub === 'import') {
         if (!empty($d['ozon_url'])) $dlinks['ozon'] = $d['ozon_url'];
         if (!empty($d['wb_url'])) $dlinks['wb'] = $d['wb_url'];
         $d['links'] = $dlinks;
-        if (isset($d['price_from'])) $d['price_from'] = (string)(int)round((float)str_replace([' ', ','], ['', '.'], (string)$d['price_from'])) ?: '';
+        if (isset($d['price_from'])) $d['price_from'] = ($v = num_clean((string)$d['price_from'])) !== '' && is_numeric($v) && (float)$v > 0 ? (string)round((float)$v, 2) : '';
         if (isset($d['oem'])) $d['oem'] = implode(', ', list_split($d['oem']));
         $cv = $col($row, ['категория']); if ($cv) { $cid = q_val('SELECT id FROM categories WHERE name = ? COLLATE NOCASE', [$cv]); if ($cid) $d['category_id'] = $cid; }
         $bv = $col($row, ['производитель', 'бренд']); if ($bv) { $bid = q_val('SELECT id FROM brands WHERE name = ? COLLATE NOCASE', [$bv]); if ($bid) $d['brand_id'] = $bid; }
@@ -348,11 +687,11 @@ if ($sub === 'import') {
     <form class="a-card" method="post" enctype="multipart/form-data">
       <?= csrf_field() ?>
       <h2>Таблица Excel или CSV</h2>
-      <p>Подходит файл Excel (.xlsx) — в том числе выгрузка товаров из личного кабинета Ozon или Wildberries — или CSV. Товары ищутся по артикулу: найденные обновятся, новые создадутся скрытыми.</p>
+      <p>Для цен покупателя укажите «Артикул» и нужные колонки: «WB Кошелёк», «Ozon Карта», «WB со скидкой», «Ozon со скидкой», «Яндекс Маркет» или «Авито». Пустые ячейки сохраняют предыдущие значения. Если заполнены обе колонки одной площадки, используется цена с картой.</p>
       <label><input type="checkbox" name="prices_only" value="1"> Только цены · сразу применить к существующим товарам. Столбцы «Артикул» и «Цена».</label>
       <label class="a-drop"><input type="file" name="csv" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required><?= a_icon('plus') ?><span>Выберите файл Excel или CSV</span></label>
       <button class="a-btn a-btn-primary" type="submit">Загрузить</button>
-      <p class="a-hint">Все изменения попадают в черновики — на сайте ничего не поменяется, пока вы не опубликуете товары.</p>
+      <p class="a-hint">Цены из ценовой таблицы применяются сразу. При обычном импорте новых товаров создаются черновики.</p>
     </form>
     <div class="a-card">
       <h2>Какие столбцы понимает</h2>
@@ -392,6 +731,14 @@ $id = $sub === 'new' ? 0 : (int)$sub;
 $row = $id ? q_one('SELECT * FROM products WHERE id = ?', [$id]) : null;
 if ($id && !$row) redirect('/admin/products');
 $errors = [];
+$backState=[];
+if (is_string($_GET['list'] ?? null) && strlen($_GET['list'])<=1000) {
+  parse_str($_GET['list'],$candidate);
+  $backState=array_filter(array_intersect_key($candidate,array_flip(['q','cat','brand','st','src','sort','assign'])),'is_string');
+}
+$backQuery=http_build_query($backState);
+$editorUrl=fn($productId)=>'/admin/products/'.$productId.($backQuery!=='' ? '?'.http_build_query(['list'=>$backQuery]) : '');
+$listUrl='/admin/products'.($backQuery!=='' ? '?'.$backQuery : '').($id ? '#product-row-'.$id : '');
 
 if (a_require_post()) {
   $act = (string)($_POST['action'] ?? 'save');
@@ -401,7 +748,7 @@ if (a_require_post()) {
     flash('Товар «' . h($row['name']) . '» удалён. Копия осталась в истории правок.');
     redirect('/admin/products');
   }
-  if ($act === 'discard' && $id) { draft_drop('product', $id); flash('Черновик удалён, в форме — опубликованная версия.'); redirect('/admin/products/' . $id); }
+  if ($act === 'discard' && $id) { draft_drop('product', $id); flash('Черновик удалён, в форме — опубликованная версия.'); redirect($editorUrl($id)); }
   if ($act === 'duplicate' && $id) {
     $d = draft_get('product', $id) ?: product_snapshot($id);
     $nsku = $d['sku'] . '-копия'; $k = 2; while (q_val('SELECT id FROM products WHERE sku = ?', [$nsku])) $nsku = $d['sku'] . '-копия-' . $k++;
@@ -416,22 +763,27 @@ if (a_require_post()) {
   $P = $_POST;
   $d = [];
   foreach (['name', 'slug', 'sku', 'short', 'description', 'oem', 'analogs', 'kit', 'wb_url', 'ozon_url', 'avito_url', 'cert_no', 'cert_url', 'price_from', 'stock', 'badge', 'sort', 'seo_title', 'seo_desc'] as $f) $d[$f] = trim((string)($P[$f] ?? ''));
+  if (isset($P['market_order_fields'])) $d['market_order']=product_market_order($P['market_order'] ?? []);
+  if (array_key_exists('rating_override',$P)) $d['rating_override'] = $P['rating_override'];
   $d['links'] = [];
   foreach (marketplaces_all() as $code => $m) $d['links'][$code] = mp_clean(trim((string)($P['links'][$code] ?? '')));
   foreach (['wb', 'ozon', 'avito'] as $k) $d[$k . '_url'] = $d['links'][$k] ?? '';
   $d['cert_no'] = cert_clean($d['cert_no']); $d['delivery'] = !empty($P['delivery']) ? 1 : 0;
-  $d['price_from'] = preg_replace('~\D~', '', $d['price_from']);
+  $d['price_from'] = num_clean($d['price_from']);
   $d['category_id'] = (int)($P['category_id'] ?? 0);
   $d['brand_id'] = (int)($P['brand_id'] ?? 0);
   $d['published'] = !empty($P['published']) ? 1 : 0;
-  $d['attrs'] = [];
+  $d['attrs'] = $id ? ((draft_get('product',$id) ?: product_snapshot($id))['attrs'] ?? []) : [];
   $atByCode = array_column(attributes_all(), null, 'code');
   foreach ((array)($P['attrs'] ?? []) as $k => $v) {
-    $v = trim((string)$v);
+    if (!isset($atByCode[$k]) || !is_string($v)) continue;
+    $v = trim($v);
     // у чисел убираем пробелы между разрядами («1 000» → 1000) и меняем запятую на точку; текст оставляем как есть
     if (($atByCode[(string)$k]['type'] ?? '') === 'number') $v = num_clean($v);
     $d['attrs'][(string)$k] = $v;
   }
+  a_product_apply_trade_codes($d['attrs'],(array)($P['trade_codes'] ?? []));
+  a_product_apply_vehicle_model($d['attrs'],$P['vehicle_model'] ?? null);
   $d['photos'] = [];
   foreach ((array)($P['photos'] ?? []) as $ph) if (!empty($ph['id'])) $d['photos'][] = ['id' => (int)$ph['id'], 'alt' => trim((string)($ph['alt'] ?? ''))];
   $d['compat'] = [];
@@ -444,19 +796,20 @@ if (a_require_post()) {
   if ($act === 'unpublish') $d['published']=0;
 
   $errors = product_validate($id, $d);
-  if (!$errors || ($act === 'save' && !isset($errors['sku']) && ($id || !isset($errors['name'])))) {
+  if (!isset($errors['rating_override']) && array_key_exists('rating_override',$d)) $d['rating_override']=product_rating_override($d['rating_override']);
+  if (!$errors || ($act === 'save' && !isset($errors['sku']) && !isset($errors['rating_override']) && ($id || !isset($errors['name'])))) {
     if (!$id) {
       $id = q_ins('products', ['slug' => $d['slug'] ?: slugify($d['name'] . ' ' . $d['sku']), 'sku' => $d['sku'], 'sku_norm' => norm_code($d['sku']), 'name' => $d['name'], 'category_id' => $d['category_id'] ?: null, 'published' => 0, 'sort' => (int)$d['sort'] ?: 1000, 'created_at' => now(), 'updated_at' => now()]);
     }
     if (in_array($act, ['publish', 'unpublish'], true) && !$errors) {
       product_publish($id, $d, $act === 'publish' ? 'Опубликовано' : 'Снято с сайта');
       flash($act === 'publish' ? 'Опубликовано — изменения уже на сайте. <a href="' . h(product_url(['slug' => q_val('SELECT slug FROM products WHERE id = ?', [$id])])) . '" target="_blank">Посмотреть</a>' : 'Товар скрыт с сайта.');
-      redirect('/admin/products/' . $id);
+      redirect($editorUrl($id));
     }
     if ($act === 'save' || $act === 'preview' || $errors) {
       draft_save('product', $id, $d);
       if ($act === 'preview') redirect(product_url(['slug' => q_val('SELECT slug FROM products WHERE id = ?', [$id])]) . '?preview=1');
-      if (!$errors) { flash('Черновик сохранён. На сайте пока прежняя версия.'); redirect('/admin/products/' . $id); }
+      if (!$errors) { flash('Черновик сохранён. На сайте пока прежняя версия.'); redirect($editorUrl($id)); }
     }
   }
   if ($errors) flash('Проверьте выделенные поля — ' . (in_array($act, ['publish'], true) ? 'публикация не выполнена' : 'черновик сохранён частично') . '.', 'err');
@@ -474,11 +827,11 @@ $bodies = site('bodies');
 $title = $id ? $row['name'] : 'Новый товар';
 a_head($title, '/products');
 ?>
-<form class="a-edit" method="post" action="/admin/products/<?= $id ?: 'new' ?>" data-dirty-guard novalidate>
+<form class="a-edit" method="post" action="<?= h($editorUrl($id ?: 'new')) ?>" data-dirty-guard novalidate>
   <?= csrf_field() ?>
   <div class="a-page-head">
-    <div><a class="a-back" href="/admin/products"><?= a_icon('arrow-left') ?>Товары</a><h1><?= h($title) ?></h1>
-      <p class="a-muted"><?php if ($row): ?><?= a_status_badge($row, (bool)$dInfo) ?> <?php if ($dInfo): ?>черновик от <?= h(ru_date($dInfo['updated_at'])) ?><?= $dInfo['name'] ? ', ' . h($dInfo['name']) : '' ?> · <?php endif; ?>на сайте видна опубликованная версия<?php else: ?>Заполните карточку и нажмите «Опубликовать» или «Сохранить черновик»<?php endif; ?></p></div>
+    <div><a class="a-back" href="<?= h($listUrl) ?>"><?= a_icon('arrow-left') ?>Товары</a><h1><?= h($title) ?></h1>
+      <p class="a-muted"><?php if ($row): ?><?= a_status_badge($row, (bool)$dInfo) ?> <?php if ($dInfo): ?>неопубликованные правки от <?= h(ru_date($dInfo['updated_at'])) ?><?= $dInfo['name'] ? ', ' . h($dInfo['name']) : '' ?> · <?php endif; ?>на сайте видна опубликованная версия<?php else: ?>Заполните карточку и нажмите «Опубликовать» или «Сохранить черновик»<?php endif; ?></p></div>
     <?php if ($row): ?><div class="a-head-btns">
       <a class="a-btn a-btn-ghost" href="/admin/products/<?= $id ?>/history"><?= a_icon('clock') ?><span>История</span></a>
       <?php if ($row['published']): ?><a class="a-btn a-btn-ghost" href="<?= h(product_url($row)) ?>" target="_blank"><?= a_icon('external') ?><span>На сайте</span></a><?php endif; ?>
@@ -498,12 +851,13 @@ a_head($title, '/products');
         <div class="a-row3">
           <?= a_field('sku', 'Артикул', $data['sku'], ['required' => true, 'error' => $errors['sku'] ?? '', 'placeholder' => 'LAP-10488']) ?>
           <?= a_field('category_id', 'Категория', $data['category_id'], ['type' => 'select', 'options' => ['' => 'Выберите'] + array_column($cats, 'name', 'id'), 'error' => $errors['category_id'] ?? '']) ?>
-          <?= a_field('brand_id', 'Производитель', $data['brand_id'], ['type' => 'select', 'options' => ['' => 'Не указан'] + array_column($brands, 'name', 'id')]) ?>
+          <?= a_field('brand_id', 'Бренд', $data['brand_id'], ['type' => 'select', 'options' => ['' => 'Не указан'] + array_column($brands, 'name', 'id')]) ?>
         </div>
+        <?= a_field('rating_override', 'Рейтинг товара', is_scalar($data['rating_override'] ?? null) ? $data['rating_override'] : '', ['placeholder' => product_rating_label(null), 'leading_icon' => 'rating-star', 'error' => $errors['rating_override'] ?? '', 'attrs' => ' inputmode="decimal" maxlength="4"', 'hint' => 'Оценка магазина на витрине. Пустое поле возвращает 5.0.']) ?>
         <?= a_field('short', 'Коротко — под названием', $data['short'], ['optional' => true, 'placeholder' => 'Также подходит для…']) ?>
         <?= a_field('description', 'Описание', $data['description'], ['type' => 'textarea', 'rows' => 8, 'hint' => 'Пустая строка — новый абзац. «- » в начале строки — пункт списка. **жирный**. Ссылка: [текст](/catalog).']) ?>
         <div class="a-row2">
-          <?= a_field('oem', 'OEM-номер', $data['oem'], ['type' => 'textarea', 'rows' => 3, 'optional' => true, 'hint' => 'Через запятую. По ним работает поиск.']) ?>
+          <?= a_field('oem', 'OEM-номер', product_oem_field($data), ['type' => 'textarea', 'rows' => 3, 'optional' => true, 'hint' => 'Через запятую. По ним работает поиск.']) ?>
           <?= a_field('kit', 'В комплекте', $data['kit'], ['optional' => true, 'placeholder' => '2 шт.']) ?>
         </div>
         <div class="a-row2">
@@ -516,9 +870,10 @@ a_head($title, '/products');
       <section class="a-card a-step" id="photos">
         <h2><span class="a-step-n">2</span>Фото</h2>
         <p class="a-step-hint">Первое фото — главное в каталоге. Можно загрузить сразу несколько.</p>
+        <?php $publicPhotos=array_column(product_gallery_unique($data['photos']),'id'); ?>
         <div class="a-photos" data-photos>
           <?php foreach ($data['photos'] as $i => $ph): $r = photo_row($ph['id']); if (!$r) continue; ?>
-            <div class="a-ph" draggable="true"><img src="<?= h(img_url($r, 400)) ?>" alt=""><input type="hidden" name="photos[<?= $i ?>][id]" value="<?= (int)$r['id'] ?>"><input class="a-ph-alt" name="photos[<?= $i ?>][alt]" value="<?= h($ph['alt']) ?>" placeholder="Подпись к фото" aria-label="Подпись к фото"><button type="button" class="a-ph-del" data-ph-del aria-label="Убрать фото"><?= a_icon('close') ?></button></div>
+            <div class="a-ph" draggable="true"><img src="<?= h(img_url($r, 400)) ?>" alt=""><input type="hidden" name="photos[<?= $i ?>][id]" value="<?= (int)$r['id'] ?>"><input class="a-ph-alt" name="photos[<?= $i ?>][alt]" value="<?= h($ph['alt']) ?>" placeholder="Подпись к фото" aria-label="Подпись к фото"><?php if (!in_array((int)$r['id'],$publicPhotos,true)): ?><small class="a-muted">Не выводится на витрине</small><?php endif; ?><button type="button" class="a-ph-del" data-ph-del aria-label="Убрать фото"><?= a_icon('close') ?></button></div>
           <?php endforeach; ?>
         </div>
         <label class="a-drop" data-ph-drop><input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-ph-input><?= a_icon('photo') ?><span><b>Добавить фото</b><small>Перетащите сюда или нажмите. JPG, PNG, WebP до 20 МБ — уменьшим и сожмём сами.</small></span></label><p class="a-hint">Рекомендуемый размер 1200 × 1600 px. Для фото на прозрачном фоне подойдёт PNG.</p>
@@ -526,31 +881,35 @@ a_head($title, '/products');
       </section>
 
       <section class="a-card a-step" id="mp">
-        <h2><span class="a-step-n">3</span>Цена и где купить</h2>
-        <p class="a-step-hint">Вставьте ссылки на товар на площадках — на сайте появятся кнопки. Ссылки и цены можно подтянуть автоматически: «Товары» → «Маркетплейсы». Метки рекламы из ссылок убираются сами.</p>
+        <h2><span class="a-step-n">3</span>Ссылки на маркетплейсы и цена</h2>
+        <p class="a-step-hint">Скопируйте адрес карточки товара с Wildberries, Ozon, Авито или Яндекс Маркета и нажмите «Опубликовать». Пустое поле скрывает кнопку на витрине.</p>
         <?php $dl = draft_links($data); $mpsAll = marketplaces_all(); ?>
         <div class="a-row2 a-mp-links">
           <?php foreach ($mpsAll as $code => $m): $dom = list_split($m['domains'] ?? '')[0] ?? ''; ?>
-            <?= a_field('links[' . $code . ']', 'Ссылка на ' . $m['name'] . ((int)$m['active'] ? '' : ' (кнопка выключена)'), $dl[$code] ?? '', ['type' => 'url', 'optional' => true, 'placeholder' => 'https://' . ($dom ?: '…') . '/…', 'error' => $errors['link_' . $code] ?? '', 'attrs' => ' data-mp-url="' . h($code) . '"']) ?>
+            <?= a_field('links[' . $code . ']', 'Ссылка на ' . $m['name'] . ((int)$m['active'] ? '' : ' (кнопка выключена)'), $dl[$code] ?? '', ['type' => 'url', 'optional' => true, 'placeholder' => 'https://' . ($dom ?: '…') . '/…', 'error' => $errors['link_' . $code] ?? '', 'attrs' => ' data-mp-domains="' . h(json_encode(list_split($m['domains'] ?? ''))) . '"']) ?>
           <?php endforeach; ?>
         </div>
+        <?php $marketOrder=product_market_order($data['market_order'] ?? null); ?>
+        <input type="hidden" name="market_order_fields" value="1">
+        <fieldset class="a-market-order"><legend>Порядок кнопок в этой карточке</legend>
+          <?php foreach ($mpsAll as $code=>$market): ?>
+            <?= a_field('market_order['.$code.']',$market['name'],$marketOrder[$code] ?? '',['type'=>'select','options'=>[''=>'Общий порядок']+array_combine(range(1,count($mpsAll)),range(1,count($mpsAll)))]) ?>
+          <?php endforeach; ?>
+        </fieldset>
         <p class="a-hint">Площадки — кнопки, их названия, цвета и логотипы — в разделе <a href="/admin/products/mp#stores">«Товары» → «Маркетплейсы»</a>: там же можно добавить свою площадку или выключить ненужную.</p>
         <?= a_check('delivery', 'Показывать «Доставка по России»', !isset($data['delivery']) || !empty($data['delivery']), 'Строка в карточке со ссылкой на страницу «Доставка и оплата». Выключите, если этот товар не отправляем.') ?>
         <div class="a-row3">
           <?= a_field('stock', 'Наличие', $data['stock'], ['type' => 'select', 'options' => ['request' => 'По запросу', 'in' => 'В наличии', 'order' => 'Под заказ']]) ?>
-          <?= a_field('price_from', 'Стоимость, ₽', $data['price_from'], ['optional' => true, 'attrs' => ' inputmode="numeric"', 'hint' => 'Пусто — цена не показывается.']) ?>
+          <?= a_field('price_from', 'Стоимость, ₽', $data['price_from'], ['optional' => true, 'error' => $errors['price_from'] ?? '', 'attrs' => ' inputmode="decimal"', 'hint' => 'Используется, если выбрана «Цена сайта» или нет предложения площадки.']) ?>
           <?= a_field('badge', 'Метка на фото', $data['badge'], ['optional' => true, 'placeholder' => 'Новинка', 'attrs' => ' list="badges"']) ?>
           <datalist id="badges"><option value="Новинка"><option value="Хит продаж"><option value="Скоро в продаже"></datalist>
         </div>
       </section>
 
-      <section class="a-card a-step" id="specs">
-        <div class="a-card-head"><h2><span class="a-step-n">4</span>Характеристики</h2><a href="/admin/attributes" class="a-link-sm">Добавить характеристику</a></div>
-        <div class="a-row3">
-          <?php foreach (attributes_all() as $at): $v = $data['attrs'][$at['code']] ?? ''; ?>
-            <?= a_field('attrs[' . $at['code'] . ']', $at['name'] . ($at['unit'] ? ', ' . $at['unit'] : ''), is_numeric($v) ? str_replace('.', ',', rtrim(rtrim(number_format((float)$v, 3, '.', ''), '0'), '.')) : $v, ['optional' => true, 'error' => $errors['attr_' . $at['code']] ?? '', 'attrs' => $at['type'] === 'number' ? ' inputmode="decimal"' : '']) ?>
-          <?php endforeach; ?>
-        </div>
+      <section class="a-card a-step" id="specs" data-current-product="<?= $id ?>">
+        <div class="a-card-head"><h2><span class="a-step-n">4</span>Характеристики</h2><a href="<?= h($data['category_id'] ? '/admin/categories/'.(int)$data['category_id'].'?'.http_build_query(['product'=>$id,'list'=>$backQuery]).'#category-specs' : '/admin/categories') ?>" class="a-link-sm" data-spec-config data-product="<?= $id ?>" data-product-list="<?= h($backQuery) ?>">Настроить поля категории</a></div>
+        <?php a_product_spec_json(); a_product_spec_group($data,$data['attrs'] ?? [],$errors); a_product_vehicle_model_field($data['attrs'] ?? []); a_product_dimensions($data['attrs'] ?? [],$errors); ?>
+        <?php a_product_trade_fields($data['attrs'] ?? []); ?>
       </section>
 
       <section class="a-card a-step" id="compat">

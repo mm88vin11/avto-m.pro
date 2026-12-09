@@ -46,21 +46,27 @@ if (a_require_post()) {
     redirect('/admin/products/mp#stores');
   }
   if (!is_owner()) { flash('Ключи маркетплейсов меняет только владелец.', 'err'); redirect('/admin/products/mp'); }
-  if ($act === 'content_queue' || $act === 'content_options') {
+  if (in_array($act,['content_queue','content_ymarket','content_options'],true)) {
     setting_save('mp_content_auto', isset($_POST['content_auto']));
-    if ($act === 'content_queue') setting_save('mp_content_requested', bin2hex(random_bytes(8)));
-    flash($act === 'content_queue' ? 'Импорт поставлен в очередь. Результат появится здесь после обработки.' : 'Настройка импорта сохранена.');
+    if ($act !== 'content_options') setting_save('mp_content_requested', ['id'=>bin2hex(random_bytes(8)), 'restore_deleted'=>!empty($_POST['restore_deleted']), 'source'=>$act === 'content_ymarket' ? 'ymarket' : '']);
+    flash($act !== 'content_options' ? 'Импорт поставлен в очередь. Результат появится здесь после обработки.' : 'Настройка импорта сохранена.');
     redirect('/admin/products/mp#card-content');
   }
   if ($act === 'save' || $act === 'check' || $act === 'sync') {
     $new = $cfg;
-    foreach (['ozon_client_id', 'ozon_api_key', 'wb_token'] as $k) {
-      $v = trim((string)($_POST[$k] ?? ''));
+    foreach (['ozon_client_id', 'ozon_api_key', 'wb_token', 'ymarket_business_id', 'ymarket_token'] as $k) {
+      if (!array_key_exists($k, $_POST)) continue;
+      $v = trim((string)$_POST[$k]);
       if ($v === '••••••') continue;                 // ключ не меняли — оставляем сохранённый
+      if (preg_match('~[\x00-\x1f\x7f]~', $v) || ($k === 'ymarket_business_id' && $v !== '' && !preg_match('~^[1-9][0-9]{0,15}$~D', $v))) {
+        flash('Проверьте ID кабинета и ключи API.', 'err');
+        redirect('/admin/products/mp');
+      }
       $new[$k] = $v;
     }
     $new['links'] = ($_POST['links'] ?? '') === 'all' ? 'all' : 'empty';
-    $new['price'] = in_array($_POST['price'] ?? '', ['ozon', 'wb', 'min'], true) ? $_POST['price'] : '';
+    unset($new['price']);
+    $new['promotion'] = !empty($_POST['promotion']) ? '1' : '0';
     $new['stock'] = !empty($_POST['stock']) ? '1' : '0';
     $new['auto'] = !empty($_POST['auto']) ? '1' : '0';
     setting_save('mp_api', $new);
@@ -76,22 +82,22 @@ $priceStatus = [];
 $publishedSku = array_fill_keys(array_column(q_all('SELECT sku FROM products WHERE published=1'),'sku'),true);
 foreach (setting_raw('mp_display_prices') ?: [] as $code=>$snapshot) {
   $prices = array_intersect_key($snapshot['items'] ?? [],$publishedSku);
-  $priceStatus[$code] = ['at'=>(int)($snapshot['at'] ?? 0),'display'=>count(array_filter($prices,fn($x)=>($x['kind'] ?? '')==='display')),'count'=>count($prices)];
+  $priceStatus[$code] = ['at'=>(int)($snapshot['at'] ?? 0),'buyer'=>count(array_filter($prices, fn($x)=>mp_buyer_price($x) !== null)),'promotion'=>count(array_filter($prices, fn($x)=>mp_promotion_price($x) !== null)),'count'=>count($prices)];
 }
 $labels = ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'price_from' => 'стоимость', 'stock' => 'наличие'];
 a_head('Маркетплейсы', '/products');
 ?>
 <div class="a-page-head"><div><a class="a-back" href="/admin/products"><?= a_icon('arrow-left') ?>Товары</a><h1>Маркетплейсы</h1>
-  <p class="a-muted">Подгрузка ссылок, цен и наличия с Ozon и Wildberries по API и кнопки площадок на сайте. Товары связываются по артикулу: артикул на сайте = артикул продавца на маркетплейсе.</p></div>
+  <p class="a-muted">Подгрузка ссылок, цен и наличия с Ozon и Wildberries по API, цены Яндекс Маркета и кнопки площадок на сайте. Связь сохраняется по ID карточки площадки. При первой привязке используются ссылка или однозначное совпадение артикула.</p></div>
   <div class="a-head-btns"><a class="a-btn a-btn-ghost" href="#stores"><?= a_icon('bag') ?><span>Кнопки площадок</span></a></div></div>
 
 <?php if ($priceStatus): ?>
 <section class="a-card">
   <h2>Проверка цен площадок</h2>
   <?php foreach ($priceStatus as $code=>$st): ?>
-    <p><b><?= h(marketplaces_all()[$code]['name'] ?? $code) ?></b> · <?= $st['display'] ?> цен витрины, <?= $st['count']-$st['display'] ?> цен продавца. Получено <?= h(date('d.m H:i',$st['at'])) ?>.</p>
+    <p><b><?= h(marketplaces_all()[$code]['name'] ?? $code) ?></b> · <?= $st['buyer'] ?> цен покупателя, <?= $st['promotion'] ?> цен со скидкой продавца из <?= $st['count'] ?> полученных. Обновлено <?= h(date('d.m H:i',$st['at'])) ?>.</p>
   <?php endforeach; ?>
-  <p class="a-hint">Цены продавца остаются в админке. Публичная цена зависит от региона, а личные скидки видны в аккаунте покупателя.</p>
+  <p class="a-hint">В первую очередь используется цена покупателя. Для остальных позиций можно включить цены с действующей скидкой продавца по API. Цены с картой также можно подтвердить вручную или загрузить из таблицы.</p>
 </section>
 <?php endif; ?>
 
@@ -113,8 +119,8 @@ a_head('Маркетплейсы', '/products');
     <details class="a-details"><summary>Есть на <?= $mp === 'wb' ? 'Wildberries' : 'Ozon' ?>, но нет на сайте — <?= count($list) ?></summary><p class="a-muted"><?= h(implode(', ', array_slice($list, 0, 300))) ?></p><p class="a-hint">Для публикации новых товаров с названием и фото запустите импорт в блоке «Фото, описание и характеристики».</p></details>
   <?php endforeach; ?>
   <?php if ($report['dry'] && $report['changed']): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="sync">
-    <?php foreach (['links', 'price'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($cfg[$k]) ?>"><?php endforeach; ?><?php if ($cfg['stock'] === '1'): ?><input type="hidden" name="stock" value="1"><?php endif; ?><?php if ($cfg['auto'] === '1'): ?><input type="hidden" name="auto" value="1"><?php endif; ?>
-    <?php foreach (['ozon_client_id', 'ozon_api_key', 'wb_token'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($mask($cfg[$k])) ?>"><?php endforeach; ?>
+    <?php foreach (['links'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($cfg[$k]) ?>"><?php endforeach; ?><?php if (($cfg['promotion'] ?? '1') === '1'): ?><input type="hidden" name="promotion" value="1"><?php endif; ?><?php if ($cfg['stock'] === '1'): ?><input type="hidden" name="stock" value="1"><?php endif; ?><?php if ($cfg['auto'] === '1'): ?><input type="hidden" name="auto" value="1"><?php endif; ?>
+    <?php foreach (['ozon_client_id', 'ozon_api_key', 'wb_token', 'ymarket_business_id', 'ymarket_token'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($mask($cfg[$k])) ?>"><?php endforeach; ?>
     <button class="a-btn a-btn-primary" type="submit">Применить эти изменения</button></form><?php endif; ?>
 </section>
 <?php endif; ?>
@@ -122,36 +128,67 @@ a_head('Маркетплейсы', '/products');
 <?php if (is_owner()): $contentLast = setting_raw('mp_content_last'); ?>
 <section class="a-card" id="card-content">
   <h2>Фото, описание и характеристики</h2>
-  <p>Новые артикулы с названием и фото публикуются сразу. В существующие галереи добавляются недостающие снимки. Описания и характеристики заполняются по свободным полям. Товары с черновиками пропускаются. Сначала проверяется Wildberries, затем Ozon.</p>
+  <p>Wildberries поставляет новые товары, фотографии, описания и характеристики. Ozon и Яндекс Маркет добавляют ссылки к сопоставленным товарам. Цены обновляются отдельно по подключённым площадкам.</p>
   <form method="post">
     <?= csrf_field() ?>
     <?= a_check('content_auto', 'Загружать ежедневно', setting_raw('mp_content_auto') !== false, 'Используются сохранённые ниже ключи.') ?>
     <button class="a-btn a-btn-soft" name="action" value="content_options">Сохранить расписание</button>
-    <button class="a-btn a-btn-primary" name="action" value="content_queue">Запустить импорт</button>
+    <?= a_check('restore_deleted', 'Восстановить ранее удалённые товары', !(int)q_val('SELECT COUNT(*) FROM products'), 'Вернёт подходящие карточки из подключённых кабинетов. Без этой галочки удалённые позиции остаются исключены из импорта.') ?>
+    <button class="a-btn a-btn-primary" name="action" value="content_queue">Запустить импорт товаров</button>
+    <?php if ($cfg['ymarket_token'] && $cfg['ymarket_business_id']): ?><button class="a-btn a-btn-soft" name="action" value="content_ymarket">Сверить Яндекс Маркет</button><?php endif; ?>
   </form>
   <?php if (setting_raw('mp_content_requested')): ?><p>Запрос принят планировщиком. Обновите страницу через несколько минут.</p><?php endif; ?>
   <?php if ($contentLast): ?><p>Последняя обработка · <?= h($contentLast['at']) ?></p>
-  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · совпало <?= (int)$st['matched'] ?>, создано <?= (int)($st['created'] ?? 0) ?>, пропущено без названия или фото <?= (int)($st['incomplete'] ?? 0) ?>, изменено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>.</p><?php endforeach; ?>
+  <?php if (isset($contentLast['photo_scan']['ready'])): ?><p>Снимков сравнено при импорте: <?= (int)$contentLast['photo_scan']['ready'] ?>.</p><?php endif; ?>
+  <?php if (!empty($contentLast['conflicts'])): ?><details class="a-details" open><summary>Конфликты привязки: <?= count($contentLast['conflicts']) ?></summary><p>Сверьте карточку на площадке и ссылки товаров в админке. Спорные привязки пропущены.</p><ul class="import-results"><?php foreach ($contentLast['conflicts'] as $conflict): ?><li><?= h($conflict) ?></li><?php endforeach; ?></ul></details><?php endif; ?>
+  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · получено <?= (int)($st['received'] ?? 0) ?>, вне ассортимента <?= (int)($st['excluded'] ?? 0) ?><?php if (!empty($st['unmapped'])): ?>, без ссылки от Маркета <?= (int)$st['unmapped'] ?><?php endif; ?>, совпало <?= (int)$st['matched'] ?>, создано <?= (int)($st['created'] ?? 0) ?>, восстановлено <?= (int)($st['restored'] ?? 0) ?>, пропущено как удалённые <?= (int)($st['deleted_skipped'] ?? 0) ?>, пропущено без названия или фото <?= (int)($st['incomplete'] ?? 0) ?>, изменено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>.</p><?php endforeach; ?>
+  <?php if (!empty($contentLast['excluded_examples'])): ?>
+    <details class="a-details"><summary>Категории и примеры пропущенных предложений</summary>
+      <?php foreach ($contentLast['excluded_examples'] as $source=>$groups): ?><h3><?= h($source) ?></h3>
+        <ul class="import-results"><?php foreach ($groups as $category=>$item): ?><li><?= h($category) ?> · <?= (int)$item['count'] ?><small><?= h($item['example']) ?></small></li><?php endforeach; ?></ul>
+      <?php endforeach; ?>
+    </details>
+  <?php endif; ?>
+  <?php foreach (['ozon'=>'Ozon','ymarket'=>'Яндекс Маркет'] as $code=>$label): if ($unlinked = ($contentLast['unlinked_'.$code] ?? [])): ?>
+    <details class="a-details"><summary><?= h($label) ?> · предложения без привязки · <?= count($unlinked) ?></summary>
+      <p>Если товар уже есть на сайте, сверьте артикул или вставьте точную ссылку в его карточку.</p>
+      <ul class="import-results"><?php foreach ($unlinked as $item): ?><li><?= h($item['name']) ?><small><?= h($item['sku']) ?><?php if ($item['url'] && mp_link_ok($item['url'],$code)): ?> · <a href="<?= h($item['url']) ?>" target="_blank" rel="noopener">Открыть на площадке</a><?php endif; ?></small></li><?php endforeach; ?></ul>
+    </details>
+  <?php endif; endforeach; ?>
+  <?php if (isset($contentLast['new_products'])): $added=$contentLast['new_products']; ?>
+    <details class="a-details"><summary>Добавлено новых товаров: <?= count($added) ?></summary>
+      <?php if (!$added): ?><p>В этом запуске новых товаров не появилось.</p><?php else: ?>
+        <ul class="import-results"><?php foreach ($added as $item): ?><li><a href="/admin/products/<?= (int)$item['id'] ?>"><?= h($item['name']) ?></a><small><?= h($item['sku']) ?> · <?= h($item['source']) ?></small></li><?php endforeach; ?></ul>
+      <?php endif; ?>
+    </details>
+  <?php endif; ?>
   <?php foreach (array_slice($contentLast['errors'],0,12) as $error): ?><p class="a-err"><?= h($error) ?></p><?php endforeach; endif; ?>
 </section>
 <?php endif; ?>
 
+<?php $linkConflicts = ($report ?? $last)['conflicts'] ?? []; ?>
+<?php if ($linkConflicts): ?><details class="a-card a-details" open><summary>Конфликты при синхронизации ссылок: <?= count($linkConflicts) ?></summary><ul class="import-results"><?php foreach ($linkConflicts as $conflict): ?><li><?= h($conflict) ?></li><?php endforeach; ?></ul></details><?php endif; ?>
 <form class="a-grid2" method="post" data-dirty-guard>
   <?= csrf_field() ?>
   <section class="a-card">
     <h2>Ozon</h2>
-    <p class="a-step-hint">Личный кабинет Ozon → «Настройки» → «Seller API» → «Сгенерировать ключ», роль «Администратор» или «Только чтение».</p>
+    <p class="a-step-hint">Личный кабинет Ozon → «Настройки» → «Seller API» → «Сгенерировать ключ». Для товаров и цен — Product read-only. Для названий характеристик — Description Category. Actions read-only даёт доступ к чтению акций. Цена Ozon Карты отдельной ролью не выдаётся.</p>
     <?= a_field('ozon_client_id', 'Client ID', $cfg['ozon_client_id'], ['optional' => true, 'attrs' => ' autocomplete="off" inputmode="numeric"']) ?>
     <?= a_field('ozon_api_key', 'API-ключ', $mask($cfg['ozon_api_key']), ['type' => 'password', 'optional' => true, 'attrs' => ' autocomplete="new-password"', 'hint' => 'Сохранённый ключ не показываем. Чтобы заменить — вставьте новый.']) ?>
     <h2 class="a-sub">Wildberries</h2>
     <p class="a-step-hint">Личный кабинет WB → «Настройки» → «Доступ к API» → новый токен с доступом «Контент», «Цены и скидки», «Статистика», режим «Только чтение».</p>
     <?= a_field('wb_token', 'Токен', $mask($cfg['wb_token']), ['type' => 'password', 'optional' => true, 'attrs' => ' autocomplete="new-password"']) ?>
+    <h2 class="a-sub">Яндекс Маркет</h2>
+    <p class="a-step-hint">Укажите ID бизнеса и API-ключ с чтением каталога и цен. Импорт добавляет фото, данные и ссылки. Цены продавца сохраняются при смене магазина.</p>
+    <?= a_field('ymarket_business_id', 'ID кабинета', $cfg['ymarket_business_id'], ['optional'=>true,'attrs'=>' inputmode="numeric"']) ?>
+    <?= a_field('ymarket_token', 'API-ключ', $mask($cfg['ymarket_token']), ['type'=>'password','optional'=>true,'attrs'=>' autocomplete="new-password"']) ?>
     <p class="a-hint">Ключи видит и меняет только владелец. На сайт и в письма они не попадают.</p>
   </section>
   <section class="a-card">
     <h2>Что подгружать</h2>
     <?= a_field('links', 'Ссылки на карточки', $cfg['links'], ['type' => 'select', 'options' => ['empty' => 'Только там, где ссылки нет', 'all' => 'Обновлять все ссылки']]) ?>
-    <?= a_field('price', 'Стоимость на сайте', $cfg['price'], ['type' => 'select', 'options' => ['' => 'Не трогать — указываю сам', 'ozon' => 'Цена на Ozon', 'wb' => 'Цена на Wildberries со скидкой', 'min' => 'Меньшая из двух']]) ?>
+    <p class="a-hint">Товары, фото, ссылки и последние полученные цены хранятся на сайте. Очистка или смена ключа их не удаляет. Новый ответ обновляет данные сопоставленных карточек. Источник цены и дополнительная скидка настраиваются в списке товаров.</p>
+    <?= a_check('promotion', 'Использовать обычную цену со скидкой', ($cfg['promotion'] ?? '1') === '1', 'Если цены покупателя нет, использовать подтверждённую скидку продавца Ozon или WB.') ?>
     <?= a_check('stock', 'Наличие с маркетплейсов', $cfg['stock'] === '1', 'Есть остаток на складе маркетплейса — «В наличии», нет — «Под заказ».') ?>
     <?= a_check('auto', 'Обновлять каждый день автоматически', $cfg['auto'] === '1', 'Работает вместе с ежедневной резервной копией (планировщик на хостинге, docs/DEPLOY.md).') ?>
     <div class="a-btns">
