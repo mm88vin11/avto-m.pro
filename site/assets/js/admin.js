@@ -157,7 +157,7 @@
     if (!button) return;
     try {
       await navigator.clipboard.writeText(button.dataset.copy);
-      toast('Артикул скопирован');
+      toast(button.dataset.copyMsg || 'Артикул скопирован');
     } catch (error) {
       const sku = button.closest('[data-id]')?.querySelector('[data-row-sku]');
       if (sku) {
@@ -346,6 +346,105 @@
     var w = clr.closest('[data-photo-pick]');
     $('input[type=hidden]', w).value = ''; $('.a-photo-prev', w).innerHTML = '<svg class="i"><use href="#i-photo"/></svg>'; clr.hidden = true; w.closest('form').dispatchEvent(new Event('change'));
   });
+
+  // раздел «Авито»: строка без перезагрузки, цена на лету, групповой выбор, разделы категорий
+  (function () {
+    var rows = $('[data-avito-rows]'), bulk = $('[data-avito-bulk]'), cats = $('[data-avito-cats]');
+    if (!rows && !bulk && !cats) return;
+    var money = function (n) { return Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₽'; };
+    function step(field, delta) {
+      if (!field) return;
+      field.value = Math.max(0, Math.min(90, Math.round(((field.valueAsNumber || Number(field.placeholder.replace(',', '.')) || 0) + delta) * 100) / 100));
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    d.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-discount-step]');
+      if (b && b.closest('[data-avito-rows],[data-avito-bulk]')) step(b.closest('.discount-step').querySelector('[data-percent-step]'), Number(b.getAttribute('data-discount-step')));
+    });
+    d.addEventListener('keydown', function (e) {
+      var f = e.target;
+      if (!f.matches || !f.matches('[data-percent-step]') || !f.closest('[data-avito-rows],[data-avito-bulk]') || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault(); step(f, e.key === 'ArrowUp' ? 1 : -1);
+    });
+    if (rows) {
+      var rounding = Math.max(1, Number(rows.getAttribute('data-rounding')) || 1);
+      var recalc = function (form) {
+        var li = form.closest('.av-row'), out = form.querySelector('[data-avito-total]');
+        var fixed = parseInt(String(form.elements.price_fixed.value).replace(/\D/g, ''), 10);
+        if (fixed > 0) { out.textContent = money(fixed); return; }
+        var base = Number(li.getAttribute('data-base'));
+        if (!li.getAttribute('data-base') || !base) { out.textContent = '—'; return; }
+        var dField = form.elements.discount, dv = dField.value === '' ? Number(String(dField.placeholder).replace(',', '.')) : Number(String(dField.value).replace(',', '.'));
+        dv = Math.max(0, Math.min(90, dv || 0));
+        var raw = base * (100 - dv) / 100, price = Math.floor(Math.round(raw * 100) / 100 / rounding) * rounding;
+        if (price < 1) price = Math.ceil(raw);
+        out.textContent = money(Math.max(1, price));
+      };
+      rows.addEventListener('input', function (e) {
+        var form = e.target.closest('[data-avito-row]');
+        if (form && (e.target.name === 'discount' || e.target.name === 'price_fixed')) { recalc(form); var m = form.querySelector('[data-avito-msg]'); m.textContent = 'Не сохранено'; m.className = 'av-row-msg is-dirty'; }
+      });
+      rows.addEventListener('submit', function (e) {
+        var form = e.target.closest('[data-avito-row]');
+        if (!form || !window.fetch) return;
+        e.preventDefault();
+        var fd = new FormData(form);
+        if (e.submitter && e.submitter.name) fd.append(e.submitter.name, e.submitter.value);
+        var msg = form.querySelector('[data-avito-msg]'), btns = $$('button', form);
+        btns.forEach(function (b) { b.disabled = true; });
+        form.setAttribute('aria-busy', 'true');
+        msg.className = 'av-row-msg'; msg.textContent = 'Сохраняем…';
+        fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Avito': '1', 'X-CSRF': csrf } })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j.ok && j.html) {
+              var li = form.closest('.av-row'), wasChecked = li.querySelector('input[name="ids[]"]').checked;
+              var tpl = d.createElement('template'); tpl.innerHTML = j.html.trim();
+              var fresh = tpl.content.firstElementChild;
+              li.replaceWith(fresh);
+              fresh.querySelector('input[name="ids[]"]').checked = wasChecked;
+              var m2 = fresh.querySelector('[data-avito-msg]'); m2.textContent = j.msg; m2.className = 'av-row-msg is-ok';
+              var focusBtn = e.submitter && e.submitter.name ? fresh.querySelector('button[name="' + e.submitter.name + '"]') : fresh.querySelector('button[type="submit"]');
+              if (focusBtn) focusBtn.focus();
+              toast(j.msg);
+            } else throw new Error(j.msg || 'Не удалось сохранить');
+          })
+          .catch(function (err) {
+            msg.textContent = err && err.message && !/JSON|fetch/i.test(err.message) ? err.message : 'Не удалось сохранить. Обновите страницу и повторите.';
+            msg.className = 'av-row-msg is-err';
+          })
+          .finally(function () { btns.forEach(function (b) { b.disabled = false; }); form.removeAttribute('aria-busy'); });
+      });
+    }
+    if (bulk) {
+      var all = $('[data-avito-all]', bulk), count = $('[data-avito-count]', bulk);
+      var boxes = function () { return $$('input[name="ids[]"][form="av-bulk"]'); };
+      var sync = function () {
+        var n = boxes().filter(function (b) { return b.checked; }).length;
+        count.textContent = n;
+        all.checked = n > 0 && n === boxes().length; all.indeterminate = n > 0 && n < boxes().length;
+        if (n) { var sel = bulk.querySelector('input[name="scope"][value="selected"]'); if (sel) sel.checked = true; }
+      };
+      all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); sync(); });
+      d.addEventListener('change', function (e) { if (e.target.matches && e.target.matches('input[name="ids[]"][form="av-bulk"]')) sync(); });
+      bulk.addEventListener('submit', function (e) {
+        var scope = bulk.querySelector('input[name="scope"]:checked');
+        if (scope && scope.value === 'selected' && !boxes().some(function (b) { return b.checked; })) { e.preventDefault(); toast('Отметьте товары галочками или выберите «Все по фильтру»'); return; }
+        if (e.submitter && e.submitter.value === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); }
+      });
+      sync();
+    }
+    if (cats) {
+      cats.addEventListener('change', function (e) {
+        var sel = e.target.closest('[data-avito-leaf]');
+        if (!sel) return;
+        var li = sel.closest('[data-avito-cat]');
+        $$('[data-avito-for]', li).forEach(function (l) { var on = l.getAttribute('data-avito-for') === sel.value; l.hidden = !on; $$('select', l).forEach(function (s) { s.disabled = !on; }); });
+        var off = li.querySelector('input[name$="[off]"]'); if (off) off.checked = sel.value === '';
+      });
+    }
+  })();
+
 })();
 
 /* светлая и тёмная тема в админке: тот же выбор, что и на сайте (cookie avtom_theme) */

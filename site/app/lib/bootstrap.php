@@ -9,7 +9,7 @@ if (defined('AVTOM_BOOTED')) return;
 define('AVTOM_BOOTED', 1);
 define('APP_DIR', dirname(__DIR__));
 define('WEB_DIR', dirname(APP_DIR));
-define('APP_VERSION', '2.7.62');
+define('APP_VERSION', '2.8.0');
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
@@ -86,4 +86,5 @@ require __DIR__ . '/admin_notifications.php';
 require __DIR__ . '/leads.php';
 require __DIR__ . '/drafts.php';
 require __DIR__ . '/backup.php';
+require __DIR__ . '/avito.php';
 if (PHP_SAPI !== 'cli') files_sync(); // фото, пропавшие после перезаливки, возвращаются из хранилища

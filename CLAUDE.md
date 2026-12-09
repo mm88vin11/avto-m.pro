@@ -20,4 +20,4 @@
 Токены: 160 / 320 / 640 / 1100 мс, ease cubic-bezier(.16,1,.3,1). Маска строк — только у H1/H2. Наклон и магнит ≤ 6 px/градусов.
 
 ## Команды
-`php -d upload_max_filesize=20M -d post_max_size=64M -S localhost:8080 -t site tools/dev-router.php` · `python3 tools/theme-dark.py` (после правок site.css / admin.css — собирает style.css с тёмной темой) · `bash tools/build.sh` · `node tools/qa.mjs` · `node tools/qa-admin.mjs` · `python3 tools/css-unused.py` (лишние правила CSS) · графика заказчика: `python3 tools/cut-sheets.py && python3 tools/prepare-2611.py`
+`php -d upload_max_filesize=20M -d post_max_size=64M -S localhost:8080 -t site tools/dev-router.php` · `python3 tools/theme-dark.py` (собирает style.css / admin-style.css с тёмной темой; **с 2.7.62 не запускать** — в собранных файлах есть правки с работающего сайта, которых нет в site.css / admin.css; новые стили дописывать в оба файла и только через токены) · `bash tools/build.sh` · `node tools/qa.mjs` · `node tools/qa-admin.mjs` · `python3 tools/css-unused.py` (лишние правила CSS) · графика заказчика: `python3 tools/cut-sheets.py && python3 tools/prepare-2611.py`

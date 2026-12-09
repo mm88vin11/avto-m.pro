@@ -76,6 +76,7 @@ try {
       }
       header('X-Robots-Tag: noindex, nofollow');
       redirect(mp_tagged(mp_market_destination($mp,$url,$p)), 302);
+    case 'avito': avito_route($seg); break; // файл автозагрузки и фото для Авито
     case 'robots.txt': require APP_DIR . '/lib/seo_files.php'; robots_txt(); break;
     case 'sitemap.xml': require APP_DIR . '/lib/seo_files.php'; sitemap_xml(); break;
     case 'site.webmanifest': require APP_DIR . '/lib/seo_files.php'; webmanifest(); break;
@@ -86,6 +87,7 @@ try {
         require_once APP_DIR . '/lib/marketplace.php';
         $mc = mp_api_settings(); $ml = setting_raw('mp_api_last');
         if ($mc['auto'] === '1' && (!$ml || strtotime($ml['at']) < time() - 20 * 3600)) { $r = mp_sync(false, 'Автоподгрузка'); echo "\nmarketplaces: " . count($r['changed']) . ' updated' . ($r['errors'] ? ', errors: ' . implode('; ', $r['errors']) : ''); }
+        echo "\n" . avito_cron(); // Авито: файл, фото, статусы, запуск загрузки
       }
       else not_found();
       break;

@@ -7,8 +7,8 @@ ver=$(grep -oP "APP_VERSION', '\K[^']+" site/app/lib/bootstrap.php)
 out="dist/avto-m-site-${ver}-$(date +%Y%m%d).zip"
 mkdir -p dist
 rm -f "$out"
-# стили: основные + тёмная тема собираются в style.css / admin-style.css
-python3 tools/theme-dark.py >/dev/null
+# стили: в архив идут style.css / admin-style.css как есть. С версии 2.7.62 в них есть правки, которых нет
+# в site.css / admin.css, поэтому tools/theme-dark.py их перезапишет — не запускайте его перед сборкой
 php -l site/index.php >/dev/null
 for f in $(find site -name '*.php'); do php -l "$f" >/dev/null || { echo "Ошибка синтаксиса: $f"; exit 1; }; done
 # код первого входа в /admin: кладём в архив (app/data/setup-code.txt) и рядом с архивом — для владельца

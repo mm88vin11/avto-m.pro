@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 22;
+const DB_SCHEMA_VERSION = 23;
 
 function db() {
   static $pdo = null;
@@ -249,6 +249,19 @@ SQL);
       $selected=array_values(array_unique(array_merge(['_sku','_brand','_category','_fit'],$selected,['_kit'])));
       $update->execute([json_encode($selected),$row['key']]);
     }
+  }
+  if ($from < 23) {
+    // v23: Авито — строка модуля на каждый товар (постоянный Id объявления, отметки, скидка, статус), запуски и журнал
+    $pdo->exec("CREATE TABLE IF NOT EXISTS avito_items (
+        product_id INTEGER PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE,
+        excluded INTEGER NOT NULL DEFAULT 0, test INTEGER NOT NULL DEFAULT 0,
+        discount REAL, price_fixed INTEGER, title TEXT,
+        in_feed INTEGER NOT NULL DEFAULT 0, feed_hash TEXT, feed_price INTEGER, feed_at TEXT, removed_at TEXT,
+        avito_id INTEGER, avito_url TEXT, avito_status TEXT, section TEXT, section_title TEXT, messages TEXT, status_at TEXT,
+        created_at TEXT);
+      CREATE INDEX IF NOT EXISTS avito_items_feed ON avito_items (in_feed);
+      CREATE TABLE IF NOT EXISTS avito_runs (id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, ads INTEGER NOT NULL DEFAULT 0, result TEXT, error TEXT);
+      CREATE TABLE IF NOT EXISTS avito_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'info', text TEXT NOT NULL);");
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

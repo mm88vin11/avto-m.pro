@@ -759,6 +759,13 @@ if (a_require_post()) {
     redirect('/admin/products/' . $nid);
   }
 
+  // «Не выгружать на Авито» — настройка модуля Авито, действует сразу, без черновика
+  if ($id && isset($_POST['avito_field']) && in_array($act, ['save', 'publish', 'unpublish'], true)) {
+    $ex = !empty($_POST['avito_excluded']) ? 1 : 0;
+    avito_items([$id]);
+    if ((int)q_val('SELECT excluded FROM avito_items WHERE product_id=?', [$id]) !== $ex) { q('UPDATE avito_items SET excluded=? WHERE product_id=?', [$ex, $id]); avito_touch(); }
+  }
+
   // данные формы → массив черновика
   $P = $_POST;
   $d = [];
@@ -897,6 +904,11 @@ a_head($title, '/products');
           <?php endforeach; ?>
         </fieldset>
         <p class="a-hint">Площадки — кнопки, их названия, цвета и логотипы — в разделе <a href="/admin/products/mp#stores">«Товары» → «Маркетплейсы»</a>: там же можно добавить свою площадку или выключить ненужную.</p>
+        <?php if ($id): $avIt = q_one('SELECT excluded, avito_url, avito_status FROM avito_items WHERE product_id=?', [$id]); ?>
+        <input type="hidden" name="avito_field" value="1">
+        <?= a_check('avito_excluded', 'Не выгружать на Авито', !empty($avIt['excluded']), 'Действует сразу после сохранения, без публикации. Цена, скидка и статус объявления — в разделе «Авито».') ?>
+        <p class="a-hint"><a href="/admin/avito?q=<?= h(rawurlencode((string)$row['sku'])) ?>">Открыть товар в разделе «Авито»</a><?php if (!empty($avIt['avito_url'])): ?> · <a href="<?= h($avIt['avito_url']) ?>" target="_blank" rel="noopener">объявление на Авито</a><?php endif; ?></p>
+        <?php endif; ?>
         <?= a_check('delivery', 'Показывать «Доставка по России»', !isset($data['delivery']) || !empty($data['delivery']), 'Строка в карточке со ссылкой на страницу «Доставка и оплата». Выключите, если этот товар не отправляем.') ?>
         <div class="a-row3">
           <?= a_field('stock', 'Наличие', $data['stock'], ['type' => 'select', 'options' => ['request' => 'По запросу', 'in' => 'В наличии', 'order' => 'Под заказ']]) ?>
