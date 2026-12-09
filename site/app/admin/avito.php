@@ -281,7 +281,7 @@ if ($sub === 'settings') {
     $patch['availability'] = $pick('availability', ['auto', 'В наличии', 'Под заказ'], 'auto');
     $patch['no_wb'] = $pick('no_wb', ['skip', 'site'], 'skip');
     $patch['rounding'] = (int)$pick('rounding', ['1', '10', '50', '100'], '1');
-    $patch['listing_fee'] = $pick('listing_fee', ['', 'Package', 'PackageSingle', 'Single'], '');
+    $patch['listing_fee'] = $pick('listing_fee', ['', 'Package', 'PackageBBL', 'BBL'], '');
     $patch['title_mode'] = $pick('title_mode', ['name', 'name_sku', 'brand_name'], 'name');
     $patch['nds'] = $pick('nds', ['attr', '', 'Без НДС', '0', '5', '7', '10', '22'], 'attr');
     $oem = (string)($in['oem_source'] ?? 'auto');
@@ -409,7 +409,7 @@ if ($sub === 'settings') {
         <?= a_field('condition', 'Состояние товара', $s['condition'], ['type' => 'select', 'options' => ['Новое' => 'Новое', 'Б/у' => 'Б/у'], 'attrs' => $dis]) ?>
         <?= a_field('ad_type', 'Вид объявления', $s['ad_type'], ['type' => 'select', 'options' => ['Товар приобретен на продажу' => 'Товар куплен для продажи', 'Товар от производителя' => 'Товар от производителя'], 'attrs' => $dis]) ?>
         <?= a_field('availability', 'Доступность', $s['availability'], ['type' => 'select', 'options' => ['auto' => 'По наличию в карточке', 'В наличии' => 'Всегда «В наличии»', 'Под заказ' => 'Всегда «Под заказ»'], 'attrs' => $dis]) ?>
-        <?= a_field('listing_fee', 'Оплата размещения', $s['listing_fee'], ['type' => 'select', 'options' => ['' => 'Как настроено в кабинете Авито', 'Package' => 'Из пакета размещений тарифа', 'PackageSingle' => 'Из пакета, а если закончится — разово', 'Single' => 'Разовое размещение'], 'hint' => 'Если не уверены — оставьте «Как настроено в кабинете Авито».', 'attrs' => $dis]) ?>
+        <?= a_field('listing_fee', 'Оплата размещения', $s['listing_fee'], ['type' => 'select', 'options' => ['' => 'Как настроено в кабинете Авито', 'Package' => 'Только из пакета размещений', 'PackageBBL' => 'Из пакета, а если закончится — разово с кошелька', 'BBL' => 'Только разово с кошелька, на 30 дней'], 'hint' => 'Если не уверены — оставьте «Как настроено в кабинете Авито».', 'attrs' => $dis]) ?>
       </div>
     </section>
 
@@ -457,7 +457,7 @@ if ($sub === 'settings') {
         <div class="av-checks av-checks-grid"><?php foreach (avito_delivery_options() as $o): ?><label class="av-chk"><input type="checkbox" name="delivery[]" value="<?= h($o) ?>"<?= in_array($o, $s['delivery'], true) ? ' checked' : '' ?>> <?= h(str_replace('партнер', 'партнёр', $o)) ?></label><?php endforeach; ?></div>
         <p class="a-hint">Ничего не отмечено — поле не передаётся, действуют настройки доставки в кабинете Авито.</p>
       </fieldset>
-      <?= a_check('dims', 'Передавать вес и габариты упаковки', $s['dims'], 'Нужны Авито Доставке. Вес — в килограммах, размеры — в сантиметрах.') ?>
+      <?= a_check('dims', 'Передавать вес и габариты упаковки', $s['dims'], 'Нужны Авито Доставке. Вес — в килограммах, размеры — в сантиметрах (Авито принимает целые, дробные округляются вверх).') ?>
       <div class="a-grid2">
         <?= a_field('dim_weight', 'Вес, кг — из характеристики', $s['dim_weight'], ['type' => 'select', 'options' => $dimOpts, 'attrs' => $dis]) ?>
         <?= a_field('dim_length', 'Длина, см', $s['dim_length'], ['type' => 'select', 'options' => $dimOpts, 'attrs' => $dis]) ?>
@@ -552,7 +552,7 @@ if ($sub === 'categories') {
       <ul class="av-cats">
         <?php foreach ($cats as $id => $c): $r = $rules[$id]; $n = $cnt[$id] ?? 0; $on = !$r['off'] && $r['leaf']; ?>
         <li class="av-cat<?= $n ? '' : ' is-empty' ?><?= $on ? '' : ' is-off' ?>" data-avito-cat data-name="<?= h(mb_strtolower($c['name'])) ?>" data-n="<?= $n ?>"<?= $n ? '' : ' hidden' ?>>
-          <div class="av-cat-name"><b><?= h($c['name']) ?></b><small><?= av_n($n, 'товар', 'товара', 'товаров') ?><?= !$c['published'] ? ' · скрыта на сайте' : '' ?></small></div>
+          <div class="av-cat-name"><b><?= h($c['name']) ?></b><small><?= av_n($n, 'товар', 'товара', 'товаров') ?><?= !$c['published'] ? ' · скрыта на сайте' : '' ?></small><?php if (!$r['leaf'] && ($note = avito_cat_note($c['name']))): ?><small class="av-cat-note"><?= h($note) ?></small><?php endif; ?></div>
           <label class="av-cat-f"><span class="av-cat-l">Раздел Авито</span><select name="cat[<?= $id ?>][leaf]" data-avito-leaf>
             <option value="">— не выбран —</option>
             <?php foreach ($leafOpts as $slug => $l): ?><option value="<?= h($slug) ?>"<?= $r['leaf'] === $slug ? ' selected' : '' ?>><?= h($l['name']) ?></option><?php endforeach; ?>
@@ -719,7 +719,7 @@ a_head('Авито', '/avito');
     ['active', 'Опубликовано', $counts['active'], $sync && empty($sync['error']) ? 'на ' . av_when($sync['at']) : 'статусы ещё не получали'],
     ['review', 'Ждут Авито', $counts['review'] + $counts['wait'], 'в очереди или на проверке'],
     ['rejected', 'Отклонено', $counts['rejected'], 'причина в строке'],
-    ['problem', 'Не готово', $counts['problem'], 'нет цены WB, бренда или раздела'],
+    ['problem', 'Не готово', $counts['problem'], 'нет цены WB, бренда или страны'],
   ] as [$k, $t, $n, $sub2]): ?>
   <a class="a-stat<?= $f['st'] === $k ? ' is-hot' : '' ?>" href="<?= h($href(['st' => $f['st'] === $k ? null : $k, 'page' => null])) ?>"<?= $f['st'] === $k ? ' aria-current="true"' : '' ?>><small><?= h($t) ?></small><b><?= $n ?></b><span><?= h($sub2) ?></span></a>
   <?php endforeach; ?>

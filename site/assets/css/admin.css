@@ -745,3 +745,4 @@ ul.tg-how { padding-left: 20px; }
 .tg .a-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .tg .a-btns form { margin: 0; }
 @media (max-width: 600px) { .tg-steps > li { padding: 14px; } .tg-form .a-btn, .tg-pick .a-btn, .tg .a-btns .a-btn { width: 100%; justify-content: center; } .tg .a-btns form { flex: 1 1 100%; } }
+.av-cat-name small.av-cat-note { margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--warn-s); color: var(--ink); line-height: 1.35; }

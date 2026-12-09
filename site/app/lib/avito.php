@@ -170,6 +170,13 @@ function avito_cat_guess(string $name): array {
   foreach ($rules as [$re, $leaf, $choose]) if (preg_match($re, $n)) return ['leaf' => $leaf, 'choose' => $choose, 'guess' => true];
   return ['leaf' => null, 'choose' => [], 'guess' => true];
 }
+/** Почему категорию нельзя выгрузить автоматически (пусто — можно). Щётки на Авито — отдельный раздел «Аксессуары»
+ *  с обязательными полями (место установки, тип крепления из списка Авито, длина каждой щётки); в карточках этого нет */
+function avito_cat_note(string $name): string {
+  if (preg_match('~щетк|щётк|стеклоочист~u', mb_strtolower($name)))
+    return 'На Авито щётки — отдельный раздел со своими полями: стекло, тип крепления, длина щёток. В карточках их нет — разместите щётки в кабинете Авито вручную';
+  return '';
+}
 /** Правило категории: раздел Авито, значения обязательных полей, «не выгружать», скидка категории */
 function avito_cat_rules(): array {
   if (isset($GLOBALS['avito_memo']['rules'])) return $GLOBALS['avito_memo']['rules'];
@@ -425,23 +432,28 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
   if ($s['contact_method'] !== '') $ad['ContactMethod'] = $s['contact_method'];
   if ($brand !== '') $ad['Brand'] = $brand;
   if ($oem !== '') $ad['OEM'] = $oem;
+  elseif ($s['condition'] === 'Новое') $problems[] = 'Нет номера детали OEM — для новых запчастей Авито его требует. Проверьте «Номер детали OEM» в «Авито» → «Настройки» → «Поля карточки»';
   $avail = $s['availability'];
   if ($avail === 'auto') $avail = ($p['stock'] ?? '') === 'in' ? 'В наличии' : 'Под заказ';
   if (in_array($avail, ['В наличии', 'Под заказ'], true)) $ad['Availability'] = $avail;
   $country = avito_country((string)(($s['country_attr'] !== '' ? avito_attr_code($p, $s['country_attr']) : avito_attr($p, ['Страна производства', 'Страна-изготовитель', 'Страна происхождения'])) ?? ''));
   if ($country === '' && $s['country'] !== '') $country = $s['country'];
   if ($country !== '') $ad['CountryExpedition'] = $country;
+  else $problems[] = 'Не указана страна происхождения — Авито требует её с 01.12.2026. Укажите страну в карточке товара или в «Авито» → «Настройки» → «Поля карточки»';
   $nds = $s['nds'] === 'attr' ? (string)(avito_attr($p, ['Ставка НДС']) ?? '') : (string)$s['nds'];
   if ($nds !== '') { $n = preg_match('~без~iu', $nds) ? 'Без НДС' : preg_replace('~\D~', '', $nds); if (in_array($n, ['Без НДС', '0', '5', '7', '10', '22'], true)) $ad['NDS'] = $n; }
-  if ($s['delivery']) {
-    $ad['Delivery'] = array_values($s['delivery']);
-    $dims = $s['dims'] ? ['WeightForDelivery' => $s['dim_weight'], 'LengthForDelivery' => $s['dim_length'], 'HeightForDelivery' => $s['dim_height'], 'WidthForDelivery' => $s['dim_width']] : [];
-    foreach ($dims as $tag => $code) if ($code !== '' && isset($p['attrs'][$code]) && (float)str_replace(',', '.', (string)$p['attrs'][$code]) > 0) $ad[$tag] = rtrim(rtrim(number_format((float)str_replace(',', '.', (string)$p['attrs'][$code]), 3, '.', ''), '0'), '.');
+  if ($s['delivery']) $ad['Delivery'] = array_values($s['delivery']);
+  // вес (кг, дробный) и размеры упаковки (см, Авито принимает только целые — округляем вверх)
+  $dims = $s['dims'] ? ['WeightForDelivery' => $s['dim_weight'], 'LengthForDelivery' => $s['dim_length'], 'HeightForDelivery' => $s['dim_height'], 'WidthForDelivery' => $s['dim_width']] : [];
+  foreach ($dims as $tag => $code) {
+    $v = $code !== '' && isset($p['attrs'][$code]) ? (float)str_replace(',', '.', (string)$p['attrs'][$code]) : 0;
+    if ($v <= 0) continue;
+    $ad[$tag] = $tag === 'WeightForDelivery' ? rtrim(rtrim(number_format($v, 3, '.', ''), '0'), '.') : (string)(int)ceil($v - 1e-9);
   }
   $images = [];
   foreach (array_slice($p['photos'], 0, AVITO_PHOTOS_MAX) as $ph) $images[] = avito_photo_url($ph);
   if ($images) $ad['Images'] = $images;
-  if ($s['listing_fee'] !== '') $ad['ListingFee'] = $s['listing_fee'];
+  if (in_array($s['listing_fee'], ['Package', 'PackageBBL', 'BBL'], true)) $ad['ListingFee'] = $s['listing_fee'];
   $cars = $s['cars'] ? avito_cars($p, (bool)$s['compat_all']) : [];
   if ($cars) $ad['CompatibleCars'] = $cars;
   return ['ad' => $ad, 'problems' => $problems, 'warnings' => $warnings];
@@ -454,7 +466,11 @@ function avito_scope_reason(array $p, array $item, array $rules, array $s): stri
   if (!(int)$p['published']) return 'Скрыт на сайте';
   if ((int)$item['excluded']) return 'Отмечен «Не выгружать на Авито»';
   $cat = $rules[(int)$p['category_id']] ?? null;
-  if ($cat && $cat['off']) return 'Категория не выгружается';
+  if ($cat && ($cat['off'] || !$cat['leaf'])) {
+    $name = (string)(categories_all(false)[(int)$p['category_id']]['name'] ?? '');
+    if (!$cat['leaf']) return avito_cat_note($name) ?: 'Для категории не выбран раздел Авито — выберите его в «Авито» → «Категории»';
+    return 'Категория выключена в «Авито» → «Категории»';
+  }
   if ($s['only_in_stock'] && ($p['stock'] ?? '') !== 'in') return 'Нет в наличии (в настройках — только товары в наличии)';
   if ($s['mode'] === 'test' && !(int)$item['test']) return 'Не в пробной партии';
   return '';
@@ -771,7 +787,7 @@ function avito_status(array $row): array {
   $st = (string)($it['avito_status'] ?? '');
   if (!$row['in_feed']) {
     if ((int)$it['avito_id'] && !in_array($st, ['removed', 'archived', 'old'], true) && $it['removed_at']) return ['k' => 'off', 'label' => 'Снимается', 'pill' => 'warn', 'why' => $row['reason'] ?: implode('; ', $row['problems'])];
-    if ((int)$it['avito_id'] || $it['removed_at']) return ['k' => 'off', 'label' => 'Снято', 'pill' => 'gray', 'why' => $row['reason'] ?: implode('; ', $row['problems'])];
+    if ((int)$it['avito_id'] || ($it['removed_at'] && $st !== '')) return ['k' => 'off', 'label' => 'Снято', 'pill' => 'gray', 'why' => $row['reason'] ?: implode('; ', $row['problems'])];
     if ($row['problems'] && $row['reason'] === '') return ['k' => 'problem', 'label' => 'Не готово', 'pill' => 'err', 'why' => implode('; ', $row['problems'])];
     return ['k' => 'out', 'label' => 'Не выгружается', 'pill' => 'gray', 'why' => $row['reason']];
   }

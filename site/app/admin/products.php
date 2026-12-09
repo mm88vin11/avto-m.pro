@@ -449,8 +449,8 @@ if ($sub === '') {
     <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($qs) ?>" placeholder="Артикул или название"></label>
     <select name="cat" data-category-filter aria-label="Категория"><option value="">Все категории</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $fc == $c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
     <select name="brand" aria-label="Бренд"><option value="">Все бренды</option><option value="-1"<?= $brand===-1?' selected':'' ?>>Без бренда</option><?php foreach(names_alpha(brands_all(false)) as $br): ?><option value="<?= (int)$br['id'] ?>"<?= $brand==$br['id']?' selected':'' ?>><?= h($br['name']) ?></option><?php endforeach; ?></select>
-    <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус'] + names_alpha(['pub' => 'На сайте', 'draft' => 'Требуют публикации', 'attention' => 'Обратить внимание', 'import_new' => 'Добавлены с площадок', 'import_updated' => 'Обновлены импортом', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы']) as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
-    <select name="src" aria-label="Фильтр по источнику цены"><option value="">Все источники цен</option><?php foreach (names_alpha(mp_price_sources()) as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$src?' selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select>
+    <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус', 'pub' => 'На сайте', 'draft' => 'Требуют публикации', 'attention' => 'Обратить внимание', 'import_new' => 'Добавлены с площадок', 'import_updated' => 'Обновлены импортом', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы'] as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
+    <select name="src" aria-label="Фильтр по источнику цены"><option value="">Все источники цен</option><?php foreach (mp_price_sources() as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$src?' selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select>
     <label class="a-product-sort"><span>Порядок</span><select name="sort">
       <?php foreach ($sorts as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$sort ? ' selected' : '' ?>><?= h($label) ?></option><?php endforeach; ?>
     </select></label>
@@ -469,7 +469,7 @@ if ($sub === '') {
       <button class="a-btn a-btn-tone a-tone-mint" name="discount_selected" value="1">Скидка выбранным</button>
       <button class="a-btn a-btn-tone a-tone-violet" name="discount_all" value="1" data-confirm="Заменить скидку во всём каталоге?">Скидка на весь каталог</button>
 
-      <label class="bulk-source">Источник цены<select name="bulk_price_source"><option value="">Выберите источник</option><?php foreach (names_alpha(mp_price_sources()) as $key=>$label): ?><option value="<?= h($key) ?>"><?= h($label) ?></option><?php endforeach; ?></select></label>
+      <label class="bulk-source">Источник цены<select name="bulk_price_source"><option value="">Выберите источник</option><?php foreach (mp_price_sources() as $key=>$label): ?><option value="<?= h($key) ?>"><?= h($label) ?></option><?php endforeach; ?></select></label>
       <button class="a-btn a-btn-tone a-tone-mint" name="bulk_source" value="1" formnovalidate>Источник выбранным</button>
       <label class="bulk-category">Перенести в<select name="bulk_category_id"><option value="">Выберите категорию</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"><?= h($c['name']) ?></option><?php endforeach; ?></select></label>
       <?php endif; ?>

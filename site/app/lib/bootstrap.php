@@ -9,7 +9,7 @@ if (defined('AVTOM_BOOTED')) return;
 define('AVTOM_BOOTED', 1);
 define('APP_DIR', dirname(__DIR__));
 define('WEB_DIR', dirname(APP_DIR));
-define('APP_VERSION', '2.8.1');
+define('APP_VERSION', '2.8.2');
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
