@@ -33,16 +33,25 @@ function avito_defaults(): array {
     'condition' => 'Новое', 'ad_type' => 'Товар приобретен на продажу', 'availability' => 'auto',
     'delivery' => [], 'country' => '', 'discount' => 0, 'rounding' => 1, 'no_wb' => 'skip',
     'compat_all' => false, 'site_link' => true, 'report_email' => '', 'feed_key' => '', 'brand_map' => [],
+    // название и описание
+    'title_mode' => 'name', 'desc_intro' => '', 'desc_footer' => '',
+    'desc_sku' => true, 'desc_brand' => true, 'desc_oem' => true, 'desc_cars' => true,
+    // поля карточки → поля Авито
+    'oem_source' => 'auto', 'country_attr' => '', 'nds' => 'attr', 'cars' => true,
+    'dims' => true, 'dim_weight' => 'package-weight', 'dim_length' => 'package-length', 'dim_width' => 'package-width', 'dim_height' => 'package-height',
+    // отбор и размещение
+    'only_in_stock' => false, 'min_price' => 0, 'listing_fee' => '',
   ];
 }
 
 function avito_settings(): array {
+  if (isset($GLOBALS['avito_memo']['s'])) return $GLOBALS['avito_memo']['s'];
   $s = array_replace(avito_defaults(), (array)(setting_raw('avito') ?: []));
   if ($s['feed_key'] === '') { $s['feed_key'] = bin2hex(random_bytes(12)); setting_save('avito', $s); }
   if ($s['address'] === '') $s['address'] = (string)site('address');
   if ($s['phone'] === '') $s['phone'] = (string)site('phone');
   if ($s['report_email'] === '') $s['report_email'] = (string)site('email');
-  return $s;
+  return $GLOBALS['avito_memo']['s'] = $s;
 }
 function avito_settings_save(array $patch): void {
   $raw = array_replace(avito_defaults(), (array)(setting_raw('avito') ?: []), $patch);
@@ -238,7 +247,15 @@ function avito_discount_value($v): ?float {
 /* ================= объявление ================= */
 
 function avito_title(array $p, array $item): string {
-  $t = trim(preg_replace('~\s+~u', ' ', (string)($item['title'] ?: $p['name'])));
+  $t = (string)($item['title'] ?? '');
+  if ($t === '') {
+    $t = (string)$p['name'];
+    $mode = avito_settings()['title_mode'];
+    $brand = (string)(product_brand($p)['name'] ?? '');
+    if ($mode === 'name_sku' && mb_stripos($t, (string)$p['sku']) === false) $t .= ' ' . $p['sku'];
+    elseif ($mode === 'brand_name' && $brand !== '' && mb_stripos($t, $brand) === false) $t = $brand . ' ' . $t;
+  }
+  $t = trim(preg_replace('~\s+~u', ' ', $t));
   $t = preg_replace('~\b(продам|продаю)\b~iu', '', $t);
   if (mb_strlen($t) <= AVITO_TITLE_MAX) return trim($t);
   $cut = mb_substr($t, 0, AVITO_TITLE_MAX + 1);
@@ -255,9 +272,21 @@ function avito_attr(array $p, array $names) {
   return null;
 }
 
+function avito_attr_code(array $p, string $code) {
+  $v = $p['attrs'][$code] ?? null;
+  return $v === null || trim((string)$v) === '' ? null : $v;
+}
 /** Номер детали для поля OEM: номер производителя из карточки, иначе артикул. Цифры, латиница, дефис, до 50 знаков */
 function avito_oem(array $p): string {
-  $cands = [$p['oem'] ?? '', avito_attr($p, ['ОЕМ номер', 'OEM-номер', 'OEM номер', 'Номер OEM']), avito_attr($p, ['Партномер (артикул производителя)', 'Артикул производителя']), $p['sku']];
+  $src = avito_settings()['oem_source'];
+  $auto = [$p['oem'] ?? '', avito_attr($p, ['ОЕМ номер', 'OEM-номер', 'OEM номер', 'Номер OEM']), avito_attr($p, ['Партномер (артикул производителя)', 'Артикул производителя']), $p['sku']];
+  $cands = match (true) {
+    $src === 'none' => [],
+    $src === 'oem' => [$p['oem'] ?? '', avito_attr($p, ['ОЕМ номер', 'OEM-номер', 'OEM номер', 'Номер OEM'])],
+    $src === 'sku' => [$p['sku']],
+    str_starts_with($src, 'attr:') => [avito_attr_code($p, substr($src, 5))],
+    default => $auto,
+  };
   foreach ($cands as $c) {
     foreach (list_split((string)$c) as $one) {
       $v = strtoupper(preg_replace('~[^A-Za-z0-9-]+~', '', str_replace([' ', '.', '/'], '-', $one)));
@@ -275,13 +304,17 @@ function avito_description(array $p, string $brand, string $oem): string {
   $d = preg_replace('~[ \t\x{00A0}]+~u', ' ', $d);
   $d = trim(preg_replace("~\n{3,}~", "\n\n", str_replace("\r", '', $d)));
   if ($d === '') $d = $p['name'];
+  $s = avito_settings();
   $tail = [];
-  if (mb_stripos($d, $p['sku']) === false) $tail[] = 'Артикул: ' . $p['sku'];
-  if ($brand !== '' && mb_stripos($d, $brand) === false) $tail[] = 'Производитель: ' . $brand;
-  if ($oem !== '' && $oem !== strtoupper($p['sku']) && mb_stripos($d, $oem) === false) $tail[] = 'Номер детали: ' . $oem;
-  $cars = compat_makes($p);
+  if ($s['desc_sku'] && mb_stripos($d, $p['sku']) === false) $tail[] = 'Артикул: ' . $p['sku'];
+  if ($s['desc_brand'] && $brand !== '' && mb_stripos($d, $brand) === false) $tail[] = 'Производитель: ' . $brand;
+  if ($s['desc_oem'] && $oem !== '' && $oem !== strtoupper($p['sku']) && mb_stripos($d, $oem) === false) $tail[] = 'Номер детали: ' . $oem;
+  $cars = $s['desc_cars'] ? compat_makes($p) : [];
   if ($cars && !preg_match('~подходит~iu', $d)) $tail[] = 'Подходит для: ' . implode(', ', array_slice($cars, 0, 12));
   if ($tail) $d .= "\n\n" . implode("\n", $tail);
+  $clean = fn($t) => trim(preg_replace('~https?://\S+|www\.\S+~iu', '', str_replace("\r", '', (string)$t)));
+  if ($clean($s['desc_intro']) !== '') $d = $clean($s['desc_intro']) . "\n\n" . $d;
+  if ($clean($s['desc_footer']) !== '') $d .= "\n\n" . $clean($s['desc_footer']);
   if (mb_strlen($d) > AVITO_DESC_MAX) $d = rtrim(mb_substr($d, 0, AVITO_DESC_MAX - 1)) . '…';
   return $d;
 }
@@ -395,20 +428,21 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
   $avail = $s['availability'];
   if ($avail === 'auto') $avail = ($p['stock'] ?? '') === 'in' ? 'В наличии' : 'Под заказ';
   if (in_array($avail, ['В наличии', 'Под заказ'], true)) $ad['Availability'] = $avail;
-  $country = avito_country((string)(avito_attr($p, ['Страна производства', 'Страна-изготовитель', 'Страна происхождения']) ?? ''));
+  $country = avito_country((string)(($s['country_attr'] !== '' ? avito_attr_code($p, $s['country_attr']) : avito_attr($p, ['Страна производства', 'Страна-изготовитель', 'Страна происхождения'])) ?? ''));
   if ($country === '' && $s['country'] !== '') $country = $s['country'];
   if ($country !== '') $ad['CountryExpedition'] = $country;
-  $nds = (string)(avito_attr($p, ['Ставка НДС']) ?? '');
+  $nds = $s['nds'] === 'attr' ? (string)(avito_attr($p, ['Ставка НДС']) ?? '') : (string)$s['nds'];
   if ($nds !== '') { $n = preg_match('~без~iu', $nds) ? 'Без НДС' : preg_replace('~\D~', '', $nds); if (in_array($n, ['Без НДС', '0', '5', '7', '10', '22'], true)) $ad['NDS'] = $n; }
   if ($s['delivery']) {
     $ad['Delivery'] = array_values($s['delivery']);
-    $dims = ['WeightForDelivery' => 'package-weight', 'LengthForDelivery' => 'package-length', 'HeightForDelivery' => 'package-height', 'WidthForDelivery' => 'package-width'];
-    foreach ($dims as $tag => $code) if (isset($p['attrs'][$code]) && (float)$p['attrs'][$code] > 0) $ad[$tag] = rtrim(rtrim(number_format((float)$p['attrs'][$code], 3, '.', ''), '0'), '.');
+    $dims = $s['dims'] ? ['WeightForDelivery' => $s['dim_weight'], 'LengthForDelivery' => $s['dim_length'], 'HeightForDelivery' => $s['dim_height'], 'WidthForDelivery' => $s['dim_width']] : [];
+    foreach ($dims as $tag => $code) if ($code !== '' && isset($p['attrs'][$code]) && (float)str_replace(',', '.', (string)$p['attrs'][$code]) > 0) $ad[$tag] = rtrim(rtrim(number_format((float)str_replace(',', '.', (string)$p['attrs'][$code]), 3, '.', ''), '0'), '.');
   }
   $images = [];
   foreach (array_slice($p['photos'], 0, AVITO_PHOTOS_MAX) as $ph) $images[] = avito_photo_url($ph);
   if ($images) $ad['Images'] = $images;
-  $cars = avito_cars($p, (bool)$s['compat_all']);
+  if ($s['listing_fee'] !== '') $ad['ListingFee'] = $s['listing_fee'];
+  $cars = $s['cars'] ? avito_cars($p, (bool)$s['compat_all']) : [];
   if ($cars) $ad['CompatibleCars'] = $cars;
   return ['ad' => $ad, 'problems' => $problems, 'warnings' => $warnings];
 }
@@ -421,6 +455,7 @@ function avito_scope_reason(array $p, array $item, array $rules, array $s): stri
   if ((int)$item['excluded']) return 'Отмечен «Не выгружать на Авито»';
   $cat = $rules[(int)$p['category_id']] ?? null;
   if ($cat && $cat['off']) return 'Категория не выгружается';
+  if ($s['only_in_stock'] && ($p['stock'] ?? '') !== 'in') return 'Нет в наличии (в настройках — только товары в наличии)';
   if ($s['mode'] === 'test' && !(int)$item['test']) return 'Не в пробной партии';
   return '';
 }
@@ -429,10 +464,13 @@ function avito_scope_reason(array $p, array $item, array $rules, array $s): stri
  * Полный расчёт по каталогу: для каждого товара — строка модуля, цена, объявление, причина исключения.
  * Используется списком в админке, проверкой и сборкой файла.
  */
-function avito_catalog(): array {
-  if (isset($GLOBALS['avito_memo']['catalog'])) return $GLOBALS['avito_memo']['catalog'];
+/** Все товары с расчётом для Авито; $only — только эти товары (строка списка, предпросмотр), без запоминания */
+function avito_catalog(?array $only = null): array {
+  if ($only === null && isset($GLOBALS['avito_memo']['catalog'])) return $GLOBALS['avito_memo']['catalog'];
+  if ($only !== null && isset($GLOBALS['avito_memo']['catalog'])) return array_intersect_key($GLOBALS['avito_memo']['catalog'], array_flip($only));
   $s = avito_settings();
   $products = products_all(true);
+  if ($only !== null) $products = array_intersect_key($products, array_flip(array_map('intval', $only)));
   @ini_set('memory_limit', '512M'); // 3000+ карточек с характеристиками и фото
   $published = array_flip(array_map('intval', array_column(q_all('SELECT id FROM products WHERE published = 1 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.id=products.category_id AND c.published=0)'), 'id')));
   $items = avito_items(array_keys($products));
@@ -446,10 +484,12 @@ function avito_catalog(): array {
     $item = $items[$id];
     $price = avito_price($p, $item, $rules[(int)$p['category_id']] ?? null, $s, $snap, $manual[$id] ?? []);
     $reason = avito_scope_reason($p, $item, $rules, $s);
+    if ($reason === '' && (int)$s['min_price'] > 0 && $price['price'] !== null && $price['price'] < (int)$s['min_price']) $reason = 'Цена ниже минимальной для Авито (' . (int)$s['min_price'] . ' ₽)';
     $built = avito_build_ad($p, $item, $s, $rules, $leaves, $price);
     $out[$id] = ['p' => $p, 'item' => $item, 'price' => $price, 'reason' => $reason, 'ad' => $built['ad'], 'problems' => $built['problems'], 'warnings' => $built['warnings'],
       'in_feed' => $reason === '' && !$built['problems']];
   }
+  if ($only !== null) return $out;
   return $GLOBALS['avito_memo']['catalog'] = $out;
 }
 /** Сброс расчёта после правок (настройки, скидки, отметки) — следующий вызов посчитает заново */

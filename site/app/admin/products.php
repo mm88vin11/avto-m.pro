@@ -385,7 +385,7 @@ if ($sub === '') {
     $draft AS draft_at, import_stamp.value AS import_stamp, $newImport AS imported_new, ($mpHistory) AS imported_at";
   $rows = q_all("SELECT $columns $extras
     $productFrom LEFT JOIN settings stock ON stock.key='row_stock.'||p.id $where ORDER BY $order LIMIT $limit OFFSET $offset",$params);
-  $cats = categories_all(false);
+  $cats = names_alpha(categories_all(false)); // в фильтрах и списках — по алфавиту
   $plinks = array_column($rows,null,'id');
   product_links_load($plinks);
   $editorProducts=$indexOnly ? [] : ($editorBatch || $fragment || $page>1 ? $rows : array_slice($rows,0,5));
@@ -448,9 +448,9 @@ if ($sub === '') {
     <?php if ($assign): ?><input type="hidden" name="assign" value="<?= $assign ?>"><?php endif; ?>
     <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($qs) ?>" placeholder="Артикул или название"></label>
     <select name="cat" data-category-filter aria-label="Категория"><option value="">Все категории</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $fc == $c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
-    <select name="brand" aria-label="Бренд"><option value="">Все бренды</option><option value="-1"<?= $brand===-1?' selected':'' ?>>Без бренда</option><?php foreach(brands_all(false) as $br): ?><option value="<?= (int)$br['id'] ?>"<?= $brand==$br['id']?' selected':'' ?>><?= h($br['name']) ?></option><?php endforeach; ?></select>
-    <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус', 'pub' => 'На сайте', 'draft' => 'Требуют публикации', 'attention' => 'Обратить внимание', 'import_new' => 'Добавлены с площадок', 'import_updated' => 'Обновлены импортом', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы'] as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
-    <select name="src" aria-label="Фильтр по источнику цены"><option value="">Все источники цен</option><?php foreach (mp_price_sources() as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$src?' selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select>
+    <select name="brand" aria-label="Бренд"><option value="">Все бренды</option><option value="-1"<?= $brand===-1?' selected':'' ?>>Без бренда</option><?php foreach(names_alpha(brands_all(false)) as $br): ?><option value="<?= (int)$br['id'] ?>"<?= $brand==$br['id']?' selected':'' ?>><?= h($br['name']) ?></option><?php endforeach; ?></select>
+    <select name="st" aria-label="Статус"><?php foreach (['' => 'Любой статус'] + names_alpha(['pub' => 'На сайте', 'draft' => 'Требуют публикации', 'attention' => 'Обратить внимание', 'import_new' => 'Добавлены с площадок', 'import_updated' => 'Обновлены импортом', 'hidden' => 'Скрытые', 'nolinks' => 'Без ссылок на маркетплейсы']) as $k => $v): ?><option value="<?= $k ?>"<?= $fs === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
+    <select name="src" aria-label="Фильтр по источнику цены"><option value="">Все источники цен</option><?php foreach (names_alpha(mp_price_sources()) as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$src?' selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select>
     <label class="a-product-sort"><span>Порядок</span><select name="sort">
       <?php foreach ($sorts as $key=>$label): ?><option value="<?= h($key) ?>"<?= $key===$sort ? ' selected' : '' ?>><?= h($label) ?></option><?php endforeach; ?>
     </select></label>
@@ -469,7 +469,7 @@ if ($sub === '') {
       <button class="a-btn a-btn-tone a-tone-mint" name="discount_selected" value="1">Скидка выбранным</button>
       <button class="a-btn a-btn-tone a-tone-violet" name="discount_all" value="1" data-confirm="Заменить скидку во всём каталоге?">Скидка на весь каталог</button>
 
-      <label class="bulk-source">Источник цены<select name="bulk_price_source"><option value="">Выберите источник</option><?php foreach (mp_price_sources() as $key=>$label): ?><option value="<?= h($key) ?>"><?= h($label) ?></option><?php endforeach; ?></select></label>
+      <label class="bulk-source">Источник цены<select name="bulk_price_source"><option value="">Выберите источник</option><?php foreach (names_alpha(mp_price_sources()) as $key=>$label): ?><option value="<?= h($key) ?>"><?= h($label) ?></option><?php endforeach; ?></select></label>
       <button class="a-btn a-btn-tone a-tone-mint" name="bulk_source" value="1" formnovalidate>Источник выбранным</button>
       <label class="bulk-category">Перенести в<select name="bulk_category_id"><option value="">Выберите категорию</option><?php foreach ($cats as $c): ?><option value="<?= (int)$c['id'] ?>"><?= h($c['name']) ?></option><?php endforeach; ?></select></label>
       <?php endif; ?>
@@ -826,8 +826,8 @@ if (a_require_post()) {
   $data = $id ? (draft_get('product', $id) ?: product_snapshot($id)) : ['name' => '', 'slug' => '', 'sku' => '', 'category_id' => (int)($_GET['cat'] ?? 0), 'brand_id' => 0, 'short' => '', 'description' => '', 'oem' => '', 'analogs' => '', 'kit' => '', 'wb_url' => '', 'ozon_url' => '', 'avito_url' => '', 'cert_no' => '', 'cert_url' => '', 'delivery' => 1, 'price_from' => '', 'stock' => 'request', 'badge' => '', 'sort' => 1000, 'seo_title' => '', 'seo_desc' => '', 'published' => 1, 'attrs' => [], 'photos' => [], 'compat' => []];
 }
 $dInfo = $id ? draft_info('product', $id) : null;
-$cats = categories_all(false);
-$brands = brands_all(false);
+$cats = names_alpha(categories_all(false));
+$brands = names_alpha(brands_all(false));
 $makes = q_all('SELECT * FROM makes ORDER BY sort, name');
 $models = q_all('SELECT * FROM models ORDER BY sort, name');
 $bodies = site('bodies');

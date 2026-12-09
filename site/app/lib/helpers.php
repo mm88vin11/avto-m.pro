@@ -100,6 +100,17 @@ function slugify($s) {
   $s = preg_replace('~[^a-z0-9]+~', '-', $s);
   return trim(preg_replace('~-+~', '-', $s), '-') ?: 'item';
 }
+/** Поле формы, которое браузер прислал закодированным (поле_e, base64): ключи API не похожи для фильтра хостинга на атаку */
+function post_plain(string $k): string {
+  if (isset($_POST[$k . '_e'])) { $v = base64_decode(strtr((string)$_POST[$k . '_e'], '-_', '+/'), true); return $v === false ? '' : $v; }
+  return is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+}
+/** Список по алфавиту для выпадающих списков админки: без учёта регистра, ё = е, ключи сохраняются */
+function names_alpha(array $rows, string $key = 'name'): array {
+  $norm = fn($v) => str_replace('ё', 'е', mb_strtolower(trim((string)$v)));
+  uasort($rows, fn($x, $y) => strcmp($norm(is_array($x) ? ($x[$key] ?? '') : $x), $norm(is_array($y) ? ($y[$key] ?? '') : $y)));
+  return $rows;
+}
 /** Артикул/OEM для поиска: без пробелов, дефисов и точек */
 function norm_code($s) { return preg_replace('~[^a-z0-9а-я]~u', '', mb_strtolower((string)$s)); }
 

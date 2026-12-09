@@ -347,15 +347,33 @@
     $('input[type=hidden]', w).value = ''; $('.a-photo-prev', w).innerHTML = '<svg class="i"><use href="#i-photo"/></svg>'; clr.hidden = true; w.closest('form').dispatchEvent(new Event('change'));
   });
 
-  // раздел «Авито»: строка без перезагрузки, цена на лету, групповой выбор, разделы категорий
+  // ключи (Telegram, Авито) уходят закодированными — фильтр хостинга не принимает их за атаку и не блокирует форму
+  d.addEventListener('submit', function (e) {
+    var f = e.target.closest && e.target.closest('[data-enc-form]'); if (!f || e.defaultPrevented) return;
+    $$('[data-enc]', f).forEach(function (inp) {
+      if (!inp.name) return;
+      var h = d.createElement('input'); h.type = 'hidden'; h.name = inp.name + '_e';
+      h.value = btoa(unescape(encodeURIComponent(inp.value.trim()))).replace(/[+]/g, '-').replace(/[/]/g, '_');
+      f.appendChild(h); inp.removeAttribute('name');
+    });
+  });
+
+  // раздел «Авито»: строки сохраняются сами, цена на лету, групповые действия, категории, пример цены в настройках
   (function () {
-    var rows = $('[data-avito-rows]'), bulk = $('[data-avito-bulk]'), cats = $('[data-avito-cats]');
-    if (!rows && !bulk && !cats) return;
-    var money = function (n) { return Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₽'; };
+    var rows = $('[data-avito-rows]'), bulk = $('[data-avito-bulk]'), cats = $('[data-avito-cats]'), demo = $('[data-avito-price-demo]');
+    if (!rows && !bulk && !cats && !demo) return;
+    var money = function (n) { return Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ') + ' ₽'; };
+    var num = function (v) { return Number(String(v).replace(',', '.').replace(/[^\d.]/g, '')); };
+    var price = function (base, disc, rounding) {
+      var raw = base * (100 - Math.max(0, Math.min(90, disc || 0))) / 100, p = Math.floor(Math.round(raw * 100) / 100 / rounding) * rounding;
+      return Math.max(1, p < 1 ? Math.ceil(raw) : p);
+    };
     function step(field, delta) {
       if (!field) return;
-      field.value = Math.max(0, Math.min(90, Math.round(((field.valueAsNumber || Number(field.placeholder.replace(',', '.')) || 0) + delta) * 100) / 100));
+      var cur = field.value === '' ? num(field.placeholder) : num(field.value);
+      field.value = Math.max(0, Math.min(90, Math.round(((cur || 0) + delta) * 100) / 100));
       field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
     }
     d.addEventListener('click', function (e) {
       var b = e.target.closest('[data-discount-step]');
@@ -366,82 +384,131 @@
       if (!f.matches || !f.matches('[data-percent-step]') || !f.closest('[data-avito-rows],[data-avito-bulk]') || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       e.preventDefault(); step(f, e.key === 'ArrowUp' ? 1 : -1);
     });
-    if (rows) {
+
+    if (rows && window.fetch) {
       var rounding = Math.max(1, Number(rows.getAttribute('data-rounding')) || 1);
+      rows.classList.add('av-auto');
       var recalc = function (form) {
         var li = form.closest('.av-row'), out = form.querySelector('[data-avito-total]');
         var fixed = parseInt(String(form.elements.price_fixed.value).replace(/\D/g, ''), 10);
         if (fixed > 0) { out.textContent = money(fixed); return; }
         var base = Number(li.getAttribute('data-base'));
-        if (!li.getAttribute('data-base') || !base) { out.textContent = '—'; return; }
-        var dField = form.elements.discount, dv = dField.value === '' ? Number(String(dField.placeholder).replace(',', '.')) : Number(String(dField.value).replace(',', '.'));
-        dv = Math.max(0, Math.min(90, dv || 0));
-        var raw = base * (100 - dv) / 100, price = Math.floor(Math.round(raw * 100) / 100 / rounding) * rounding;
-        if (price < 1) price = Math.ceil(raw);
-        out.textContent = money(Math.max(1, price));
+        if (!base) { out.textContent = '—'; return; }
+        var dField = form.elements.discount;
+        out.textContent = money(price(base, dField.value === '' ? num(dField.placeholder) : num(dField.value), rounding));
+      };
+      var say = function (form, text, cls) { var m = form.querySelector('[data-avito-msg]'); m.textContent = text; m.className = 'av-row-msg' + (cls ? ' is-' + cls : ''); };
+      var save = function (form, flag) {
+        if (form._busy) { form._again = true; form._againFlag = flag || form._againFlag; return; }
+        clearTimeout(form._t);
+        form._busy = true; form.setAttribute('aria-busy', 'true');
+        say(form, 'Сохраняем…');
+        fetch(form.action, { method: 'POST', body: new FormData(form), headers: { 'X-Avito': '1', 'X-CSRF': csrf }, credentials: 'same-origin' })
+          .then(function (r) { return r.json().catch(function () { throw new Error(''); }); })
+          .then(function (j) {
+            if (!j.ok || !j.html) throw new Error(j.msg || '');
+            var li = form.closest('.av-row'), tpl = d.createElement('template');
+            tpl.innerHTML = j.html.trim();
+            var fresh = tpl.content.firstElementChild;
+            ['[data-avito-st]', '[data-avito-tags]'].forEach(function (s) { var a = li.querySelector(s), b = fresh.querySelector(s); if (a && b) a.innerHTML = b.innerHTML; });
+            li.setAttribute('data-base', fresh.getAttribute('data-base'));
+            if (!form._again) { var o = form.querySelector('[data-avito-total]'), n = fresh.querySelector('[data-avito-total]'); if (o && n) o.textContent = n.textContent; }
+            say(form, j.msg, 'ok');
+            if (flag) toast(j.msg);
+          })
+          .catch(function (err) {
+            say(form, err && err.message ? err.message : 'Не удалось сохранить. Обновите страницу и повторите.', 'err');
+            if (flag) { flag.checked = !flag.checked; toast(err && err.message ? err.message : 'Не удалось сохранить'); }
+          })
+          .finally(function () {
+            form._busy = false; form.removeAttribute('aria-busy');
+            if (form._again) { var f2 = form._againFlag; form._again = false; form._againFlag = null; save(form, f2); }
+          });
       };
       rows.addEventListener('input', function (e) {
         var form = e.target.closest('[data-avito-row]');
-        if (form && (e.target.name === 'discount' || e.target.name === 'price_fixed')) { recalc(form); var m = form.querySelector('[data-avito-msg]'); m.textContent = 'Не сохранено'; m.className = 'av-row-msg is-dirty'; }
+        if (!form || e.target.type === 'checkbox') return;
+        if (e.target.name === 'discount' || e.target.name === 'price_fixed') recalc(form);
+        say(form, 'Изменено — сохраним через секунду', 'dirty');
+        clearTimeout(form._t); form._t = setTimeout(function () { save(form); }, 1200);
+      });
+      rows.addEventListener('change', function (e) {
+        var form = e.target.closest('[data-avito-row]');
+        if (!form) return;
+        if (e.target.hasAttribute('data-avito-flag')) save(form, e.target);
+        else { clearTimeout(form._t); save(form); }
       });
       rows.addEventListener('submit', function (e) {
         var form = e.target.closest('[data-avito-row]');
-        if (!form || !window.fetch) return;
-        e.preventDefault();
-        var fd = new FormData(form);
-        if (e.submitter && e.submitter.name) fd.append(e.submitter.name, e.submitter.value);
-        var msg = form.querySelector('[data-avito-msg]'), btns = $$('button', form);
-        btns.forEach(function (b) { b.disabled = true; });
-        form.setAttribute('aria-busy', 'true');
-        msg.className = 'av-row-msg'; msg.textContent = 'Сохраняем…';
-        fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Avito': '1', 'X-CSRF': csrf } })
-          .then(function (r) { return r.json(); })
-          .then(function (j) {
-            if (j.ok && j.html) {
-              var li = form.closest('.av-row'), wasChecked = li.querySelector('input[name="ids[]"]').checked;
-              var tpl = d.createElement('template'); tpl.innerHTML = j.html.trim();
-              var fresh = tpl.content.firstElementChild;
-              li.replaceWith(fresh);
-              fresh.querySelector('input[name="ids[]"]').checked = wasChecked;
-              var m2 = fresh.querySelector('[data-avito-msg]'); m2.textContent = j.msg; m2.className = 'av-row-msg is-ok';
-              var focusBtn = e.submitter && e.submitter.name ? fresh.querySelector('button[name="' + e.submitter.name + '"]') : fresh.querySelector('button[type="submit"]');
-              if (focusBtn) focusBtn.focus();
-              toast(j.msg);
-            } else throw new Error(j.msg || 'Не удалось сохранить');
-          })
-          .catch(function (err) {
-            msg.textContent = err && err.message && !/JSON|fetch/i.test(err.message) ? err.message : 'Не удалось сохранить. Обновите страницу и повторите.';
-            msg.className = 'av-row-msg is-err';
-          })
-          .finally(function () { btns.forEach(function (b) { b.disabled = false; }); form.removeAttribute('aria-busy'); });
+        if (form) { e.preventDefault(); save(form); }
+      });
+      rows.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && e.target.matches('[data-avito-row] input:not([type=checkbox])')) { e.preventDefault(); save(e.target.form); }
       });
     }
+
     if (bulk) {
-      var all = $('[data-avito-all]', bulk), count = $('[data-avito-count]', bulk);
+      var all = $('[data-avito-all]', bulk), count = $('[data-avito-count]', bulk), op = $('[data-avito-op]', bulk), disc = $('[data-avito-op-discount]', bulk);
       var boxes = function () { return $$('input[name="ids[]"][form="av-bulk"]'); };
       var sync = function () {
-        var n = boxes().filter(function (b) { return b.checked; }).length;
+        var list = boxes(), n = list.filter(function (b) { return b.checked; }).length;
         count.textContent = n;
-        all.checked = n > 0 && n === boxes().length; all.indeterminate = n > 0 && n < boxes().length;
+        all.checked = n > 0 && n === list.length; all.indeterminate = n > 0 && n < list.length;
         if (n) { var sel = bulk.querySelector('input[name="scope"][value="selected"]'); if (sel) sel.checked = true; }
       };
+      var opSync = function () { disc.hidden = op.value !== 'discount'; };
       all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); sync(); });
       d.addEventListener('change', function (e) { if (e.target.matches && e.target.matches('input[name="ids[]"][form="av-bulk"]')) sync(); });
+      op.addEventListener('change', opSync);
       bulk.addEventListener('submit', function (e) {
         var scope = bulk.querySelector('input[name="scope"]:checked');
         if (scope && scope.value === 'selected' && !boxes().some(function (b) { return b.checked; })) { e.preventDefault(); toast('Отметьте товары галочками или выберите «Все по фильтру»'); return; }
-        if (e.submitter && e.submitter.value === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); }
+        if (op.value === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); return; }
+        if (scope && scope.value === 'filter' && !confirm('Применить к ' + (bulk.elements.filter_ids.value.split(',').filter(Boolean).length) + ' товарам по фильтру?')) e.preventDefault();
       });
-      sync();
+      opSync(); sync();
     }
+
     if (cats) {
+      var q = $('[data-avito-cat-q]', cats), empty = $('[data-avito-cat-empty]', cats), sum = $('[data-avito-cat-sum]', cats), nothing = $('[data-avito-cat-nothing]', cats);
+      var items = $$('[data-avito-cat]', cats);
+      var plural = function (n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : (m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c); };
+      var filter = function () {
+        var s = (q.value || '').trim().toLowerCase().replace(/ё/g, 'е'), shown = 0;
+        items.forEach(function (li) {
+          var ok = (empty.checked || Number(li.getAttribute('data-n')) > 0) && (!s || li.getAttribute('data-name').replace(/ё/g, 'е').indexOf(s) !== -1);
+          li.hidden = !ok; if (ok) shown++;
+        });
+        nothing.hidden = shown > 0;
+      };
+      var total = function () {
+        var c = 0, g = 0;
+        items.forEach(function (li) { var on = li.querySelector('[data-avito-on]').checked && li.querySelector('[data-avito-leaf]').value !== ''; li.classList.toggle('is-off', !on); if (on) { c++; g += Number(li.getAttribute('data-n')); } });
+        sum.textContent = 'Выгружаются ' + c + ' ' + plural(c, 'категория', 'категории', 'категорий') + ' · ' + g + ' ' + plural(g, 'товар', 'товара', 'товаров');
+      };
+      q.addEventListener('input', filter);
+      empty.addEventListener('change', filter);
       cats.addEventListener('change', function (e) {
         var sel = e.target.closest('[data-avito-leaf]');
-        if (!sel) return;
-        var li = sel.closest('[data-avito-cat]');
-        $$('[data-avito-for]', li).forEach(function (l) { var on = l.getAttribute('data-avito-for') === sel.value; l.hidden = !on; $$('select', l).forEach(function (s) { s.disabled = !on; }); });
-        var off = li.querySelector('input[name$="[off]"]'); if (off) off.checked = sel.value === '';
+        if (sel) {
+          var li = sel.closest('[data-avito-cat]'), any = false;
+          $$('[data-avito-for]', li).forEach(function (l) { var on = l.getAttribute('data-avito-for') === sel.value; l.hidden = !on; if (on) any = true; $$('select', l).forEach(function (s) { s.disabled = !on; }); });
+          li.querySelector('[data-avito-none]').hidden = any;
+          li.querySelector('[data-avito-on]').checked = sel.value !== '';
+        }
+        total();
       });
+      cats.addEventListener('submit', function () { $$('[data-avito-cat][hidden]', cats).forEach(function (li) { li.hidden = false; }); });
+      filter(); total();
+    }
+
+    if (demo) {
+      var out = $('[data-avito-demo-out]', demo), dF = demo.querySelector('[name="discount"]'), rF = demo.querySelector('[name="rounding"]');
+      var show = function () {
+        var dv = num(dF.value), r = Math.max(1, Number(rF.value) || 1), base = 1000;
+        out.innerHTML = 'Например: товар за ' + money(base) + ' на WB будет стоить на Авито <b>' + money(price(base, dv, r)) + '</b>' + (dv ? ' (скидка ' + String(dv).replace('.', ',') + ' %)' : ' — без скидки') + '.';
+      };
+      dF.addEventListener('input', show); rF.addEventListener('change', show); show();
     }
   })();
 

@@ -104,15 +104,63 @@ function deliver_admin_events() {
       $status=!$sub ? 410 : (push_ready() ? push_send_sub($sub,['title'=>$title,'url'=>$url,'tag'=>'avtom-'.$key]) : 0);
       $ok=($status>=200 && $status<300) || in_array($status,[404,410],true);
     } else {
-      $bot=mail_secret_dec(setting_raw('tg_bot'));$chat=setting_raw('tg_chat');
-      if (!$bot || !$chat) $ok=true;
+      if (!tg_token() || !setting_raw('tg_chat')) $ok=true;
       else {
-        $ch=curl_init('https://api.telegram.org/bot'.$bot.'/sendMessage');
-        curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query(['chat_id'=>$chat,'text'=>$title.PHP_EOL.$url]),CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>6]);
-        $ok=!empty(json_decode(curl_exec($ch) ?: '{}',true)['ok']);curl_close($ch);
+        $r=tg_send($title.PHP_EOL.$url);
+        $ok=!empty($r['ok']);
+        setting_save('tg_last',['at'=>date('Y-m-d H:i:s'),'ok'=>$ok,'error'=>$ok?'':tg_human_error($r)]);
       }
     }
     if ($ok || $e['attempt']>=7) q('DELETE FROM outbound_events WHERE id=?',[$e['id']]);
     else q('UPDATE outbound_events SET attempt=attempt+1 WHERE id=?',[$e['id']]);
   }
 }
+
+/* ---------- Telegram: бот владельца присылает номер заявки и ссылку (без имени, телефона и текста клиента) ---------- */
+function tg_token(): string { return (string)mail_secret_dec(setting_raw('tg_bot') ?: ''); }
+function tg_api(string $token, string $method, array $params = []): array {
+  if (!function_exists('curl_init')) return ['ok' => false, 'description' => 'На хостинге нет cURL'];
+  $ch = curl_init(rtrim((string)(cfg('telegram_api') ?: 'https://api.telegram.org'), '/') . '/bot' . $token . '/' . $method); // telegram_api — только для проверки на тестовом сервере
+  curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($params, JSON_UNESCAPED_UNICODE), CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+    CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 6]);
+  $raw = curl_exec($ch); $err = curl_error($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+  if ($raw === false || $raw === '') return ['ok' => false, 'description' => 'NET: ' . $err];
+  $j = json_decode((string)$raw, true);
+  return is_array($j) ? $j : ['ok' => false, 'description' => 'HTTP ' . $code];
+}
+function tg_human_error(array $r): string {
+  $d = (string)($r['description'] ?? '');
+  return match (true) {
+    str_starts_with($d, 'NET:') => 'Сервер сайта не смог связаться с Telegram (' . trim(substr($d, 4)) . '). Если повторяется — попросите хостинг открыть доступ к api.telegram.org.',
+    stripos($d, 'chat not found') !== false => 'Бот не видит этот чат. Откройте бота в Telegram и нажмите «Старт» (или добавьте бота в группу), затем выберите чат снова.',
+    stripos($d, 'Unauthorized') !== false || $d === 'Not Found' || (int)($r['error_code'] ?? 0) === 404 => 'Ключ бота не подходит. Скопируйте его в @BotFather заново: команда /mybots → ваш бот → API Token.',
+    stripos($d, 'blocked by the user') !== false => 'Бот заблокирован в Telegram. Откройте бота, разблокируйте его и нажмите «Старт».',
+    stripos($d, 'kicked') !== false || stripos($d, 'not a member') !== false => 'Бота удалили из группы. Добавьте его в группу снова.',
+    stripos($d, 'not enough rights') !== false || stripos($d, 'have no rights') !== false => 'В группе боту запрещено писать. Разрешите ему отправлять сообщения в настройках группы.',
+    stripos($d, 'webhook') !== false => 'Этот бот уже подключён к другой программе (вебхук). Создайте для сайта отдельного бота в @BotFather.',
+    stripos($d, 'Too Many Requests') !== false => 'Telegram просит подождать минуту — слишком много запросов.',
+    default => 'Telegram ответил: ' . ($d !== '' ? $d : 'неизвестная ошибка') . '.',
+  };
+}
+function tg_send(string $text): array {
+  $token = tg_token(); $chat = (string)setting_raw('tg_chat');
+  $r = tg_api($token, 'sendMessage', ['chat_id' => $chat, 'text' => $text, 'disable_web_page_preview' => true]);
+  $to = $r['parameters']['migrate_to_chat_id'] ?? null; // группа стала супергруппой — у неё новый номер
+  if (empty($r['ok']) && $to) { setting_save('tg_chat', (string)$to); $r = tg_api($token, 'sendMessage', ['chat_id' => (string)$to, 'text' => $text, 'disable_web_page_preview' => true]); }
+  return $r;
+}
+/** Чаты, где бот получил сообщение или куда его добавили */
+function tg_find_chats(string $token): array {
+  $r = tg_api($token, 'getUpdates', ['limit' => 100, 'timeout' => 0, 'allowed_updates' => ['message', 'my_chat_member', 'channel_post']]);
+  if (empty($r['ok'])) throw new RuntimeException(tg_human_error($r));
+  $out = [];
+  foreach (array_reverse($r['result'] ?? []) as $u) {
+    $c = $u['message']['chat'] ?? $u['my_chat_member']['chat'] ?? $u['channel_post']['chat'] ?? null;
+    if (!$c || isset($out[(string)$c['id']])) continue;
+    if (isset($u['my_chat_member']) && in_array($u['my_chat_member']['new_chat_member']['status'] ?? '', ['left', 'kicked'], true)) continue;
+    $name = $c['type'] === 'private' ? trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? '')) . (!empty($c['username']) ? ' (@' . $c['username'] . ')' : '') : (string)($c['title'] ?? '');
+    $out[(string)$c['id']] = ['id' => (string)$c['id'], 'type' => $c['type'], 'name' => $name !== '' ? $name : 'Чат ' . $c['id']];
+  }
+  return array_values($out);
+}
+function tg_chat_kind(string $type): string { return ['private' => 'личные сообщения', 'group' => 'группа', 'supergroup' => 'группа', 'channel' => 'канал'][$type] ?? $type; }

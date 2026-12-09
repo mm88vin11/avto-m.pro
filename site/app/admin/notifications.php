@@ -39,10 +39,61 @@ if(a_require_post()){
     json_out(['ok'=>true,'last_ok'=>$device['last_ok'] ? date('d.m H:i',$device['last_ok']) : null,
       'last_failed'=>$device['last_attempt'] && !($device['last_code']>=200 && $device['last_code']<300)]);
   }
-  if(is_owner()){
-    $token=trim($_POST['bot']??'');$chat=trim($_POST['chat']??'');
-    if (($token && !preg_match('~^\d+:[A-Za-z0-9_-]{20,}$~D',$token)) || ($chat && !preg_match('~^-?\d{1,20}$~D',$chat))) flash('Проверьте токен и числовой ID чата.','err');
-    else { if($token)setting_save('tg_bot',mail_secret_enc($token));setting_save('tg_chat',$chat);flash('Настройки сохранены.'); }
+  if (is_owner() && isset($_POST['tg_act'])) {
+    // значения приходят закодированными (поле_e = base64): так фильтр хостинга не принимает ключ бота за атаку
+    $val = fn(string $k): string => trim(post_plain($k));
+    $act = (string)$_POST['tg_act'];
+    $back = '/admin/notifications#telegram';
+    if (!rate_hit('admin-tg:' . $uid, 30, 600)) { flash('Слишком много попыток. Подождите несколько минут.', 'err'); redirect($back); }
+    if ($act === 'key') {
+      $token = preg_replace('~\s+~', '', $val('bot'));
+      if (!preg_match('~^\d{5,15}:[A-Za-z0-9_-]{30,50}$~D', $token)) { flash('Это не похоже на ключ бота. Он выглядит так: 1234567890:AAH… — скопируйте его целиком из сообщения @BotFather.', 'err'); redirect($back); }
+      $r = tg_api($token, 'getMe');
+      if (empty($r['ok'])) { flash(h(tg_human_error($r)), 'err'); redirect($back); }
+      $was = tg_token();
+      setting_save('tg_bot', mail_secret_enc($token));
+      setting_save('tg_bot_info', ['id' => (int)$r['result']['id'], 'username' => (string)($r['result']['username'] ?? ''), 'name' => (string)($r['result']['first_name'] ?? '')]);
+      if ($was !== '' && explode(':', $was)[0] !== explode(':', $token)[0]) { setting_save('tg_chat', ''); setting_save('tg_chat_title', ''); }
+      unset($_SESSION['tg_found']);
+      flash(h('Бот @' . ($r['result']['username'] ?? '') . ' подключён. Теперь выберите, куда присылать уведомления — шаг 2.'));
+      redirect($back);
+    }
+    $token = tg_token();
+    if ($token === '' && $act !== 'off') { flash('Сначала сохраните ключ бота — шаг 1.', 'err'); redirect($back); }
+    if ($act === 'find') {
+      try {
+        $chats = tg_find_chats($token);
+        $_SESSION['tg_found'] = $chats;
+        flash($chats ? 'Нашли ' . count($chats) . ' ' . plural(count($chats), 'чат', 'чата', 'чатов') . ' — выберите нужный.' : 'Бот пока не получил ни одного сообщения. Откройте бота в Telegram, нажмите «Старт» (или добавьте бота в группу) и нажмите «Найти чат» ещё раз.', $chats ? 'ok' : 'warn');
+      } catch (Throwable $e) { flash(h($e->getMessage()), 'err'); }
+      redirect($back);
+    }
+    if ($act === 'pick' || $act === 'manual') {
+      $chat = $act === 'pick' ? (string)($_POST['chat_pick'] ?? '') : $val('chat');
+      if (!preg_match('~^-?\d{1,20}$~D', $chat)) { flash('Номер чата — число, например 123456789 или -1001234567890.', 'err'); redirect($back); }
+      $title = '';
+      foreach ($_SESSION['tg_found'] ?? [] as $c) if ($c['id'] === $chat) $title = $c['name'] . ' · ' . tg_chat_kind($c['type']);
+      if ($title === '') { $r = tg_api($token, 'getChat', ['chat_id' => $chat]); if (empty($r['ok'])) { flash(h(tg_human_error($r)), 'err'); redirect($back); } $c = $r['result']; $title = ($c['title'] ?? trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? ''))) . ' · ' . tg_chat_kind($c['type']); }
+      setting_save('tg_chat', $chat); setting_save('tg_chat_title', $title);
+      unset($_SESSION['tg_found']);
+      $r = tg_send('AVTO-M: уведомления о заявках подключены. Сюда будут приходить номер новой заявки и ссылка на неё в админке.');
+      setting_save('tg_last', ['at' => date('Y-m-d H:i:s'), 'ok' => !empty($r['ok']), 'error' => empty($r['ok']) ? tg_human_error($r) : '']);
+      flash(empty($r['ok']) ? h('Чат сохранён, но сообщение не дошло: ' . tg_human_error($r)) : 'Готово: в Telegram отправлено проверочное сообщение.', empty($r['ok']) ? 'warn' : 'ok');
+      redirect($back);
+    }
+    if ($act === 'test') {
+      $r = tg_send('Проверка AVTO-M: уведомления о заявках работают. ' . date('d.m.Y H:i'));
+      setting_save('tg_last', ['at' => date('Y-m-d H:i:s'), 'ok' => !empty($r['ok']), 'error' => empty($r['ok']) ? tg_human_error($r) : '']);
+      flash(empty($r['ok']) ? h(tg_human_error($r)) : 'Сообщение отправлено — проверьте Telegram.', empty($r['ok']) ? 'err' : 'ok');
+      redirect($back);
+    }
+    if ($act === 'off') {
+      foreach (['tg_bot', 'tg_chat', 'tg_chat_title', 'tg_bot_info', 'tg_last'] as $k) setting_save($k, '');
+      q("DELETE FROM outbound_events WHERE kind='tg'");
+      unset($_SESSION['tg_found']);
+      flash('Telegram отключён.');
+      redirect($back);
+    }
   }
   redirect('/admin/notifications');
 }
@@ -72,6 +123,76 @@ a_head('Уведомления','/notifications'); ?>
 <button type="button" class="a-btn a-btn-tone a-tone-mint" data-test-push disabled>Проверить звук</button>
 <button type="button" class="a-btn a-btn-soft" data-disable-push hidden>Отключить</button>
 </div><p class="a-muted" data-push-status role="status">Проверяем подключение…</p><?php else: ?><p>Уведомления браузера недоступны на хостинге.</p><?php endif; ?></section>
-<?php if(is_owner()): ?><form class="a-card" method="post"><?= csrf_field() ?><details><summary>Telegram · дополнительный канал</summary><p>Скопируйте ключ у @BotFather, добавьте бота в нужный чат и укажите номер этого чата. Для уведомлений браузера эти поля не нужны.</p>
-<?= a_field('bot','Ключ от @BotFather','',['type'=>'password','placeholder'=>setting_raw('tg_bot')?'Токен сохранён':'Токен от BotFather']) ?>
-<?= a_field('chat','Номер чата Telegram',setting_raw('tg_chat') ?: '') ?><button class="a-btn a-btn-soft">Сохранить Telegram</button></details></form><?php endif; a_foot(); ?>
+<?php if(is_owner()):
+  if (setting_raw('tg_bot') && !setting_raw('tg_bot_info') && tg_token() !== '') { $r = tg_api(tg_token(), 'getMe'); if (!empty($r['ok'])) setting_save('tg_bot_info', ['id' => (int)$r['result']['id'], 'username' => (string)($r['result']['username'] ?? ''), 'name' => (string)($r['result']['first_name'] ?? '')]); }
+  $tgBot = setting_raw('tg_bot') ? (setting_raw('tg_bot_info') ?: ['username' => '', 'name' => 'бот сохранён']) : null;
+  $tgChat = (string)(setting_raw('tg_chat') ?: ''); $tgTitle = (string)(setting_raw('tg_chat_title') ?: '');
+  $tgLast = setting_raw('tg_last') ?: null; $tgFound = $_SESSION['tg_found'] ?? null;
+  $tgLink = $tgBot && $tgBot['username'] ? 'https://t.me/' . $tgBot['username'] : '';
+  $tgStep = !$tgBot ? 1 : (!$tgChat ? 2 : 3);
+?>
+<section class="a-card tg" id="telegram">
+  <div class="tg-head"><h2>Telegram</h2><?php if ($tgStep === 3): ?><span class="a-pill a-pill-ok">Подключён</span><?php else: ?><span class="a-pill a-pill-gray">Не подключён</span><?php endif; ?></div>
+  <p class="a-muted">Бот присылает в Telegram сообщение о каждой новой заявке: её номер и ссылку в админку. Имя, телефон и текст клиента в Telegram не уходят.</p>
+  <ol class="tg-steps">
+    <li class="<?= $tgBot ? 'is-done' : 'is-now' ?>">
+      <h3><span class="tg-n" aria-hidden="true"><?= $tgBot ? a_icon('check') : 1 ?></span>Бот для сайта</h3>
+      <?php if ($tgBot): ?>
+        <p>Подключён бот <b><?= h($tgBot['name']) ?></b><?php if ($tgLink): ?> · <a href="<?= h($tgLink) ?>" target="_blank" rel="noopener">@<?= h($tgBot['username']) ?></a><?php endif; ?></p>
+        <details class="tg-more"><summary>Заменить ключ бота</summary>
+      <?php else: ?>
+        <ol class="tg-how">
+          <li>Откройте в Telegram <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> — это официальный бот Telegram для создания ботов.</li>
+          <li>Отправьте ему команду <code>/newbot</code>, затем имя бота (например, «Заявки AVTO-M») и адрес, который заканчивается на <code>bot</code> (например, <code>avtom_leads_bot</code>).</li>
+          <li>В ответ придёт ключ вида <code>1234567890:AAH…</code> — скопируйте его целиком и вставьте ниже.</li>
+        </ol>
+      <?php endif; ?>
+      <form method="post" class="tg-form" data-enc-form><?= csrf_field() ?><input type="hidden" name="tg_act" value="key">
+        <?= a_field('bot', 'Ключ бота от @BotFather', '', ['type' => 'password', 'placeholder' => '1234567890:AAH…', 'attrs' => ' autocomplete="off" spellcheck="false" required data-enc']) ?>
+        <button class="a-btn a-btn-primary" type="submit"><?= $tgBot ? 'Заменить ключ' : 'Проверить и сохранить' ?></button>
+      </form>
+      <?php if ($tgBot): ?></details><?php endif; ?>
+    </li>
+    <li class="<?= $tgStep === 2 ? 'is-now' : ($tgStep === 3 ? 'is-done' : 'is-wait') ?>">
+      <h3><span class="tg-n" aria-hidden="true"><?= $tgChat ? a_icon('check') : 2 ?></span>Куда присылать</h3>
+      <?php if ($tgChat): ?><p>Уведомления приходят в <b><?= h($tgTitle ?: 'чат ' . $tgChat) ?></b></p><?php endif; ?>
+      <?php if ($tgBot): ?>
+        <?php if (!$tgChat): ?>
+        <ul class="tg-how">
+          <li><b>Себе в Telegram:</b> откройте бота<?php if ($tgLink): ?> <a class="a-btn a-btn-soft a-btn-sm" href="<?= h($tgLink) ?>" target="_blank" rel="noopener">@<?= h($tgBot['username']) ?></a><?php endif; ?> и нажмите «Старт».</li>
+          <li><b>В рабочую группу:</b> добавьте бота в группу как участника и напишите в группе любое сообщение.</li>
+          <li>Затем нажмите «Найти чат» и выберите его из списка.</li>
+        </ul>
+        <?php endif; ?>
+        <?php if ($tgFound): ?>
+          <form method="post" class="tg-pick"><?= csrf_field() ?><input type="hidden" name="tg_act" value="pick">
+            <fieldset><legend class="a-lbl">Выберите чат</legend>
+              <?php foreach ($tgFound as $i => $c): ?><label class="tg-chat"><input type="radio" name="chat_pick" value="<?= h($c['id']) ?>"<?= $i === 0 ? ' checked' : '' ?>><span><b><?= h($c['name']) ?></b><small><?= h(tg_chat_kind($c['type'])) ?></small></span></label><?php endforeach; ?>
+            </fieldset>
+            <button class="a-btn a-btn-primary" type="submit">Присылать сюда</button>
+          </form>
+        <?php endif; ?>
+        <div class="a-btns">
+          <form method="post"><?= csrf_field() ?><input type="hidden" name="tg_act" value="find"><button class="a-btn <?= $tgChat || $tgFound ? 'a-btn-soft' : 'a-btn-primary' ?>" type="submit"><?= a_icon('search') ?><span><?= $tgChat ? 'Выбрать другой чат' : 'Найти чат' ?></span></button></form>
+        </div>
+        <details class="tg-more"><summary>Ввести номер чата вручную</summary>
+          <form method="post" class="tg-form" data-enc-form><?= csrf_field() ?><input type="hidden" name="tg_act" value="manual">
+            <?= a_field('chat', 'Номер чата', '', ['placeholder' => 'Например, 123456789 или -1001234567890', 'hint' => 'Для группы номер начинается с минуса. Узнать его можно у бота @getmyid_bot.', 'attrs' => ' inputmode="numeric" autocomplete="off" required data-enc']) ?>
+            <button class="a-btn a-btn-soft" type="submit">Сохранить номер</button>
+          </form>
+        </details>
+      <?php else: ?><p class="a-muted">Станет доступно после шага 1.</p><?php endif; ?>
+    </li>
+    <li class="<?= $tgStep === 3 ? 'is-now' : 'is-wait' ?>">
+      <h3><span class="tg-n" aria-hidden="true">3</span>Проверка</h3>
+      <?php if ($tgStep === 3): ?>
+        <?php if ($tgLast): ?><p class="<?= $tgLast['ok'] ? 'tg-ok' : 'a-err' ?>"><?= $tgLast['ok'] ? 'Последнее сообщение доставлено' : 'Последнее сообщение не доставлено' ?> · <?= h(ru_date($tgLast['at'])) ?><?= $tgLast['ok'] ? '' : '. ' . h($tgLast['error']) ?></p><?php endif; ?>
+        <div class="a-btns">
+          <form method="post"><?= csrf_field() ?><input type="hidden" name="tg_act" value="test"><button class="a-btn a-btn-tone a-tone-mint" type="submit">Отправить проверочное сообщение</button></form>
+          <form method="post"><?= csrf_field() ?><input type="hidden" name="tg_act" value="off"><button class="a-btn a-btn-ghost" type="submit" data-confirm="Отключить уведомления в Telegram? Ключ бота и чат будут удалены из настроек.">Отключить Telegram</button></form>
+        </div>
+      <?php else: ?><p class="a-muted">После выбора чата бот пришлёт проверочное сообщение.</p><?php endif; ?>
+    </li>
+  </ol>
+</section>
+<?php endif; a_foot(); ?>

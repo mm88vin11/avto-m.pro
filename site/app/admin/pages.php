@@ -195,7 +195,7 @@ a_head($keys[$key], '/pages');
                 foreach ($sub as $sd) { [$sk, $st, $sl] = $sd;
                   $nm = fname($path) . '[' . $i . '][' . $sk . ']'; $sv = $r[$sk] ?? '';
                   if ($st === 'photo') { echo a_photo_pick($nm, (int)$sv, $sl); }
-                  elseif ($st === 'cat') { echo '<div class="a-field"><label>' . h($sl) . '</label><select name="' . h($nm) . '"><option value="">—</option>'; foreach (categories_all(false) as $cc) echo '<option value="' . h($cc['slug']) . '"' . ($sv === $cc['slug'] ? ' selected' : '') . '>' . h($cc['name']) . '</option>'; echo '</select></div>'; }
+                  elseif ($st === 'cat') { echo '<div class="a-field"><label>' . h($sl) . '</label><select name="' . h($nm) . '"><option value="">—</option>'; foreach (names_alpha(categories_all(false)) as $cc) echo '<option value="' . h($cc['slug']) . '"' . ($sv === $cc['slug'] ? ' selected' : '') . '>' . h($cc['name']) . '</option>'; echo '</select></div>'; }
                   elseif ($st === 'sel') { echo '<div class="a-field"><label>' . h($sl) . '</label><select name="' . h($nm) . '">'; foreach ($sd[3] as $ok => $ov) echo '<option value="' . h($ok) . '"' . ((string)$sv === (string)$ok ? ' selected' : '') . '>' . h($ov) . '</option>'; echo '</select></div>'; }
                   elseif ($st === 'icon') { echo '<div class="a-field a-field-icon"><label>' . h($sl) . '</label><select name="' . h($nm) . '">'; foreach (PAGE_ICONS as $ik => $iv) echo '<option value="' . $ik . '"' . ($sv === $ik ? ' selected' : '') . '>' . $iv . '</option>'; echo '</select></div>'; }
                   elseif ($st === 'textarea') echo '<div class="a-field"><label>' . h($sl) . '</label><textarea name="' . h($nm) . '" rows="2">' . h($sv) . '</textarea></div>';
