@@ -206,3 +206,109 @@ $generic = mp_document_record('ЕАЭС RU Д-TEST.AA01.00123', 'Declaration');
 avito_check_test(mp_merge_documents([$approved], [$declined, $generic])[0]['status'] === 'declined',
   'An old approval or generic field hid a newly reported rejection.');
 echo "OK: catalogue export, schema requirements, raw product payloads, codes, conflicts and stable marketplace identities\n";
+
+$checkbox = [
+  'tag' => 'DocumentExemption', 'label' => 'Документы не нужны', 'feed_format' => ['xml'],
+  'content' => [['field_type' => 'checkbox', 'required' => true,
+    'values' => [['value' => 'Документы не нужны — подтверждаю']]]],
+  'children' => [['tag' => 'Option']],
+];
+$batchFields = array_merge($fields, [$checkbox, ['tag' => 'CompatibleCars', 'label' => 'Совместимые автомобили']]);
+setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => $batchFields]]);
+$batch = [];
+$expected = [];
+$batchSources = ['wb', 'ozon', 'ymarket'];
+$suppliedCertificate = 'ЕАЭС RU С-TEST.АА01.00001';
+for ($i = 1; $i <= 300; $i++) {
+  $sku = 'BATCH-' . $i;
+  $id = $create($sku, false, 'Газовые упоры крышки багажника Stellox усиленные для Ford Focus II', 'OEM-BATCH-' . $i, $i . ' шт.');
+  q("UPDATE products SET cert_no='' WHERE id=?", [$id]);
+  $market = $batchSources[($i - 1) % count($batchSources)];
+  $externalId = $market === 'ymarket' ? mp_ymarket_offer_id('123', $sku) : (string)(998000 + $i);
+  mp_identity_save($id, $market, $externalId, $sku, '');
+  $codes = ['TNVED' => '8708990000', 'OKPD2' => $i === 300 ? '' : '29.32.30.000'];
+  mp_save_product_facts($id, $market, $externalId, mp_product_facts([], $codes, [
+    mp_document_record($suppliedCertificate, 'Certificate', '', 'approved'),
+  ]));
+  $batch[] = $id;
+  $expected[avito_item_id($id)] = [$sku, 'OEM-BATCH-' . $i];
+}
+$sample = $batch[0];
+q('DELETE FROM compat WHERE product_id=?', [$sample]);
+$completeCodes = ['TNVED' => '8708990000', 'OKPD2' => '29.32.30.000'];
+$fitAttrs = ['Совместимые автомобили' => ['Ford Focus II (2005–2010)', 'Автомобиль без подтверждённой модели']];
+mp_save_product_facts($sample, 'wb', '998001', mp_product_facts($fitAttrs, $completeCodes, [
+  mp_document_record($suppliedCertificate, 'Certificate', '', 'approved'),
+  mp_document_record('ЕАЭС RU Д-TEST.AA01.00124', 'Declaration', '', 'approved', '2099-12-31'),
+]));
+avito_touch();
+$sourceFit = products_all(true, true, [$sample])[$sample]['compat'];
+avito_check_test(count($sourceFit) === 1 && $sourceFit[0]['year_from'] === 2005 && $sourceFit[0]['year_to'] === 2010,
+  'Named source compatibility was not resolved, or an unknown vehicle was guessed.');
+avito_check_test(count(avito_cars(['compat' => $sourceFit])) > 0, 'Market vehicle was not resolved in the Avito reference.');
+setting_save('avito_no_documents', [$sample => ['sku' => 'BATCH-1', 'confirmed' => true]]);
+$unconfirmed = avito_catalog([$sample], true)[$sample];
+avito_check_test(!isset($unconfirmed['ad']['DocumentExemption']) && $unconfirmed['problems'], 'A legacy record or provider value was used as fresh consent.');
+
+avito_check_test(avito_save_documents_confirmation($batch, 1, true) === 300, 'Bulk confirmation did not cover the whole selected batch.');
+$full = avito_catalog(null, true);
+avito_check_test(!isset($full[$batch[299]]['ad']['OKPD2']) && !$full[$batch[299]]['in_feed'], 'Missing required data escaped validation.');
+avito_check_test(isset($full[$sample]['ad']['CompatibleCars']), 'Checked marketplace fit is missing from outgoing data.');
+$feed = avito_feed_build();
+$xml = simplexml_load_file($feed['file']);
+$seen = [];
+foreach ($xml->Ad as $entry) {
+  $adId = (string)$entry->Id;
+  if (!isset($expected[$adId])) continue;
+  avito_check_test(!isset($seen[$adId]), 'Duplicate ID in the batch.');
+  $seen[$adId] = true;
+  avito_check_test([(string)$entry->PartNumber, (string)$entry->OriginalNumber] === $expected[$adId], 'A batch article was confused with OEM.');
+  avito_check_test((string)$entry->DocumentExemption->Option === 'Документы не нужны — подтверждаю' &&
+    (string)$entry->TestCustomTnCode === '8708990000' && (string)$entry->OKPD2 === '29.32.30.000' &&
+    (string)$entry->Certificate === 'ЕАЭС RU С-TEST.АА01.00001' &&
+    str_contains((string)$entry->Title, 'Ford Focus II'), 'A required XML value was lost from a ready item.');
+  if ($adId === avito_item_id($sample)) {
+    avito_check_test((string)$entry->Declaration === 'ЕАЭС RU Д-TEST.AA01.00124' && (string)$entry->CompatibleCars->CompatibleCar->Make === 'Ford',
+      'The document or resolved vehicle was lost alongside the checkbox.');
+  }
+}
+avito_check_test(count($seen) === 299 && !isset($seen[avito_item_id($batch[299])]), 'Batch count or missing-field isolation is wrong.');
+
+q('UPDATE avito_items SET avito_status=? WHERE product_id=?', ['active', $sample]);
+$oldContext = $full[$sample]['document_context'];
+mp_save_product_facts($sample, 'wb', '998001', mp_product_facts($fitAttrs, $completeCodes, [
+  mp_document_record($suppliedCertificate, 'Certificate', '', 'approved'),
+  mp_document_record('ЕАЭС RU Д-TEST.AA01.00124', 'Declaration', '', 'declined'),
+]));
+avito_touch();
+$stale = avito_catalog([$sample], true)[$sample];
+avito_check_test(!isset($stale['ad']['DocumentExemption']) && !isset($stale['ad']['Declaration']) && $stale['document_context'] !== $oldContext,
+  'Changed documentation did not invalidate the confirmation.');
+try {
+  avito_save_documents_confirmation([$sample], 1, true, $oldContext);
+  throw new RuntimeException('An outdated confirmation request was accepted.');
+} catch (DomainException $expectedError) {}
+try {
+  avito_feed_file();
+  throw new RuntimeException('The old statement escaped through the retained XML.');
+} catch (AvitoDocumentGuard $expectedError) {}
+avito_save_documents_confirmation([$sample], 1, true, $stale['document_context']);
+avito_feed_build();
+
+$scalar = $field('NoDocuments', 'Документы не нужны', true);
+$scalar['content'][0]['field_type'] = 'select';
+$scalar['content'][0]['values'] = [['value' => 'Нет'], ['value' => 'Да']];
+$certificate = $field('Certificate', 'Номер сертификата', true);
+setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => [$scalar, $certificate]]]);
+mp_save_product_facts($sample, 'wb', '998001', mp_product_facts($fitAttrs, $completeCodes, [
+  mp_document_record($suppliedCertificate, 'Certificate', '', 'declined'),
+]));
+mp_identity_save($sample, 'ozon', '998501', 'BATCH-1', '');
+mp_save_product_facts($sample, 'ozon', '998501', mp_product_facts(['Номер сертификата' => $suppliedCertificate]));
+avito_save_documents_confirmation([$sample], 1, true);
+$scalarRow = avito_catalog([$sample], true)[$sample];
+avito_check_test($scalarRow['ad']['NoDocuments'] === 'Да' && !$scalarRow['in_feed'] &&
+  str_contains(implode(' ', $scalarRow['problems']), 'Номер сертификата'), 'Confirmation bypassed another applicable required field.');
+avito_save_documents_confirmation([$sample], 1, false);
+avito_check_test(!isset(avito_catalog([$sample], true)[$sample]['ad']['NoDocuments']), 'Revoked confirmation is still present.');
+echo "OK: 300-item batch, 299 unique complete XML ads, missing-code block, marketplace compatibility and document confirmation\n";

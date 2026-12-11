@@ -34,15 +34,14 @@ function mp_ozon_certificates(string $base, array $headers, array &$payloads = [
     foreach ($result['certificates'] as $certificate) {
       $id = mp_external_id($certificate['certificate_id'] ?? '');
       if ($id === '') continue;
-      $kind = match ($certificate['type_code'] ?? '') {
+      $kind = match (strtolower((string)($certificate['type_code'] ?? ''))) {
         'certificate_of_conformity' => 'Certificate',
         'declaration' => 'Declaration',
         default => '',
       };
-      $record = mp_document_record((string)($certificate['certificate_number'] ?? ''), $kind, '', (string)($certificate['status_code'] ?? ''), (string)($certificate['expire_date'] ?? ''));
-      if (!$record) continue;
+      $record = mp_document_record((string)($certificate['certificate_number'] ?? ''), $kind, '', strtolower(trim((string)($certificate['status_code'] ?? ''))), (string)($certificate['expire_date'] ?? ''));
       // Other document types are kept for review, even if a number looks like a declaration.
-      if (!$kind) $record['kind'] = '';
+      if ($record && !$kind) $record['kind'] = '';
       $last = '';
       for ($batch = 0; $batch < 100; $batch++) {
         $body = ['certificate_id' => (int)$id, 'limit' => 1000];
@@ -52,10 +51,12 @@ function mp_ozon_certificates(string $base, array $headers, array &$payloads = [
         foreach ($links as $link) {
           $productId = mp_external_id($link['product_id'] ?? '');
           if (!$productId) continue;
-          $doc = $record;
-          if (($link['product_status_code'] ?? '') !== 'approved') $doc['status'] = 'link:' . ($link['product_status_code'] ?? 'unknown');
-          $byProduct[$productId][] = $doc;
           $payloads[$productId][] = ['certificate' => $certificate, 'binding' => $link];
+          if (!$record) continue;
+          $doc = $record;
+          $status = strtolower(trim((string)($link['product_status_code'] ?? '')));
+          if ($status !== 'approved') $doc['status'] = 'link:' . ($status ?: 'unknown');
+          $byProduct[$productId][] = $doc;
         }
         if (count($links) < 1000) break;
         $next = mp_external_id(end($links)['product_id'] ?? '');

@@ -488,6 +488,8 @@
         var scope = bulk.querySelector('input[name="scope"]:checked');
         var full = scope && scope.value === 'all';
         $$('button[name="op"], #av-bulk-discount, [data-avito-op-discount] button, .av-bulk-disc [data-discount-step]', bulk).forEach(function(b){b.disabled=!!full;});
+        const docButton = $('button[value="document_confirm"]', bulk);
+        if (docButton) docButton.disabled = scope?.value !== 'selected';
         hint.textContent = full ? 'Весь каталог — только отправка. Для изменения цен или снятия выберите отмеченные товары либо текущий фильтр.' : 'Изменения применяются к отмеченным товарам или текущему фильтру. Выборочная отправка сохраняет остальные объявления.';
       };
       var sync = function (fromBoxes) {
@@ -516,6 +518,12 @@
           return;
         }
         if (scope && scope.value === 'all') { e.preventDefault(); toast('Для изменения цен или снятия выберите отмеченные товары или все по фильтру'); return; }
+        if (op === 'document_confirm') {
+          if (scope?.value !== 'selected') { e.preventDefault(); toast('Отметьте конкретные товары.'); return; }
+          if (!bulk.elements.document_attestation.checked) { e.preventDefault(); toast('Подтвердите сведения о документах.'); return; }
+          if (!confirm('Сохранить подтверждение для отмеченных товаров (' + n + ')?')) e.preventDefault();
+          return;
+        }
         if (op === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); return; }
         if (op === 'exclude') { if (!confirm('Исключить ' + n + ' товаров из выгрузки? Авито может снять их с публикации.')) e.preventDefault(); return; }
         if (scope && scope.value === 'filter' && !confirm('Применить изменение к ' + n + ' товарам по фильтру?')) e.preventDefault();

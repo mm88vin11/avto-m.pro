@@ -127,11 +127,19 @@ if ($sub === 'act') {
         $ids = array_values(array_unique(array_filter(array_map('intval', (array)($_POST['ids'] ?? [])))));
         if (($_POST['scope'] ?? '') === 'all') throw new DomainException('Для массового изменения цен или снятия выберите отмеченные товары или все по фильтру.');
         if (($_POST['scope'] ?? '') === 'filter') $ids = array_map('intval', explode(',', (string)($_POST['filter_ids'] ?? '')));
-        $ids = array_values(array_filter($ids));
+        $ids = array_values(array_unique(array_filter($ids)));
+        $op = (string)($_POST['op'] ?? '');
+        if ($op === 'document_confirm') {
+          if (!is_owner() || ($_POST['scope'] ?? '') !== 'selected' || ($_POST['document_attestation'] ?? '') !== '1') {
+            throw new DomainException('Владелец должен отметить конкретные товары и подтвердить, что остальные документы не требуются.');
+          }
+          $n = avito_save_documents_confirmation($ids, (int)admin_user()['id'], true);
+          $msg = 'Подтверждение сохранено для товаров: ' . $n . '.';
+          break;
+        }
         if (!$ids) throw new DomainException('Отметьте товары галочками или выберите «Все по фильтру».');
         avito_items($ids);
         $in = implode(',', $ids); $n = count($ids);
-        $op = (string)($_POST['op'] ?? '');
         switch ($op) {
           case 'exclude': q("UPDATE avito_items SET excluded=1 WHERE product_id IN ($in)"); $msg = 'Не выгружаются на Авито: ' . $n . '.'; break;
           case 'include': q("UPDATE avito_items SET excluded=0,test=1 WHERE product_id IN ($in)"); $msg = 'Снова выгружаются: ' . $n . '.'; break;
@@ -182,10 +190,11 @@ if ($sub === 'act') {
         $res=avito_verify_source();$msg=$res['message'];$kind=$res['state']==='verified'&&!empty($res['enabled'])?'ok':'warn';break;
       case 'document_confirm':
         if(!is_owner()) throw new DomainException('Подтверждать сведения о документах может владелец.');
-        $id=(int)($_POST['id']??0);$p=products_all(true,false,[$id])[$id]??null;if(!$p) throw new DomainException('Товар не найден.');
-        $records=(array)(setting_raw('avito_no_documents')?:[]);
-        if(!empty($_POST['confirmed'])){$records[$id]=['sku'=>(string)$p['sku'],'confirmed'=>true,'at'=>now(),'documents'=>avito_documents($p)];}else unset($records[$id]);
-        setting_save('avito_no_documents',$records);avito_touch();$msg='Подтверждение сохранено.';break;
+        $id = (int)($_POST['id'] ?? 0);
+        $confirmed = ($_POST['confirmed'] ?? '') === '1';
+        avito_save_documents_confirmation([$id], (int)admin_user()['id'], $confirmed, (string)($_POST['context'] ?? ''));
+        $msg = $confirmed ? 'Подтверждение сохранено.' : 'Подтверждение снято.';
+        break;
       case 'refresh_tree':
         if (!is_owner()) throw new DomainException('Обновлять дерево категорий может владелец.');
         $msg = 'Дерево Авито обновлено. Найдено разделов запчастей и аксессуаров: ' . avito_refresh_tree() . '.';
@@ -509,7 +518,24 @@ if ($sub === 'preview') {
     </div>
   </form>
   <?php endif; ?>
-  <?php if(is_owner()): $confirmed=avito_documents_confirmed($p);?><form class="a-card" method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="document_confirm"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="back" value="/admin/avito/preview/<?= $id ?>"><label class="av-chk"><input type="checkbox" name="confirmed" value="1"<?= $confirmed?' checked':'' ?>> Подтверждаю, что разрешительные документы, не указанные к этому товару, не требуются. Несу ответственность за достоверность сведений.</label><p class="a-muted">Авито получит подтверждение, если поле предусмотрено схемой категории. Отмечайте только после проверки, что остальные разрешительные документы и маркировка действительно не требуются.</p><button class="a-btn a-btn-soft">Сохранить подтверждение</button></form><?php endif;?>
+  <?php if (is_owner() && ($row['document_context'] !== '' || !empty(setting_raw('avito_no_documents')[$id]))):
+    $confirmed = avito_documents_confirmed($id, $row['document_context']); ?>
+  <form class="a-card" method="post" action="/admin/avito/act">
+    <h2>Разрешительные документы</h2>
+    <?= csrf_field() ?>
+    <input type="hidden" name="act" value="document_confirm">
+    <input type="hidden" name="id" value="<?= $id ?>">
+    <input type="hidden" name="context" value="<?= h($row['document_context']) ?>">
+    <input type="hidden" name="back" value="/admin/avito/preview/<?= $id ?>">
+    <?php if ($row['document_context'] !== ''): ?>
+      <label class="av-chk"><input type="checkbox" name="confirmed" value="1"<?= $confirmed ? ' checked' : '' ?>> Подтверждаю, что разрешительные документы, которые я не указал для этого товара, не требуются. Несу ответственность за достоверность данных.</label>
+      <p class="a-muted">Сайт добавит отметку в XML при загрузке, если поле доступно для этой карточки. Сверьте документы и маркировку товара перед подтверждением.</p>
+    <?php else: ?>
+      <p class="a-muted">В текущей схеме Авито поле подтверждения недоступно.</p>
+    <?php endif; ?>
+    <button class="a-btn a-btn-soft"><?= $row['document_context'] !== '' ? 'Сохранить отметку' : 'Снять прежнее подтверждение' ?></button>
+  </form>
+  <?php endif; ?>
   <div class="av-pv">
     <section class="a-card av-pv-photos"><h2>Фото <small class="a-muted"><?= count($ad['Images'] ?? []) ?> из <?= AVITO_PHOTOS_MAX ?></small></h2>
       <?php if (!empty($ad['Images'])): ?><ul><?php foreach (array_slice($p['photos'], 0, AVITO_PHOTOS_MAX) as $i => $ph): ?><li><img src="<?= h(img_url($ph, 400)) ?>" alt="Фото <?= $i + 1 ?>"></li><?php endforeach; ?></ul>
@@ -1093,7 +1119,7 @@ a_head('Авито', '/avito');
   </div>
   <div class="av-bulk-actions">
     <button class="a-btn a-btn-primary" type="submit" name="publish_selected" value="1" formnovalidate>Отправить на Авито</button>
-    <button class="a-btn a-btn-soft" type="button" data-avito-bulk-open hidden>Цена и снятие</button>
+    <button class="a-btn a-btn-soft" type="button" data-avito-bulk-open hidden>Действия</button>
   </div>
   <dialog class="av-dialog" data-avito-bulk-dialog aria-labelledby="av-bulk-title">
     <header class="av-dialog-head">
@@ -1104,6 +1130,13 @@ a_head('Авито', '/avito');
     <section class="av-bulk-panel"><h3>Цена и скидка</h3><div class="av-bulk-price"><div class="av-bulk-disc"><label for="av-bulk-discount" class="a-lbl">Скидка, %</label><div class="discount-step"><input id="av-bulk-discount" name="discount" type="number" min="0" max="90" step="any" inputmode="decimal" data-percent-step><div class="discount-step-buttons"><button type="button" data-discount-step="-1" aria-label="Уменьшить скидку">−</button><button type="button" data-discount-step="1" aria-label="Увеличить скидку">+</button></div></div></div><button class="a-btn a-btn-tone a-tone-mint" type="submit" name="op" value="discount">Задать скидку</button></div>
     <div class="av-bulk-reset"><button class="a-btn a-btn-soft" type="submit" name="op" value="discount_reset" formnovalidate>Сбросить скидку</button><button class="a-btn a-btn-soft" type="submit" name="op" value="price_reset" formnovalidate>Сбросить свою цену и название</button></div></section>
     <section class="av-bulk-panel"><h3>Снятие с публикации</h3><p>Исключить товары из следующих загрузок. Авито может снять объявления.</p><button class="a-btn a-btn-tone a-tone-danger" type="submit" name="op" value="exclude" formnovalidate>Исключить из выгрузки</button></section>
+    <?php if (is_owner()): ?>
+    <section class="av-bulk-panel av-bulk-docs"><h3>Разрешительные документы</h3>
+      <p>Проверьте документы и маркировку отдельно для каждого отмеченного товара.</p>
+      <label class="av-chk"><input type="checkbox" name="document_attestation" value="1"> Подтверждаю, что для отмеченных товаров остальные разрешительные документы не требуются. Несу ответственность за достоверность данных.</label>
+      <button class="a-btn a-btn-soft" type="submit" name="op" value="document_confirm" formnovalidate>Сохранить подтверждение</button>
+    </section>
+    <?php endif; ?>
     </div>
   </dialog>
   <p class="av-bulk-hint a-muted" data-avito-scope-hint>Изменения применяются к отмеченным товарам или текущему фильтру. Выборочная отправка сохраняет остальные объявления.</p>

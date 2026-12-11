@@ -87,6 +87,36 @@ function catalog_append_inferred_compat(array &$product,array $models): void {
   }
 }
 
+/** Explicit compatibility from a linked seller card, resolved against the site's vehicle catalogue. */
+function catalog_marketplace_compat(array $attributes): array {
+  $fits = [];
+  $index = catalog_compat_model_index();
+  foreach ($attributes as $label => $values) {
+    if (!in_array(product_spec_label_key($label), [
+      'модельавтомобиля', 'маркаимодельавтомобиля', 'маркаавтомобиля', 'совместимыеавтомобили', 'совместимостьсавтомобилями',
+    ], true)) continue;
+    foreach (mp_fact_values($values) as $value) foreach (list_split($value) as $token) {
+      $from = $to = null;
+      if (preg_match('~^(.+?)\s*[ (]+((?:19|20)[0-9]{2})(?:\s*[-–—]\s*((?:19|20)[0-9]{2}))?[ )]*$~uD', $token, $m)) {
+        $token = trim($m[1]);
+        $from = (int)$m[2];
+        $to = (int)($m[3] ?? $m[2]);
+        if ($from > $to) continue;
+      }
+      $models = $index[norm_code($token)] ?? [];
+      if (count($models) !== 1) continue;
+      $model = reset($models);
+      $key = $model['model_id'] . ':' . $from . ':' . $to;
+      $fits[$key] = compat_row_norm($model + [
+        'year_from' => $from, 'year_to' => $to, 'inferred' => true, 'note' => 'Из карточки маркетплейса',
+      ]) + ['marketplace_compat' => true];
+    }
+  }
+  $dated = [];
+  foreach ($fits as $fit) if ($fit['year_from']) $dated[$fit['model_id']] = true;
+  return array_filter($fits, static fn($fit) => $fit['year_from'] || empty($dated[$fit['model_id']]));
+}
+
 /** Все опубликованные товары с характеристиками, фото и совместимостью — каталог небольшой, фильтруем в памяти */
 function products_all($includeHidden = false, bool $refresh = false, ?array $only = null) {
   static $cache = [];
@@ -142,7 +172,22 @@ function products_all($includeHidden = false, bool $refresh = false, ?array $onl
       FROM compat c JOIN models m ON m.id = c.model_id JOIN makes mk ON mk.id = m.make_id WHERE c.product_id IN ($ids) ORDER BY c.sort, c.id") as $c) {
     $list[$c['product_id']]['compat'][] = compat_row_norm($c);
   }
-  foreach ($list as &$entry) catalog_append_inferred_compat($entry,catalog_product_inferred_models($entry));
+  $unmapped = array_keys(array_filter($list, static fn($entry) => !$entry['compat']));
+  $marketplaceFits = [];
+  if ($unmapped) {
+    $fitIds = implode(',', $unmapped);
+    foreach (q_all("SELECT c.product_id, json_extract(c.payload,'$.attributes') AS attrs
+      FROM mp_product_content c JOIN mp_product_ids i
+      ON i.product_id=c.product_id AND i.market=c.market AND i.external_id=c.external_id AND i.retired=0
+      WHERE c.product_id IN ($fitIds)") as $source) {
+      $fits = catalog_marketplace_compat(json_decode($source['attrs'] ?? '', true) ?: []);
+      if ($fits) $marketplaceFits[$source['product_id']] = ($marketplaceFits[$source['product_id']] ?? []) + $fits;
+    }
+  }
+  foreach ($list as $id => &$entry) {
+    if (isset($marketplaceFits[$id])) $entry['compat'] = array_values($marketplaceFits[$id]);
+    else catalog_append_inferred_compat($entry, catalog_product_inferred_models($entry));
+  }
   unset($entry);
   foreach(q_all("SELECT key,value FROM settings WHERE key GLOB 'row_stock.*'") as $item) {
     $id=(int)substr($item['key'],10);

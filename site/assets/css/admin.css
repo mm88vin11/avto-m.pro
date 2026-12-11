@@ -801,6 +801,8 @@ ul.tg-how { padding-left: 20px; }
 .av-bulk-actions [hidden] { display: none; }
 .av-dialog[data-avito-bulk-dialog] { position: fixed; inset: 0; margin: auto; }
 .av-bulk-options { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.av-bulk-docs { grid-column: 1 / -1; }
+.av-bulk-docs .a-btn { align-self: flex-start; }
 .av-audit-result p { max-width: 32ch; margin: 4px 0; overflow-wrap: anywhere; }
 .av-audit-result a, .av-audit-result .a-pill { display: block; width: fit-content; }
 .av-row .av-row-ready { color: var(--ok); font-weight: 650; }
