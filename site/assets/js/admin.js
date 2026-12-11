@@ -358,7 +358,7 @@
     });
   });
 
-  // раздел «Авито»: строки сохраняются сами, цена на лету, групповые действия, категории, пример цены в настройках
+  // раздел «Авито»: явное сохранение строки, цена на лету, групповые действия, категории
   (function () {
     var rows = $('[data-avito-rows]'), bulk = $('[data-avito-bulk]'), cats = $('[data-avito-cats]'), demo = $('[data-avito-price-demo]');
     if (!rows && !bulk && !cats && !demo) return;
@@ -387,11 +387,12 @@
 
     if (rows && window.fetch) {
       var rounding = Math.max(1, Number(rows.getAttribute('data-rounding')) || 1);
-      rows.classList.add('av-auto');
+      rows.classList.add('av-explicit');
       var recalc = function (form) {
         var li = form.closest('.av-row'), out = form.querySelector('[data-avito-total]');
-        var fixed = parseInt(String(form.elements.price_fixed.value).replace(/\D/g, ''), 10);
-        if (fixed > 0) { out.textContent = money(fixed); return; }
+        var fixedText = String(form.elements.price_fixed.value).trim().replace(/\s/g, '');
+        var fixed = /^\d+$/.test(fixedText) ? Number(fixedText) : 0;
+        if (fixed > 0 && fixed <= 10000000) { out.textContent = money(fixed); return; }
         var base = Number(li.getAttribute('data-base'));
         if (!base) { out.textContent = '—'; return; }
         var dField = form.elements.discount;
@@ -401,7 +402,8 @@
       var save = function (form, flag) {
         if (form._busy) { form._again = true; form._againFlag = flag || form._againFlag; return; }
         clearTimeout(form._t);
-        form._busy = true; form.setAttribute('aria-busy', 'true');
+        form._busy = true; form._changedWhileBusy = false; form.setAttribute('aria-busy', 'true');
+        form.querySelector('[data-avito-save]').disabled = true;
         say(form, 'Сохраняем…');
         fetch(form.action, { method: 'POST', body: new FormData(form), headers: { 'X-Avito': '1', 'X-CSRF': csrf }, credentials: 'same-origin' })
           .then(function (r) { return r.json().catch(function () { throw new Error(''); }); })
@@ -410,10 +412,14 @@
             var li = form.closest('.av-row'), tpl = d.createElement('template');
             tpl.innerHTML = j.html.trim();
             var fresh = tpl.content.firstElementChild;
-            ['[data-avito-st]', '[data-avito-tags]'].forEach(function (s) { var a = li.querySelector(s), b = fresh.querySelector(s); if (a && b) a.innerHTML = b.innerHTML; });
+            ['[data-avito-st]', '[data-avito-tags]'].forEach(function (s) { var a = li.querySelector(s), b = fresh.querySelector(s); if (a && b) { var open = a.querySelector('details[open]'); a.innerHTML = b.innerHTML; if (open && a.querySelector('details')) a.querySelector('details').open = true; } });
+            var title = li.querySelector('.av-name'), newTitle = fresh.querySelector('.av-name');
+            if (title && newTitle) title.textContent = newTitle.textContent;
             li.setAttribute('data-base', fresh.getAttribute('data-base'));
-            if (!form._again) { var o = form.querySelector('[data-avito-total]'), n = fresh.querySelector('[data-avito-total]'); if (o && n) o.textContent = n.textContent; }
-            say(form, j.msg, 'ok');
+            var wb = form.querySelector('[data-avito-wb]'), newWb = fresh.querySelector('[data-avito-wb]'); if(wb && newWb) wb.textContent = newWb.textContent;
+            var newDisc = fresh.querySelector('input[name=discount]'); if(newDisc) { form.elements.discount.placeholder = newDisc.placeholder; form.elements.discount.title = newDisc.title; }
+            if (!form._again && !form._changedWhileBusy) { var o = form.querySelector('[data-avito-total]'), n = fresh.querySelector('[data-avito-total]'); if (o && n) o.textContent = n.textContent; }
+            form._dirty = !!form._again || !!form._changedWhileBusy; say(form, form._dirty ? 'Есть несохранённые изменения' : j.msg, form._dirty ? 'dirty' : 'ok');
             if (flag) toast(j.msg);
           })
           .catch(function (err) {
@@ -421,7 +427,7 @@
             if (flag) { flag.checked = !flag.checked; toast(err && err.message ? err.message : 'Не удалось сохранить'); }
           })
           .finally(function () {
-            form._busy = false; form.removeAttribute('aria-busy');
+            form._busy = false; form.removeAttribute('aria-busy'); form.querySelector('[data-avito-save]').disabled = false;
             if (form._again) { var f2 = form._againFlag; form._again = false; form._againFlag = null; save(form, f2); }
           });
       };
@@ -429,44 +435,64 @@
         var form = e.target.closest('[data-avito-row]');
         if (!form || e.target.type === 'checkbox') return;
         if (e.target.name === 'discount' || e.target.name === 'price_fixed') recalc(form);
-        say(form, 'Изменено — сохраним через секунду', 'dirty');
-        clearTimeout(form._t); form._t = setTimeout(function () { save(form); }, 1200);
+        form._dirty = true; if(form._busy) form._changedWhileBusy = true;
+        say(form, 'Есть несохранённые изменения', 'dirty');
       });
       rows.addEventListener('change', function (e) {
         var form = e.target.closest('[data-avito-row]');
         if (!form) return;
-        if (e.target.hasAttribute('data-avito-flag')) save(form, e.target);
-        else { clearTimeout(form._t); save(form); }
+        form._dirty = true; if(form._busy) form._changedWhileBusy = true;
+        say(form, 'Есть несохранённые изменения', 'dirty');
       });
       rows.addEventListener('submit', function (e) {
         var form = e.target.closest('[data-avito-row]');
         if (form) { e.preventDefault(); save(form); }
       });
+      window.addEventListener('beforeunload', function(e){if($$('[data-avito-row]',rows).some(function(f){return f._dirty||f._busy;})){e.preventDefault();e.returnValue='';}});
       rows.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' && e.target.matches('[data-avito-row] input:not([type=checkbox])')) { e.preventDefault(); save(e.target.form); }
+        if (e.key === 'Enter' && e.target.matches('[data-avito-row] input:not([type=checkbox])')) { e.preventDefault(); if (!e.target.form._busy) e.target.form.requestSubmit(e.target.form.querySelector('[data-avito-save]')); }
       });
     }
 
     if (bulk) {
-      var all = $('[data-avito-all]', bulk), count = $('[data-avito-count]', bulk), op = $('[data-avito-op]', bulk), disc = $('[data-avito-op-discount]', bulk);
+      var all = $('[data-avito-all]', bulk), count = $('[data-avito-count]', bulk), hint = $('[data-avito-scope-hint]', bulk);
       var boxes = function () { return $$('input[name="ids[]"][form="av-bulk"]'); };
-      var sync = function () {
+      var scopeSync = function () {
+        var scope = bulk.querySelector('input[name="scope"]:checked');
+        var full = scope && scope.value === 'all';
+        $$('button[name="op"], #av-bulk-discount, [data-avito-op-discount] button, .av-bulk-disc [data-discount-step]', bulk).forEach(function(b){b.disabled=!!full;});
+        hint.textContent = full ? 'Весь каталог — только отправка. Для изменения цен или снятия выберите отмеченные товары либо текущий фильтр.' : 'Изменения применяются к отмеченным товарам или текущему фильтру. Выборочная отправка сохраняет остальные объявления.';
+      };
+      var sync = function (fromBoxes) {
         var list = boxes(), n = list.filter(function (b) { return b.checked; }).length;
         count.textContent = n;
         all.checked = n > 0 && n === list.length; all.indeterminate = n > 0 && n < list.length;
-        if (n) { var sel = bulk.querySelector('input[name="scope"][value="selected"]'); if (sel) sel.checked = true; }
+        if (fromBoxes) bulk.querySelector('input[name="scope"][value="selected"]').checked = true;
+        scopeSync();
       };
-      var opSync = function () { disc.hidden = op.value !== 'discount'; };
-      all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); sync(); });
-      d.addEventListener('change', function (e) { if (e.target.matches && e.target.matches('input[name="ids[]"][form="av-bulk"]')) sync(); });
-      op.addEventListener('change', opSync);
+      all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); sync(true); });
+      d.addEventListener('change', function (e) { if (e.target.matches && e.target.matches('input[name="ids[]"][form="av-bulk"]')) sync(true); });
+      bulk.addEventListener('change', function(e){if(e.target.name==='scope')scopeSync();});
+      bulk.addEventListener('keydown', function(e){if(e.key==='Enter' && e.target.name==='discount'){e.preventDefault();var b=bulk.querySelector('button[name="op"][value="discount"]');if(!b.disabled)bulk.requestSubmit(b);}});
       bulk.addEventListener('submit', function (e) {
+        if(rows && $$('[data-avito-row]',rows).some(function(f){return f._dirty||f._busy;})) { e.preventDefault(); toast('Сначала сохраните изменённые объявления.'); return; }
         var scope = bulk.querySelector('input[name="scope"]:checked');
-        if (scope && scope.value === 'selected' && !boxes().some(function (b) { return b.checked; })) { e.preventDefault(); toast('Отметьте товары галочками или выберите «Все по фильтру»'); return; }
-        if (op.value === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); return; }
-        if (scope && scope.value === 'filter' && !confirm('Применить к ' + (bulk.elements.filter_ids.value.split(',').filter(Boolean).length) + ' товарам по фильтру?')) e.preventDefault();
+        var n = scope && scope.value === 'filter' ? bulk.elements.filter_ids.value.split(',').filter(Boolean).length : boxes().filter(function(b){return b.checked;}).length;
+        var publishing = e.submitter && e.submitter.name === 'publish_selected';
+        var op = e.submitter && e.submitter.name === 'op' ? e.submitter.value : '';
+        if (!publishing && !op) { e.preventDefault(); toast('Выберите действие.'); return; }
+        if ((!scope || scope.value !== 'all') && !n) { e.preventDefault(); toast('Отметьте товары или выберите «Все по фильтру»'); return; }
+        if (publishing) {
+          var target = scope && scope.value === 'all' ? 'весь каталог' : n + ' товаров';
+          if (!confirm('Отправить ' + target + ' на Авито? Остальные позиции сохранятся. Внеплановый запуск обрабатывает весь файл и может повлечь расходы.')) e.preventDefault();
+          return;
+        }
+        if (scope && scope.value === 'all') { e.preventDefault(); toast('Для изменения цен или снятия выберите отмеченные товары или все по фильтру'); return; }
+        if (op === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); return; }
+        if (op === 'exclude') { if (!confirm('Исключить ' + n + ' товаров из выгрузки? Авито может снять их с публикации.')) e.preventDefault(); return; }
+        if (scope && scope.value === 'filter' && !confirm('Применить изменение к ' + n + ' товарам по фильтру?')) e.preventDefault();
       });
-      opSync(); sync();
+      sync(false);
     }
 
     if (cats) {

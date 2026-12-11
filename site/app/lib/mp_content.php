@@ -125,10 +125,10 @@ function mp_attach_reference(int $id,string $code,string $sku,string $link,strin
       $changes[]='links';
     }
     if ($changes) version_add('product',$id,product_snapshot($id),'publish','Привязка к маркетплейсу');
-    $db->commit();
+    $db->exec('COMMIT');
     return $changes;
   } catch (Throwable $e) {
-    if ($db->inTransaction()) $db->rollBack();
+    try { $db->exec('ROLLBACK'); } catch (Throwable $ignored) {}
     throw $e;
   }
 }
@@ -146,7 +146,7 @@ function mp_photo_inputs(array $items): array {
   $urls=[];
   foreach ($items as $item) {
     $url=is_array($item) ? ($item['url'] ?? $item['image'] ?? $item['src'] ?? '') : $item;
-    if (mp_photo_url_ok($url)) $urls[$url]=$url;
+    if (mp_photo_url_ok($url)) { $key=implode(':',mp_photo_identity($url)); $urls[$key]??=$url; }
   }
   return array_values($urls);
 }
@@ -222,9 +222,9 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
         $canonical=$tradeCode ?? (isset(PRODUCT_DIMENSIONS[$name]) ? $name : null);
         $a=$canonical ? ($byCode[$canonical] ?? null) : ($known[$key] ?? null);
         if (!$a) {
-          $code = 'mp_' . substr(hash('sha256',$key),0,20);
-          $aid = q_ins('attributes',['code'=>$code,'name'=>$name,'type'=>'text','filter'=>0,'sort'=>1000]);
-          $known[$key] = $a = ['id'=>$aid,'type'=>'text','code'=>$code];
+          $attributeCode = 'mp_' . substr(hash('sha256',$key),0,20);
+          $aid = q_ins('attributes',['code'=>$attributeCode,'name'=>$name,'type'=>'text','filter'=>0,'sort'=>1000]);
+          $known[$key] = $a = ['id'=>$aid,'type'=>'text','code'=>$attributeCode];
         }
         $sourceKey='wb_attribute.'.$a['id'];
         if (!setting_raw($sourceKey)) setting_save($sourceKey,true);
@@ -277,9 +277,9 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
         $stamp['source'] = ['wb'=>'WB','ozon'=>'Ozon','ymarket'=>'Яндекс Маркет'][$code];
         setting_save('mp_import_stamp.'.$id, $stamp);
       }
-      $db->commit();
+      $db->exec('COMMIT');
       return array_values($changes);
-  } catch (Throwable $e) { if ($db->inTransaction()) $db->rollBack(); throw $e; }
+  } catch (Throwable $e) { try { $db->exec('ROLLBACK'); } catch (Throwable $ignored) {} throw $e; }
 }
 
 function mp_import_content(bool $restoreDeleted = false, string $only = '') {
@@ -311,13 +311,14 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
         }
         foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand,$externalId,$taxonomy]) {
           $sku = trim((string)$sku);
-          if ($sku === '') { $stats['incomplete']++; continue; }
+          if ($sku === '' && ($code!=='wb' || $externalId==='')) { $stats['incomplete']++; continue; }
           try {
-            if (count($offers[mb_strtolower($sku)] ?? []) > 1 || count($externalIds[$externalId] ?? []) > 1) {
+            if (($code!=='wb' && count($offers[mb_strtolower($sku)] ?? []) > 1) || count($externalIds[$externalId] ?? []) > 1) {
               throw new DomainException('Площадка вернула неоднозначную пару артикула и ID.');
             }
             $matched = mp_resolve_product($code,$externalId,$sku,$link);
             $id = $matched['id'];
+            if ($code==='wb' && !$id && count($offers[mb_strtolower($sku)] ?? [])>1) throw new DomainException('Несколько новых nmID с одним артикулом продавца. Укажите точные ссылки в карточках сайта; спорные товары не создаются.');
             $deleted = $matched['deleted'] || (!$id && q_val('SELECT 1 FROM mp_excluded_skus WHERE sku=?',[$sku]));
             if ($deleted && !$restoreDeleted) { $stats['deleted_skipped']++; continue; }
             if (!$id && $externalId === '') throw new DomainException('API не вернул ID карточки. Товар не создан.');
@@ -363,6 +364,7 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
     }
     mp_refresh_prices($cfg,$report['errors']);
     setting_save('mp_content_last',$report);
+    if (function_exists('avito_touch')) avito_touch();
     return $report;
   } finally { fclose($lock); }
 }

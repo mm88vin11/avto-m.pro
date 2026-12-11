@@ -4,7 +4,7 @@
  *  Ozon — Seller API (Client-Id + Api-Key, ключ с правами на чтение товаров);
  *  Wildberries — токен с доступом к «Контенту», «Ценам и скидкам» и «Статистике».
  * Ключи хранятся в настройках (раздел «Товары → Маркетплейсы», видит только владелец).
- * Товар на сайте и на маркетплейсе связываются по артикулу: «11-10262-HB» = offer_id на Ozon = артикул продавца на WB.
+ * WB: связь по nmID; vendorCode — изменяемый артикул продавца. Ozon — по сохранённому ID или первичной привязке.
  * Изменения пишутся сразу в опубликованный товар и в его черновик, если он есть; в историю товара — запись «Маркетплейсы».
  */
 if (!defined('AVTOM')) { http_response_code(404); exit; }
@@ -111,31 +111,35 @@ function mp_wb_cards($content, $h) {
   throw new RuntimeException('Wildberries превысил предел страниц каталога.');
 }
 
-/** Wildberries: карточки и остатки → [артикул => ['url', 'stock']] */
+/** Wildberries: cards and stocks keyed by immutable nmID, never vendorCode. */
 function mp_wb_fetch($token) {
   $content = rtrim(cfg('wb_content_api') ?: 'https://content-api.wildberries.ru', '/');
   $stats = rtrim(cfg('wb_stats_api') ?: 'https://statistics-api.wildberries.ru', '/');
   $h = ['Authorization: ' . $token];
-  $out = []; $duplicates = [];
-    foreach (mp_wb_cards($content, $h) as $c) {
-      if (empty($c['vendorCode']) || empty($c['nmID'])) continue;
-      $offer = (string)$c['vendorCode'];
-      if (isset($duplicates[$offer])) continue;
-      if (isset($out[$offer]) && $out[$offer]['external_id'] !== mp_external_id($c['nmID'])) {
-        unset($out[$offer]);
-        $duplicates[$offer] = true;
-        $out['__conflict'][] = 'Wildberries · '.$offer.': несколько карточек с одним артикулом.';
-        continue;
-      }
-      $out[$offer] = ['url' => 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx', 'stock' => null, 'external_id' => mp_external_id($c['nmID'])];
+  $out=[]; $ambiguous=[];
+  foreach (mp_wb_cards($content,$h) as $c) {
+    $id=mp_external_id($c['nmID'] ?? '');
+    if ($id==='') continue;
+    $offer=trim((string)($c['vendorCode'] ?? ''));
+    if (isset($ambiguous[$id])) continue;
+    if (isset($out[$id]) && $out[$id]['offer']!==$offer) {
+      unset($out[$id]); $ambiguous[$id]=true;
+      $out['__conflict'][]='Wildberries · nmID '.$id.': API вернул разные артикулы продавца. Повторите синхронизацию.';
+      continue;
     }
-  // остатки на складах WB
+    $out[$id]=['url'=>'https://www.wildberries.ru/catalog/'.$id.'/detail.aspx','stock'=>null,'external_id'=>$id,'offer'=>$offer];
+  }
   try {
-    $r = mp_http('GET', $stats . '/api/v1/supplier/stocks?dateFrom=2019-06-20', $h);
-    $qty = [];
-    foreach ($r as $s) if (is_array($s) && isset($s['supplierArticle'])) $qty[(string)$s['supplierArticle']] = ($qty[(string)$s['supplierArticle']] ?? 0) + (int)($s['quantity'] ?? 0);
-    foreach ($qty as $vc => $n) if (isset($out[$vc])) $out[$vc]['stock'] = $n > 0;
-  } catch (Throwable $e) { $out['__warn'][] = 'Остатки WB не получены: ' . $e->getMessage(); }
+    $r=mp_http('GET',$stats.'/api/v1/supplier/stocks?dateFrom=2019-06-20',$h);
+    $qty=[];
+    foreach ($r as $row) {
+      if (!is_array($row)) continue;
+      $id=mp_external_id($row['nmId'] ?? $row['nmID'] ?? '');
+      if ($id==='' || !isset($out[$id]) || !isset($row['quantity']) || !is_numeric($row['quantity'])) continue;
+      $qty[$id]=($qty[$id] ?? 0)+max(0,(int)$row['quantity']);
+    }
+    foreach($qty as $id=>$n) $out[$id]['stock']=$n>0;
+  } catch(Throwable $e) { $out['__warn'][]='Остатки WB не получены: '.$e->getMessage(); }
   return $out;
 }
 
@@ -146,7 +150,7 @@ function mp_wb_fetch($token) {
 function mp_sync($dry = false, $who = 'Маркетплейсы') {
   @set_time_limit(300);
   $cfg = mp_api_settings();
-  $rep = ['at' => now(), 'dry' => $dry, 'ozon' => null, 'wb' => null, 'errors' => [], 'conflicts'=>[], 'changed' => [], 'missing' => [], 'matched' => 0];
+  $rep = ['at' => now(), 'dry' => $dry, 'ozon' => null, 'wb' => null, 'errors' => [], 'conflicts'=>[], 'changed' => [], 'wb_renamed'=>[], 'missing' => [], 'matched' => 0];
   $src = [];
   if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) {
     try { $src['ozon'] = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key']); $rep['ozon'] = count($src['ozon']); }
@@ -160,9 +164,10 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
 
   $seen = [];
   foreach ($src as $code => $list) foreach ($list as $offer => $info) {
+    $offer=(string)($info['offer'] ?? $offer);
     try {
       $match = mp_resolve_product($code,$info['external_id'],(string)$offer,$info['url']);
-      if (!$match['id'] || $match['deleted']) { $rep['missing'][$code][] = $offer; continue; }
+      if (!$match['id'] || $match['deleted']) { $rep['missing'][$code][] = $code==='wb' ? 'nmID '.$info['external_id'].' · '.$offer : $offer; continue; }
       $id = $match['id'];
       if (isset($seen[$id][$code])) {
         $seen[$id][$code] = false;
@@ -179,7 +184,7 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
     $p = q_one('SELECT id,sku,name,stock FROM products WHERE id=?',[$id]);
     if (!$p) continue;
     $rep['matched']++;
-    $upd = [];
+    $upd = []; $renamed=[];
     try {
       if (!$dry) db()->beginTransaction();
       foreach ($byMp as $code => $info) {
@@ -191,6 +196,10 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
           if ($reason = mp_link_conflict($id,$code,$url)) throw new DomainException($reason);
           $upd[$code.'_url'] = $url;
           if (!$dry) mp_link_set($id,$code,$url);
+        }
+        if ($code==='wb') {
+          $oldOffer=(string)q_val('SELECT offer_code FROM mp_product_ids WHERE market=? AND external_id=?',['wb',$info['external_id']]);
+          if ($oldOffer!=='' && $info['offer']!=='' && $oldOffer!==$info['offer']) $renamed=['id'=>$id,'nmID'=>$info['external_id'],'from'=>$oldOffer,'to'=>$info['offer']];
         }
         if (!$dry) mp_identity_save($id,$code,$info['external_id'],$info['offer'],$url);
       }
@@ -213,6 +222,7 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
         version_add('product',$id,product_snapshot($id),'publish',$who);
       }
       if (!$dry) db()->commit();
+      if ($renamed) $rep['wb_renamed'][]=$renamed;
       if ($upd) $rep['changed'][] = $p + ['fields'=>$upd];
     } catch (Throwable $e) {
       if (!$dry && db()->inTransaction()) db()->rollBack();
@@ -220,6 +230,6 @@ function mp_sync($dry = false, $who = 'Маркетплейсы') {
       $rep[$group][] = $p['sku'].': '.$e->getMessage();
     }
   }
-  if (!$dry) { mp_refresh_prices($cfg,$rep['errors']); setting_save('mp_api_last', $rep); }
+  if (!$dry) { mp_refresh_prices($cfg,$rep['errors']); setting_save('mp_api_last', $rep); if (function_exists('avito_touch')) avito_touch(); }
   return $rep;
 }

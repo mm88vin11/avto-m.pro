@@ -79,16 +79,18 @@ if (a_require_post()) {
 $last = setting_raw('mp_api_last');
 $mask = fn($v) => $v === '' ? '' : '••••••';
 $priceStatus = [];
-$publishedSku = array_fill_keys(array_column(q_all('SELECT sku FROM products WHERE published=1'),'sku'),true);
+$publishedProducts=array_column(q_all('SELECT id,sku,wb_url,ozon_url FROM products WHERE published=1'),null,'id');
+product_links_load($publishedProducts);
+$publishedSku=array_fill_keys(array_column($publishedProducts,'sku'),true);
 foreach (setting_raw('mp_display_prices') ?: [] as $code=>$snapshot) {
-  $prices = array_intersect_key($snapshot['items'] ?? [],$publishedSku);
+  $prices = $code==='wb' ? array_values(array_filter(array_map(fn($p)=>mp_price_snapshot_pair($snapshot,$p,'wb'),$publishedProducts))) : array_intersect_key($snapshot['items'] ?? [],$publishedSku);
   $priceStatus[$code] = ['at'=>(int)($snapshot['at'] ?? 0),'buyer'=>count(array_filter($prices, fn($x)=>mp_buyer_price($x) !== null)),'promotion'=>count(array_filter($prices, fn($x)=>mp_promotion_price($x) !== null)),'count'=>count($prices)];
 }
 $labels = ['wb_url' => 'ссылка WB', 'ozon_url' => 'ссылка Ozon', 'price_from' => 'стоимость', 'stock' => 'наличие'];
 a_head('Маркетплейсы', '/products');
 ?>
 <div class="a-page-head"><div><a class="a-back" href="/admin/products"><?= a_icon('arrow-left') ?>Товары</a><h1>Маркетплейсы</h1>
-  <p class="a-muted">Подгрузка ссылок, цен и наличия с Ozon и Wildberries по API, цены Яндекс Маркета и кнопки площадок на сайте. Связь сохраняется по ID карточки площадки. При первой привязке используются ссылка или однозначное совпадение артикула.</p></div>
+  <p class="a-muted">Подгрузка ссылок, цен и наличия с Ozon и Wildberries по API, цены Яндекс Маркета и кнопки площадок на сайте. Wildberries: связь только по артикулу WB (nmID) или точной ссылке на карточку. Артикул продавца обновляется отдельно, внутренний артикул сайта не меняется. Ozon использует собственные правила привязки.</p></div>
   <div class="a-head-btns"><a class="a-btn a-btn-ghost" href="#stores"><?= a_icon('bag') ?><span>Кнопки площадок</span></a></div></div>
 
 <?php if ($priceStatus): ?>
@@ -107,9 +109,10 @@ a_head('Маркетплейсы', '/products');
   <ul class="a-mini">
     <?php if ($report['ozon'] !== null): ?><li>Ozon: товаров у продавца — <b><?= (int)$report['ozon'] ?></b></li><?php endif; ?>
     <?php if ($report['wb'] !== null): ?><li>Wildberries: карточек — <b><?= (int)$report['wb'] ?></b></li><?php endif; ?>
-    <li>Совпало с сайтом по артикулу — <b><?= (int)$report['matched'] ?></b>; <?= $report['dry'] ? 'изменится' : 'обновлено' ?> — <b><?= count($report['changed']) ?></b></li>
+    <li>Сопоставлено с товарами сайта — <b><?= (int)$report['matched'] ?></b>; <?= $report['dry'] ? 'изменится' : 'обновлено' ?> — <b><?= count($report['changed']) ?></b></li>
     <?php foreach ($report['errors'] as $e): ?><li class="a-err"><?= h($e) ?></li><?php endforeach; ?>
   </ul>
+  <?php if (!empty($report['wb_renamed'])): ?><details class="a-details" open><summary>Изменения артикулов продавца WB: <?= count($report['wb_renamed']) ?></summary><p>Связь с товаром сохранена по nmID. Внутренние артикулы не изменяются.</p><ul class="import-results"><?php foreach ($report['wb_renamed'] as $r): ?><li><a href="/admin/products/<?= (int)$r['id'] ?>">WB <?= h($r['nmID']) ?></a> · <?= h($r['from']) ?> → <?= h($r['to']) ?></li><?php endforeach; ?></ul></details><?php endif; ?>
   <?php if ($report['changed']): ?>
   <table class="a-table a-table-compact"><thead><tr><th>Артикул</th><th>Товар</th><th>Что</th></tr></thead><tbody>
     <?php foreach (array_slice($report['changed'], 0, 200) as $c): ?><tr><td><a href="/admin/products/<?= (int)$c['id'] ?>"><?= h($c['sku']) ?></a></td><td><?= h($c['name']) ?></td><td><?= h(implode(', ', array_map(fn($k) => $labels[$k] ?? $k, array_keys($c['fields'])))) ?></td></tr><?php endforeach; ?>
@@ -118,7 +121,7 @@ a_head('Маркетплейсы', '/products');
   <?php foreach ($report['missing'] as $mp => $list): ?>
     <details class="a-details"><summary>Есть на <?= $mp === 'wb' ? 'Wildberries' : 'Ozon' ?>, но нет на сайте — <?= count($list) ?></summary><p class="a-muted"><?= h(implode(', ', array_slice($list, 0, 300))) ?></p><p class="a-hint">Для публикации новых товаров с названием и фото запустите импорт в блоке «Фото, описание и характеристики».</p></details>
   <?php endforeach; ?>
-  <?php if ($report['dry'] && $report['changed']): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="sync">
+  <?php if ($report['dry'] && ($report['changed'] || !empty($report['wb_renamed']))): ?><form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="sync">
     <?php foreach (['links'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($cfg[$k]) ?>"><?php endforeach; ?><?php if (($cfg['promotion'] ?? '1') === '1'): ?><input type="hidden" name="promotion" value="1"><?php endif; ?><?php if ($cfg['stock'] === '1'): ?><input type="hidden" name="stock" value="1"><?php endif; ?><?php if ($cfg['auto'] === '1'): ?><input type="hidden" name="auto" value="1"><?php endif; ?>
     <?php foreach (['ozon_client_id', 'ozon_api_key', 'wb_token', 'ymarket_business_id', 'ymarket_token'] as $k): ?><input type="hidden" name="<?= $k ?>" value="<?= h($mask($cfg[$k])) ?>"><?php endforeach; ?>
     <button class="a-btn a-btn-primary" type="submit">Применить эти изменения</button></form><?php endif; ?>

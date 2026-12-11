@@ -86,7 +86,11 @@ try {
         // подгрузка с маркетплейсов раз в сутки, если включена в «Товары → Маркетплейсы»
         require_once APP_DIR . '/lib/marketplace.php';
         $mc = mp_api_settings(); $ml = setting_raw('mp_api_last');
-        if ($mc['auto'] === '1' && (!$ml || strtotime($ml['at']) < time() - 20 * 3600)) { $r = mp_sync(false, 'Автоподгрузка'); echo "\nmarketplaces: " . count($r['changed']) . ' updated' . ($r['errors'] ? ', errors: ' . implode('; ', $r['errors']) : ''); }
+        try {
+          if ($mc['auto'] === '1' && (!$ml || strtotime($ml['at']) < time() - 20 * 3600)) { $r = mp_sync(false, 'Автоподгрузка'); echo "\nmarketplaces: " . count($r['changed']) . ' updated' . ($r['errors'] ? ', errors: ' . implode('; ', $r['errors']) : ''); }
+        } catch (Throwable $e) { log_err('marketplaces cron: ' . $e->getMessage()); echo "\nmarketplaces: error"; }
+        try { require_once APP_DIR.'/lib/photo_scan.php'; $scan=gallery_scan_pending(120,[],15); echo "\nphoto scan: ".($scan['ready']??0); }
+        catch(Throwable $e){ log_err('photo scan cron: '.$e->getMessage()); }
         echo "\n" . avito_cron(); // Авито: файл, фото, статусы, запуск загрузки
       }
       else not_found();

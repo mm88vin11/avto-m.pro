@@ -96,34 +96,36 @@ function product_gallery_sources(array $photos): array {
   return $hasWildberries ? $preferred : $photos;
 }
 
-function product_gallery_unique(array $photos): array {
-  $photos=product_gallery_sources($photos);
-  if (count($photos)<2) return $photos;
-  $ids=implode(',',array_map('intval',array_column($photos,'id')));
-  if ($ids==='') return $photos;
-  $fingerprints=array_column(q_all("SELECT photo_id,signature FROM photo_fingerprints WHERE photo_id IN ($ids)"),'signature','photo_id');
-  $kept=$seen=$signatures=$duplicates=[];
+/** Снимки каталога загружаются пачками, без N+1 запросов в разделе Авито. */
+function gallery_fingerprints_for_products(array $products): array {
+  $ids=[]; foreach($products as $p) foreach($p['photos']??[] as $ph) if((int)($ph['id']??0)>0) $ids[(int)$ph['id']]=true;
+  return gallery_fingerprints(array_keys($ids));
+}
+function gallery_fingerprints(array $ids): array {
+  $out=[]; $ids=array_values(array_unique(array_filter(array_map('intval',$ids),fn($id)=>$id>0)));
+  foreach(array_chunk($ids,800) as $chunk) $out+=array_column(q_all('SELECT photo_id,signature FROM photo_fingerprints WHERE photo_id IN ('.implode(',',$chunk).')'),'signature','photo_id');
+  return $out;
+}
+/** Для редактирования оставляем все разные ракурсы, для витрины — прежний приоритет WB. */
+function product_gallery_unique(array $photos, ?array $fingerprints=null, bool $preferWb=true): array {
+  if($preferWb) $photos=product_gallery_sources($photos);
+  if (!$photos) return [];
+  $bulk=$fingerprints!==null;
+  $fingerprints??=gallery_fingerprints(array_column($photos,'id'));
+  $kept=$seen=$signatures=[];
   foreach ($photos as $photo) {
-    // Accept snapshot rows containing only a photo ID as well as storefront rows.
-    $row=isset($photo['file']) ? $photo : photo_row($photo['id']);
+    $id=(int)($photo['id']??0); if($id<=0)continue;
+    $row=isset($photo['file']) ? $photo : photo_row($id);
     if (!$row) continue;
-    $key=($row['ext'] ?? '').':'.$row['file'];
-    if (($row['ext'] ?? '') === 'cdn') $key=implode(':',mp_photo_identity($row['file']));
-    if (isset($seen[$key])) continue;
-    $seen[$key]=true;
-    $signature=$fingerprints[$photo['id']] ?? '';
-    if ($signature==='' && ($row['ext'] ?? '')!=='cdn') $signature=gallery_local_signature($row) ?? '';
-    if ($signature!=='') {
-      foreach ($duplicates as $prior) if (gallery_matches_saved_duplicate($signature,$prior)) {
-        $duplicates[]=$signature;
-        continue 2;
-      }
-      foreach ($signatures as $prior) if (gallery_images_match($signature,$prior)) {
-        $duplicates[]=$signature;
-        continue 2;
-      }
-    }
-    if ($signature!=='') $signatures[]=$signature;
+    $key=($row['ext']??'').':'.($row['file']??'');
+    if (($row['ext']??'')==='cdn') { if(!mp_photo_url_ok($row['file']))continue; $key=implode(':',mp_photo_identity($row['file'])); }
+    if(isset($seen['id:'.$id])||isset($seen['src:'.$key]))continue;
+    $signature=$fingerprints[$id]??'';
+    // Без загрузок с CDN в запросе страницы. Старые локальные снимки сравниваем по сохранённому отпечатку либо на витрине локально.
+    if($signature===''&&!$bulk&&($row['ext']??'')!=='cdn') $signature=gallery_local_signature($row)??'';
+    if($signature!=='') foreach($signatures as $prior) if(gallery_matches_saved_duplicate($signature,$prior)||($preferWb&&gallery_images_match($signature,$prior)))continue 2;
+    $seen['id:'.$id]=true;$seen['src:'.$key]=true;
+    if($signature!=='')$signatures[]=$signature;
     $kept[]=$photo;
   }
   return $kept;

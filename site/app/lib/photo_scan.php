@@ -1,11 +1,12 @@
 <?php
 if (!defined('AVTOM')) exit;
 
-function gallery_scan_pending(int $limit, array $products=[]): array {
+function gallery_scan_pending(int $limit, array $products=[], int $seconds=30): array {
   if (!function_exists('curl_multi_init') || !function_exists('imagecreatefromstring')) return ['status'=>'unavailable'];
   $lock=fopen(cfg('data_dir').'/photo-fingerprints.lock','c');
   if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) return ['status'=>'busy'];
   try {
+    $started=microtime(true);
     $limit=max(1,min(240,$limit));
     $onlyProducts=$products ? ' AND pp.product_id IN ('.implode(',',array_map('intval',$products)).')' : '';
     $queue=q_all("SELECT ph.id,ph.file,ph.ext FROM photos ph
@@ -13,12 +14,6 @@ function gallery_scan_pending(int $limit, array $products=[]): array {
       LEFT JOIN photo_fingerprints f ON f.photo_id=ph.id
       WHERE (f.photo_id IS NULL OR (f.signature='' AND f.retry_at>0 AND f.retry_at<=?))
       $onlyProducts
-    AND (ph.ext<>'cdn' OR ph.file GLOB '*wbbasket.ru/*' OR ph.file GLOB '*wb.ru/*'
-      OR ph.file GLOB '*wbcontent.net/*' OR ph.file GLOB '*wb-basket.ru/*' OR NOT EXISTS (
-        SELECT 1 FROM product_photos own JOIN photos wb ON wb.id=own.photo_id
-        WHERE own.product_id=pp.product_id AND wb.ext='cdn' AND
-          (wb.file GLOB '*wbbasket.ru/*' OR wb.file GLOB '*wb.ru/*' OR wb.file GLOB '*wbcontent.net/*' OR wb.file GLOB '*wb-basket.ru/*')
-      ))
       GROUP BY ph.id ORDER BY MAX(pp.product_id) DESC, ph.id LIMIT $limit",[time()]);
     $save=static function ($row,$signature,$retry): void {
       q('INSERT OR REPLACE INTO photo_fingerprints(photo_id,signature,retry_at)
@@ -26,6 +21,7 @@ function gallery_scan_pending(int $limit, array $products=[]): array {
     };
     $counts=['processed'=>0,'ready'=>0,'retry'=>0];
     foreach (array_chunk($queue,10) as $batch) {
+      if(microtime(true)-$started >= max(1,$seconds)) break;
       $multi=curl_multi_init();
       $handles=$bodies=[];
       foreach ($batch as $row) {
@@ -36,6 +32,11 @@ function gallery_scan_pending(int $limit, array $products=[]): array {
           $save($row,$signature,$signature ? 0 : time()+86400);
           if ($signature) $counts['ready']++; else $counts['retry']++;
           continue;
+        }
+        $cached=cfg('data_dir').'/avito-photos/'.$id.'.jpg';
+        if(is_file($cached)&&filesize($cached)>0&&filesize($cached)<6000000) {
+          $signature=gallery_image_signature((string)file_get_contents($cached));
+          if($signature){$save($row,$signature,0);$counts['ready']++;continue;}
         }
         if (!mp_photo_url_ok($row['file'])) { $save($row,null,0); continue; }
         $bodies[$id]='';
@@ -65,6 +66,7 @@ function gallery_scan_pending(int $limit, array $products=[]): array {
         }
       }
     }
+    if($counts['ready'] && function_exists('avito_touch')) avito_touch();
     return $counts;
   } finally { fclose($lock); }
 }

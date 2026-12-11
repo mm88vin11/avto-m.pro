@@ -3,8 +3,9 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 
 /* ================= справочники ================= */
 
-function categories_all($onlyPublished = true) {
+function categories_all($onlyPublished = true, bool $refresh = false) {
   static $c = [];
+  if ($refresh) $c = [];
   $k = (int)$onlyPublished;
   if (!isset($c[$k])) {
     $rows = q_all('SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.published = 1) AS cnt FROM categories c ' . ($onlyPublished ? 'WHERE c.published = 1 ' : '') . 'ORDER BY c.sort, c.name');
@@ -16,14 +17,16 @@ function categories_all($onlyPublished = true) {
 function categories_visible() { return array_filter(catalog_groups(), fn($c) => $c['cnt'] > 0); }
 function category_by_slug($slug) { foreach (catalog_groups() as $group) if ($group['slug']===$slug) return $group; $legacy = q_one('SELECT id,name FROM categories WHERE slug = ? AND published = 1', [$slug]); return $legacy ? catalog_groups()[catalog_group_for($legacy)] : null; }
 
-function brands_all($onlyPublished = true) {
+function brands_all($onlyPublished = true, bool $refresh = false) {
   static $b = [];
+  if ($refresh) $b = [];
   $k = (int)$onlyPublished;
   if (!isset($b[$k])) $b[$k] = array_column(q_all('SELECT b.*, (SELECT COUNT(*) FROM products p WHERE p.brand_id = b.id AND p.published = 1) AS cnt FROM brands b ' . ($onlyPublished ? 'WHERE b.published = 1 ' : '') . 'ORDER BY b.sort, b.name'), null, 'id');
   return $b[$k];
 }
-function attributes_all() {
+function attributes_all(bool $refresh = false) {
   static $a = null;
+  if ($refresh) $a = null;
   if ($a === null) $a = array_column(q_all('SELECT * FROM attributes ORDER BY sort, name'), null, 'id');
   return $a;
 }
@@ -85,14 +88,22 @@ function catalog_append_inferred_compat(array &$product,array $models): void {
 }
 
 /** Все опубликованные товары с характеристиками, фото и совместимостью — каталог небольшой, фильтруем в памяти */
-function products_all($includeHidden = false) {
+function products_all($includeHidden = false, bool $refresh = false, ?array $only = null) {
   static $cache = [];
+  if ($refresh) { $cache = []; categories_all(false, true); brands_all(false, true); attributes_all(true); product_spec_fields(true); }
   $k = (int)$includeHidden;
-  if (isset($cache[$k])) return $cache[$k];
-  $rows = q_all('SELECT * FROM products ' . ($includeHidden ? '' : 'WHERE published = 1 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.id=products.category_id AND c.published=0) ') . 'ORDER BY sort, id');
+  if ($only !== null) {
+    $only = array_values(array_unique(array_filter(array_map('intval', $only), fn($id) => $id > 0)));
+    if (!$only) return [];
+    if (isset($cache[$k])) return array_intersect_key($cache[$k], array_flip($only));
+  } elseif (isset($cache[$k])) return $cache[$k];
+  $where = [];
+  if (!$includeHidden) $where[] = 'published = 1 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.id=products.category_id AND c.published=0)';
+  if ($only !== null) $where[] = 'id IN (' . implode(',', $only) . ')';
+  $rows = q_all('SELECT * FROM products ' . ($where ? 'WHERE ' . implode(' AND ', $where) . ' ' : '') . 'ORDER BY sort, id');
   $list = [];
   foreach ($rows as $r) { $r['attrs'] = []; $r['photos'] = []; $r['compat'] = []; $list[$r['id']] = $r; }
-  if (!$list) return $cache[$k] = [];
+  if (!$list) { if ($only === null) $cache[$k] = []; return []; }
   $ids = implode(',', array_map('intval', array_keys($list)));
   $attrs = attributes_all();
   foreach (q_all("SELECT * FROM product_attrs WHERE product_id IN ($ids)") as $a) {
@@ -108,14 +119,13 @@ function products_all($includeHidden = false) {
   product_links_load($list);
   $savedPrices = setting_raw('mp_display_prices') ?: [];
   $manual=array_flip(array_column(q_all("SELECT substr(key,14) AS id FROM settings WHERE key LIKE 'manual_price.%' AND value='true'"),'id'));
-  $sales=setting_raw('wb_sales_month') ?: [];
   $salesByListing=setting_raw('wb_sales_by_listing') ?: [];
   $discounts = mp_discount_rules();
   $defaultDiscount = mp_discount_default();
   $manualMarketPrices = mp_manual_price_rows(array_keys($list));
   foreach ($list as &$entry) {
-    $listing=mp_price_listing_id('wb',$entry['links']['wb'] ?? '');
-    $entry['market_sales']=$salesByListing[$listing] ?? ($sales[$entry['sku']] ?? 0);
+    $listing=mp_wb_product_nm($entry);
+    $entry['market_sales']=$salesByListing[$listing] ?? 0;
     $manualPrices = $manualMarketPrices[$entry['id']] ?? [];
     $entry['manual_price']=isset($manual[$entry['id']]);
     $rule = $discounts[$entry['id']] ?? $defaultDiscount;
@@ -125,7 +135,7 @@ function products_all($includeHidden = false) {
     $entry['price_from'] = $entry['site_offer']['current'] ?? null;
   }
   unset($entry);
-  foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort") as $p) {
+  foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort, ph.id") as $p) {
     $list[$p['product_id']]['photos'][] = ['id' => (int)$p['id'], 'file' => $p['file'], 'ext' => $p['ext'], 'w' => $p['w'], 'h' => $p['h'], 'alt' => $p['alt']];
   }
   foreach (q_all("SELECT c.*, m.name AS model_name, m.slug AS model_slug, m.aliases AS model_aliases, mk.name AS make_name, mk.slug AS make_slug, mk.aliases AS make_aliases
@@ -142,7 +152,8 @@ function products_all($includeHidden = false) {
       $list[$id]['stock']=(is_numeric($value) && (int)$value===0) ? 'order' : 'in';
     }
   }
-  return $cache[$k] = $list;
+  if ($only === null) $cache[$k] = $list;
+  return $list;
 }
 function compat_row_norm($c) {
   return [

@@ -70,8 +70,9 @@ function product_dimension_specs(array $product): array {
   return $specs;
 }
 
-function product_spec_fields(): array {
+function product_spec_fields(bool $refresh = false): array {
   static $fields;
+  if ($refresh) $fields = null;
   return $fields ??= array_column(attributes_all(),null,'code');
 }
 
@@ -282,7 +283,7 @@ function product_trade_code_group(array $attribute): ?string {
   $key=product_spec_label_key($attribute['name']);
   return match (true) {
     (bool)preg_match('~тнв[еэ]д|tnved|^(?:код)?еаэс$|^eas$~u',$key) => 'trade-tnved',
-    (bool)preg_match('~окпд2?|окпо2|okpd2?|okpo2~u',$key) => 'trade-okpd2',
+    (bool)preg_match('~окпд2?|okpd2?~u',$key) => 'trade-okpd2',
     in_array($key,['кодпродавца','внутреннийкод','кодтовара'],true) => 'trade-seller-code',
     $key==='eanштрихкод' || (bool)preg_match('~^(?:код)?(?:ean(?:8|13)?|gtin(?:8|12|13|14)?|штрихкод(?:товара|ean(?:8|13)?)?|баркод(?:товара)?|barcode)$~uD',$key) => 'trade-ean',
     default=>null,

@@ -37,7 +37,12 @@ function mp_link_owners(string $code, string $key): array {
   foreach ($rows as $row) {
     if (mp_link_key($code, $row['url']) === $key) $owners[] = (int)$row['product_id'];
   }
-  return $owners;
+  if ($code==='wb' && preg_match('~^listing:([1-9][0-9]*)$~D',$key,$m)) {
+    foreach(q_all("SELECT p.id,p.wb_url FROM products p WHERE instr(coalesce(p.wb_url,''),?)>0 AND NOT EXISTS (SELECT 1 FROM product_links pl JOIN marketplaces m ON m.id=pl.mp_id WHERE pl.product_id=p.id AND m.code='wb')",[$m[1]]) as $r) {
+      if (mp_link_key('wb',$r['wb_url'])===$key) $owners[]=(int)$r['id'];
+    }
+  }
+  return array_values(array_unique($owners));
 }
 
 function mp_product_link(int $id, string $code): string {
@@ -53,8 +58,50 @@ function mp_link_conflict(int $id, string $code, string $url): ?string {
   return null;
 }
 
+/** WB: numeric article (nmID) is the identity; seller article is mutable metadata. */
+function mp_wb_resolve_product(string $externalId, string $offer, string $link): array {
+  $externalId = mp_external_id($externalId);
+  if ($externalId === '' || mp_link_key('wb',$link) !== 'listing:'.$externalId) {
+    throw new DomainException('WB не вернул корректный артикул WB (nmID). Карточка не изменена.');
+  }
+  $identity=q_one('SELECT product_id,retired,listing_key FROM mp_product_ids WHERE market=? AND external_id=?',['wb',$externalId]);
+  $key='listing:'.$externalId;
+  $owners=mp_link_owners('wb',$key);
+  if (count($owners)>1) throw new DomainException('Один артикул WB привязан к нескольким товарам. Проверьте ссылки; автоматическое объединение отключено.');
+  if ($identity && (int)$identity['retired'] && (!$owners || $identity['listing_key']!==$key)) {
+    throw new DomainException('Привязка WB отключена вручную. Для восстановления укажите точную ссылку на карточку.');
+  }
+  if ($identity && !$identity['product_id'] && !(int)$identity['retired']) {
+    if ($owners) throw new DomainException('Ранее удалённый nmID уже указан в другой карточке. Проверьте привязку вручную.');
+    return ['id'=>0,'deleted'=>true];
+  }
+  $id=(int)($identity['product_id'] ?? $owners[0] ?? 0);
+  if ($id) {
+    if ($owners && $owners[0]!==$id) throw new DomainException('Сохранённый nmID и ссылка принадлежат разным товарам.');
+    $bound=(string)q_val('SELECT external_id FROM mp_product_ids WHERE market=? AND product_id=?',['wb',$id]);
+    if ($bound!=='' && $bound!==$externalId) throw new DomainException('У товара уже привязан другой nmID.');
+    $old=mp_product_link($id,'wb');
+    if ($old==='') $old=(string)q_val('SELECT wb_url FROM products WHERE id=?',[$id]);
+    if ($old!=='' && mp_link_key('wb',$old)!==$key) throw new DomainException('Ссылка WB не соответствует сохранённому nmID.');
+    return ['id'=>$id,'deleted'=>false];
+  }
+  // A pending edit may contain an exact WB URL not yet published. Do not create a second card.
+  foreach (q_all("SELECT entity_id,data FROM drafts WHERE entity='product' AND instr(data,?)>0",[$externalId]) as $draft) {
+    $d=json_decode($draft['data'],true);
+    if (is_array($d) && mp_link_key('wb',(string)($d['links']['wb'] ?? $d['wb_url'] ?? ''))===$key) {
+      throw new DomainException('Артикул WB уже указан в черновике товара №'.$draft['entity_id'].'. Опубликуйте правки перед импортом.');
+    }
+  }
+  // Internal SKU is never an identity for WB; only use it as a collision guard before creation.
+  if ($offer!=='' && q_val("SELECT id FROM products WHERE sku=? COLLATE NOCASE OR (sku_norm<>'' AND sku_norm=?) LIMIT 1",[$offer,norm_code($offer)])) {
+    throw new DomainException('Артикул продавца совпал с внутренним артикулом, но nmID не привязан. Укажите точную ссылку WB в существующей карточке.');
+  }
+  return ['id'=>0,'deleted'=>false];
+}
+
 /** Resolve within a marketplace first. The seller code can bootstrap a candidate with a free slot. */
 function mp_resolve_product(string $code, string $externalId, string $offer, string $link): array {
+  if ($code==='wb') return mp_wb_resolve_product($externalId,$offer,$link);
   $result = ['id'=>0, 'deleted'=>false];
   $identity = $externalId !== '' ? q_one('SELECT product_id,retired,listing_key FROM mp_product_ids WHERE market=? AND external_id=?', [$code,$externalId]) : null;
   $key = mp_link_key($code,$link);
@@ -90,6 +137,7 @@ function mp_resolve_product(string $code, string $externalId, string $offer, str
 
 function mp_identity_save(int $id, string $code, string $externalId, string $offer, string $link, bool $restore = false): bool {
   if ($externalId === '') return false;
+  if ($code==='wb' && $offer==='') $offer=(string)q_val('SELECT offer_code FROM mp_product_ids WHERE market=? AND external_id=?',[$code,$externalId]);
   $key = mp_link_key($code,$link);
   $relinked = $key !== '' && mp_link_key($code,mp_product_link($id,$code)) === $key;
   return q("INSERT INTO mp_product_ids(market,external_id,product_id,offer_code,listing_key) VALUES(?,?,?,?,?)

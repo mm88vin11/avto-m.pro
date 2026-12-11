@@ -258,6 +258,7 @@ if ($sub === 'list-edit' && a_require_post()) {
       list_edit_product($id,trim($_POST['sku'] ?? ''),list_edit_price($_POST['price'] ?? ''));
       $message='Изменения сохранены.';
     }
+    avito_touch();
     $db->commit();
     if ($inline) {
       $rowId=(int)($_POST['market_price'] ?? $_POST['discount_one'] ?? $_POST['id'] ?? 0);
@@ -361,7 +362,12 @@ if ($sub === '') {
   $total = (int)q_val('SELECT COUNT(*)'.$productFrom.$where,$params);
   $draftCount = (int)q_val("SELECT COUNT(*) FROM drafts WHERE entity='product'");
   $qty = "CASE WHEN coalesce(stock.value,'') != '' AND json_valid(stock.value) AND json_extract(stock.value,'$') NOT GLOB '*[^0-9]*' THEN CAST(json_extract(stock.value,'$') AS INTEGER) END";
-  $orders = "(SELECT CAST(j.value AS INTEGER) FROM settings sales, json_each(sales.value) j WHERE sales.key='wb_sales_month' AND j.key=p.sku LIMIT 1)";
+  $wbUrl = "COALESCE((SELECT pl.url FROM product_links pl JOIN marketplaces m ON m.id=pl.mp_id WHERE pl.product_id=p.id AND m.code='wb'), p.wb_url, '')";
+  $wbPath = "substr($wbUrl,instr($wbUrl,'/catalog/')+9)";
+  $wbFromUrl = "CASE WHEN instr($wbUrl,'/catalog/')>0 THEN CASE WHEN instr($wbPath,'/')>0 THEN substr($wbPath,1,instr($wbPath,'/')-1) ELSE $wbPath END END";
+  $wbSaved = "(SELECT external_id FROM mp_product_ids WHERE market='wb' AND product_id=p.id AND retired=0)";
+  $wbId = "CASE WHEN $wbSaved IS NOT NULL AND $wbUrl<>'' AND coalesce($wbFromUrl,'')<>$wbSaved THEN NULL ELSE coalesce($wbSaved,$wbFromUrl) END";
+  $orders = "(SELECT CAST(j.value AS INTEGER) FROM settings sales, json_each(sales.value) j WHERE sales.key='wb_sales_by_listing' AND j.key=$wbId LIMIT 1)";
   $order = match ($sort) {
     'popular' => "coalesce($orders,0) DESC, p.views DESC, p.sort,p.id",
     'qty_desc' => "$qty IS NULL,$qty DESC,p.sort,p.id",
@@ -409,7 +415,7 @@ if ($sub === '') {
   $pageHref = fn($n) => '/admin/products?'.http_build_query($listQuery + ['page'=>$n]);
   $listBack=http_build_query($listQuery);
   $editHref = '/admin/products/list-edit?'.http_build_query($listQuery+['page'=>$page]);
-  $sales = setting_raw('wb_sales_month') ?: [];
+  $sales=setting_raw('wb_sales_by_listing') ?: [];
   $editorReady=array_fill_keys(array_column($editorProducts,'id'),true);
   if ($editorBatch) {
     private_headers();
@@ -877,9 +883,10 @@ a_head($title, '/products');
       <section class="a-card a-step" id="photos">
         <h2><span class="a-step-n">2</span>Фото</h2>
         <p class="a-step-hint">Первое фото — главное в каталоге. Можно загрузить сразу несколько.</p>
-        <?php $publicPhotos=array_column(product_gallery_unique($data['photos']),'id'); ?>
+        <?php $publicPhotos=array_column(product_gallery_unique($data['photos']),'id'); $editPhotos=product_gallery_unique($data['photos'],null,false); ?>
+        <?php if(count($editPhotos)<count($data['photos'])): ?><p class="a-hint">Повторные снимки скрыты (<?= count($data['photos'])-count($editPhotos) ?>). При сохранении останутся уникальные фотографии.</p><?php endif; ?>
         <div class="a-photos" data-photos>
-          <?php foreach ($data['photos'] as $i => $ph): $r = photo_row($ph['id']); if (!$r) continue; ?>
+          <?php foreach ($editPhotos as $i => $ph): $r = photo_row($ph['id']); if (!$r) continue; ?>
             <div class="a-ph" draggable="true"><img src="<?= h(img_url($r, 400)) ?>" alt=""><input type="hidden" name="photos[<?= $i ?>][id]" value="<?= (int)$r['id'] ?>"><input class="a-ph-alt" name="photos[<?= $i ?>][alt]" value="<?= h($ph['alt']) ?>" placeholder="Подпись к фото" aria-label="Подпись к фото"><?php if (!in_array((int)$r['id'],$publicPhotos,true)): ?><small class="a-muted">Не выводится на витрине</small><?php endif; ?><button type="button" class="a-ph-del" data-ph-del aria-label="Убрать фото"><?= a_icon('close') ?></button></div>
           <?php endforeach; ?>
         </div>
@@ -891,6 +898,9 @@ a_head($title, '/products');
         <h2><span class="a-step-n">3</span>Ссылки на маркетплейсы и цена</h2>
         <p class="a-step-hint">Скопируйте адрес карточки товара с Wildberries, Ozon, Авито или Яндекс Маркета и нажмите «Опубликовать». Пустое поле скрывает кнопку на витрине.</p>
         <?php $dl = draft_links($data); $mpsAll = marketplaces_all(); ?>
+        <?php if ($id): $wbIdentity=q_one("SELECT external_id,offer_code FROM mp_product_ids WHERE market='wb' AND product_id=? AND retired=0",[$id]); $wbNm=mp_external_id(mp_price_listing_id('wb',$dl['wb'] ?? '')); ?>
+          <?php if ($wbIdentity || $wbNm): ?><p class="a-hint"><b>Артикул WB (nmID):</b> <?= h($wbIdentity['external_id'] ?? $wbNm) ?><?php if (!empty($wbIdentity['offer_code'])): ?> · <b>Артикул продавца WB:</b> <?= h($wbIdentity['offer_code']) ?><?php endif; ?>. Внутренний артикул сайта хранится отдельно.</p><?php endif; ?>
+        <?php endif; ?>
         <div class="a-row2 a-mp-links">
           <?php foreach ($mpsAll as $code => $m): $dom = list_split($m['domains'] ?? '')[0] ?? ''; ?>
             <?= a_field('links[' . $code . ']', 'Ссылка на ' . $m['name'] . ((int)$m['active'] ? '' : ' (кнопка выключена)'), $dl[$code] ?? '', ['type' => 'url', 'optional' => true, 'placeholder' => 'https://' . ($dom ?: '…') . '/…', 'error' => $errors['link_' . $code] ?? '', 'attrs' => ' data-mp-domains="' . h(json_encode(list_split($m['domains'] ?? ''))) . '"']) ?>

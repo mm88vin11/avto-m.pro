@@ -145,6 +145,7 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
     }
     draft_drop('product', $id);
     version_add('product', $id, product_snapshot($id), 'publish', $note);
+    if (function_exists('avito_touch')) avito_touch();
     if ($ownsTransaction) db()->commit();
   } catch (Throwable $e) {
     if ($ownsTransaction) db()->rollBack();

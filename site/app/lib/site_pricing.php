@@ -70,7 +70,27 @@ function mp_price_listing_id(string $code, string $url): string {
   return $pattern && preg_match($pattern,$path,$match) ? $match[1] : '';
 }
 
+/** WB article from saved identity or a validated product URL. Conflicts are not priced. */
+function mp_wb_product_nm(array $product): string {
+  $id=mp_external_id($product['market_ids']['wb'] ?? '');
+  $url=(string)($product['links']['wb'] ?? $product['wb_url'] ?? '');
+  $linked=$url!=='' && mp_link_ok($url,'wb') ? mp_external_id(mp_price_listing_id('wb',$url)) : '';
+  if ($id!=='' && $url!=='' && $id!==$linked) return '';
+  return $id!=='' ? $id : $linked;
+}
+
 function mp_price_snapshot_pair(array $snap, array $product, string $code): array {
+  if ($code==='wb') {
+    $nm=mp_wb_product_nm($product);
+    if ($nm==='') return [];
+    $previous=$snap['archive']['listings'][$nm] ?? [];
+    if ((string)($previous['listing_id'] ?? '')!==$nm) $previous=[];
+    // New snapshots are indexed by nmID. Old snapshots contain a listing-to-seller-code index.
+    $index=$snap['listing_skus'][$nm] ?? $nm;
+    $pair=$snap['items'][$index] ?? [];
+    if ((string)($pair['listing_id'] ?? '')!==$nm) return $previous;
+    return mp_buyer_price($pair) || mp_promotion_price($pair) || !$previous ? $pair : $previous;
+  }
   $listing = mp_price_listing_id($code,(string)($product['links'][$code] ?? $product[$code.'_url'] ?? ''));
   $externalId = (string)($product['market_ids'][$code] ?? '');
   $archive=$snap['archive'] ?? [];

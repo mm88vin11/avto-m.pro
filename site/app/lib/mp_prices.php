@@ -15,16 +15,17 @@ function mp_wb_prices($token, &$errors) {
     $data = mp_http('GET', $base . '/api/v2/list/goods/filter?limit=1000&offset=' . $offset, ['Authorization: '.$token]);
     $items = $data['data']['listGoods'] ?? [];
     foreach ($items as $item) {
-      $sku = trim($item['vendorCode'] ?? '');
-      if ($sku === '' || ($item['currencyIsoCode4217'] ?? 'RUB') !== 'RUB') continue;
-      $ids[(int)$item['nmID']] = $sku;
+      $nm=mp_external_id($item['nmID'] ?? '');
+      if ($nm==='' || ($item['currencyIsoCode4217'] ?? 'RUB') !== 'RUB') continue;
+      $ids[$nm]=true;
+      $sku=$nm;
       foreach ($item['sizes'] ?? [] as $size) {
         $p = mp_price_pair($size['discountedPrice'] ?? $size['price'] ?? 0, $size['price'] ?? 0, 'seller');
         if (!$p) continue;
         if ($p['old'] !== null) $p['kind']='promotion';
         $previous=$result[$sku] ?? null;
         if (!$previous || [$p['kind']!=='promotion',$p['current']] < [$previous['kind']!=='promotion',$previous['current']]) {
-          $result[$sku]=$p+['listing_id'=>(int)$item['nmID']];
+          $result[$sku]=$p+['listing_id'=>$nm];
         }
       }
     }
@@ -53,8 +54,8 @@ function mp_wb_prices($token, &$errors) {
     }
     if ($items === null && $publicEndpoint === null) break;
     foreach ($items ?? [] as $item) {
-      $sku = $ids[(int)($item['id'] ?? 0)] ?? null;
-      if (!$sku) continue;
+      $sku=mp_external_id($item['id'] ?? '');
+      if ($sku==='' || !isset($ids[$sku])) continue;
       $publicCards++;
       $supplier = (int)($item['supplierId'] ?? 0);
       if ($supplier>0) $storeIds[$supplier]=($storeIds[$supplier] ?? 0)+1;
@@ -64,7 +65,7 @@ function mp_wb_prices($token, &$errors) {
         $p = mp_price_pair(($price['product'] ?? 0)/100,($price['basic'] ?? 0)/100,'display');
         if ($p && $p['old'] !== null && (!$best || $p['current']<$best['current'])) $best=$p;
       }
-      if ($best) $result[$sku]=$best+['listing_id'=>(int)$item['id']];
+      if ($best) $result[$sku]=$best+['listing_id'=>$sku];
     }
   }
   $display = count(array_filter($result,fn($p)=>$p['kind']==='display'));
@@ -210,20 +211,18 @@ function mp_refresh_prices($cfg,&$errors) {
       setting_save('wb_sales_attempt',time());
       try {
         $orders=mp_http('GET','https://statistics-api.wildberries.ru/api/v1/supplier/orders?dateFrom='.date('Y-m-d',strtotime('-29 days')),['Authorization: '.$cfg['wb_token']],null,15);
-        $counts=[];$listings=[];
+        $listings=[];
         foreach ($orders as $order) {
-          $sku=$order['supplierArticle'] ?? '';
-          if ($sku!=='' && empty($order['isCancel'])) {
-            $counts[$sku]=($counts[$sku] ?? 0)+1;
-            $listing=(string)($order['nmId'] ?? $order['nmID'] ?? '');
+          if (empty($order['isCancel'])) {
+            $listing=mp_external_id($order['nmId'] ?? $order['nmID'] ?? '');
             if ($listing!=='') $listings[$listing]=($listings[$listing] ?? 0)+1;
           }
         }
-        if ($listings) setting_save('wb_sales_by_listing',$listings);
-        setting_save('wb_sales_month',$counts);
+        setting_save('wb_sales_by_listing',$listings);
       } catch (Throwable $e) { $errors[]='Заказы WB: '.$e->getMessage(); }
     }
     setting_save('mp_display_prices',$saved);
+    if (function_exists('avito_touch')) avito_touch();
   } finally {
     fclose($lock);
   }

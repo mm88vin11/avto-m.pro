@@ -41,7 +41,7 @@
         <?php if (isset($editorReady[$p['id']])) { require __DIR__.'/product-row-editor.php'; } else { ?>
           <div class="inline-product-fields row-editor-placeholder" data-editor-pending role="status">Загружаем параметры товара…</div>
         <?php } ?>
-        <?php if ($sales): ?><small class="row-orders-count">Заказы WB за 30 дней: <?= (int)($sales[$p['sku']] ?? 0) ?></small><?php endif; ?>
+        <?php if ($wbNm=mp_wb_product_nm($plinks[$p['id']])): ?><small class="row-orders-count">Артикул WB: <?= h($wbNm) ?><?php if ($sales): ?> · Заказы WB за 30 дней: <?= (int)($sales[$wbNm] ?? 0) ?><?php endif; ?></small><?php endif; ?>
         <small class="row-edit-status" data-row-edit-status role="status"></small>
       </li>
       <?php endforeach; ?>
