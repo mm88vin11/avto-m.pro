@@ -754,3 +754,45 @@ ul.tg-how { padding-left: 20px; }
 @media(max-width:1240px){.av-row{grid-template-columns:24px 56px minmax(0,1fr) minmax(0,1fr);grid-template-areas:"sel img main st" "edit edit edit edit";min-height:0}.av-row .av-edit{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.av-row .av-row-links{grid-column:1/-1}.av-img{width:56px;height:56px}.av-editor .av-more-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:760px){.av-row{grid-template-columns:24px 56px minmax(0,1fr);grid-template-areas:"sel img main" "st st st" "edit edit edit";padding:14px}.av-row .av-edit{grid-template-columns:1fr}.av-editor .av-more-grid{grid-template-columns:1fr}.av-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.av-stats .a-stat{min-height:90px}.av-row-summary{grid-template-columns:1fr 1fr}.av-bulk-sel{width:100%}.av-bulk-do,.av-other{width:100%}.av-bulk-do>.a-btn{width:100%}.av-bulk-label{margin-bottom:0}}
 @media(prefers-reduced-motion:reduce){.av-row *,.av-overview *,.av-bulk *{animation:none!important;transition:none!important}}
+
+/* Avito uses the product-list controls with a modal row editor. */
+.av-statuses { margin-bottom: 12px; }
+.av-statuses [aria-current] { outline: 2px solid currentColor; outline-offset: -2px; }
+.av-filters[data-avito-filters] { margin-bottom: 0; }
+.av-filter-feedback { min-height: 1.5em; margin: 4px 0 8px; }
+[data-avito-results] { overflow-anchor: none; }
+[data-avito-results][aria-busy] { cursor: progress; }
+.av-row {
+  grid-template-columns: 24px 64px minmax(0, 1fr) minmax(0, .6fr) auto;
+  grid-template-areas: "sel img main st action";
+  align-items: center;
+  min-height: 90px;
+}
+.av-row .av-st { padding: 0; border: 0; background: transparent; }
+.av-row .av-st-top { margin: 0; }
+.av-row .av-row-price { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.av-row .av-name { overflow-wrap: anywhere; }
+.av-edit-trigger { grid-area: action; justify-self: start; }
+.av-dialog {
+  box-sizing: border-box;
+  width: min(680px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overscroll-behavior: contain;
+  padding: clamp(14px, 3vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  color: var(--ink);
+  overflow: auto;
+}
+.av-dialog::backdrop { background: rgb(9 17 29 / 56%); }
+.av-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.av-dialog-head h2 { margin: 0; overflow-wrap: anywhere; }
+#av-issues { scroll-margin-top: 85px; }
+@media (max-width: 760px) {
+  .av-row {
+    grid-template-columns: 24px 56px minmax(0, 1fr);
+    grid-template-areas: "sel img main" ". st st" ". action action";
+    align-items: start;
+  }
+}

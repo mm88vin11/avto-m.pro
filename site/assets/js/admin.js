@@ -360,7 +360,7 @@
 
   // раздел «Авито»: явное сохранение строки, цена на лету, групповые действия, категории
   (function () {
-    var rows = $('[data-avito-rows]'), bulk = $('[data-avito-bulk]'), cats = $('[data-avito-cats]'), demo = $('[data-avito-price-demo]');
+    var rows = $('[data-avito-results]'), bulk = $('[data-avito-bulk]'), cats = $('[data-avito-cats]'), demo = $('[data-avito-price-demo]');
     if (!rows && !bulk && !cats && !demo) return;
     var money = function (n) { return Math.round(n).toLocaleString('ru-RU').replace(/\s/g, ' ') + ' ₽'; };
     var num = function (v) { return Number(String(v).replace(',', '.').replace(/[^\d.]/g, '')); };
@@ -377,17 +377,27 @@
     }
     d.addEventListener('click', function (e) {
       var b = e.target.closest('[data-discount-step]');
-      if (b && b.closest('[data-avito-rows],[data-avito-bulk]')) step(b.closest('.discount-step').querySelector('[data-percent-step]'), Number(b.getAttribute('data-discount-step')));
+      if (b && b.closest('[data-avito-results],[data-avito-bulk]')) step(b.closest('.discount-step').querySelector('[data-percent-step]'), Number(b.getAttribute('data-discount-step')));
     });
     d.addEventListener('keydown', function (e) {
       var f = e.target;
-      if (!f.matches || !f.matches('[data-percent-step]') || !f.closest('[data-avito-rows],[data-avito-bulk]') || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      if (!f.matches || !f.matches('[data-percent-step]') || !f.closest('[data-avito-results],[data-avito-bulk]') || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       e.preventDefault(); step(f, e.key === 'ArrowUp' ? 1 : -1);
     });
 
     if (rows && window.fetch) {
       var rounding = Math.max(1, Number(rows.getAttribute('data-rounding')) || 1);
-      rows.classList.add('av-explicit');
+      rows.addEventListener('click', function (event) {
+        const opener = event.target.closest('[data-avito-edit]');
+        const closer = event.target.closest('[data-avito-close]');
+        if (closer) closer.closest('dialog').close();
+        if (!opener || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const dialog = opener.closest('.av-row').querySelector('dialog');
+        if (typeof dialog.showModal === 'function') {
+          event.preventDefault();
+          dialog.showModal();
+        }
+      });
       var recalc = function (form) {
         var li = form.closest('.av-row'), out = form.querySelector('[data-avito-total]');
         var fixedText = String(form.elements.price_fixed.value).trim().replace(/\s/g, '');
@@ -412,7 +422,10 @@
             var li = form.closest('.av-row'), tpl = d.createElement('template');
             tpl.innerHTML = j.html.trim();
             var fresh = tpl.content.firstElementChild;
-            ['[data-avito-st]', '[data-avito-tags]'].forEach(function (s) { var a = li.querySelector(s), b = fresh.querySelector(s); if (a && b) { var open = a.querySelector('details[open]'); a.innerHTML = b.innerHTML; if (open && a.querySelector('details')) a.querySelector('details').open = true; } });
+            ['[data-avito-st]', '[data-avito-tags]'].forEach(function (s) {
+              var current = li.querySelector(s), next = fresh.querySelector(s);
+              if (current && next) current.replaceChildren(...next.childNodes);
+            });
             var title = li.querySelector('.av-name'), newTitle = fresh.querySelector('.av-name');
             if (title && newTitle) title.textContent = newTitle.textContent;
             li.setAttribute('data-base', fresh.getAttribute('data-base'));
@@ -475,6 +488,7 @@
       bulk.addEventListener('change', function(e){if(e.target.name==='scope')scopeSync();});
       bulk.addEventListener('keydown', function(e){if(e.key==='Enter' && e.target.name==='discount'){e.preventDefault();var b=bulk.querySelector('button[name="op"][value="discount"]');if(!b.disabled)bulk.requestSubmit(b);}});
       bulk.addEventListener('submit', function (e) {
+        if (rows?.getAttribute('aria-busy') === 'true') { e.preventDefault(); return; }
         if(rows && $$('[data-avito-row]',rows).some(function(f){return f._dirty||f._busy;})) { e.preventDefault(); toast('Сначала сохраните изменённые объявления.'); return; }
         var scope = bulk.querySelector('input[name="scope"]:checked');
         var n = scope && scope.value === 'filter' ? bulk.elements.filter_ids.value.split(',').filter(Boolean).length : boxes().filter(function(b){return b.checked;}).length;
@@ -493,6 +507,94 @@
         if (scope && scope.value === 'filter' && !confirm('Применить изменение к ' + n + ' товарам по фильтру?')) e.preventDefault();
       });
       sync(false);
+
+      const filters = $('[data-avito-filters]');
+      if (filters && rows && window.fetch && window.AbortController) {
+        const feedback = $('[data-avito-filter-feedback]');
+        const statuses = $$('[data-avito-status]');
+        let request;
+        let timer;
+        const fields = Array.from(filters.elements).filter(field => field.name);
+        const hasDraft = () => $$('[data-avito-row]', rows).some(form => form._dirty || form._busy);
+        function updateFields(url) {
+          for (const field of fields) field.value = url.searchParams.get(field.name) || '';
+        }
+        function formUrl() {
+          const url = new URL(filters.action);
+          for (const field of fields) if (field.value) url.searchParams.set(field.name, field.value);
+          return url;
+        }
+        function filter(url, historyMode, delay = 0) {
+          clearTimeout(timer);
+          request?.abort();
+          if (hasDraft()) {
+            rows.removeAttribute('aria-busy');
+            feedback.textContent = 'Сохраните изменения в объявлении, затем повторите поиск.';
+            if (historyMode === 'pop') history.replaceState(null, '', formUrl());
+            return;
+          }
+          const current = new AbortController();
+          request = current;
+          rows.setAttribute('aria-busy', 'true');
+          feedback.textContent = 'Обновляем список…';
+          timer = setTimeout(async () => {
+            try {
+              const response = await fetch(url, { signal: current.signal, credentials: 'same-origin' });
+              if (response.redirected) { location.assign(response.url); return; }
+              if (!response.ok) throw new Error();
+              const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+              const next = $('[data-avito-results]', doc);
+              if (!next) throw new Error();
+              if (request !== current || current.signal.aborted) return;
+              if (hasDraft()) {
+                feedback.textContent = 'Сохраните изменения в объявлении, затем повторите поиск.';
+                return;
+              }
+
+              const oldPager = d.activeElement?.closest('.av-pages');
+              rows.replaceChildren(...next.childNodes);
+              for (const status of statuses) {
+                const replacement = $('[data-avito-status="' + status.dataset.avitoStatus + '"]', doc);
+                status.href = replacement.getAttribute('href');
+                status.replaceChildren(...replacement.childNodes);
+                if (replacement.hasAttribute('aria-current')) status.setAttribute('aria-current', 'true');
+                else status.removeAttribute('aria-current');
+              }
+              bulk.elements.filter_ids.value = $('#av-bulk [name="filter_ids"]', doc).value;
+              bulk.elements.back.value = $('#av-bulk [name="back"]', doc).value;
+              $('[data-avito-filter-count]', bulk).textContent = $('[data-avito-filter-count]', doc).textContent;
+              sync(true);
+              updateFields(url);
+              if (historyMode === 'push' && url.href !== location.href) history.pushState(null, '', url);
+              if (historyMode === 'replace') history.replaceState(null, '', url);
+              if (oldPager) (rows.querySelector('.av-pages [aria-current]') || filters.elements.q).focus({ preventScroll: true });
+              feedback.textContent = rows.querySelector('.av-count').textContent.trim().split(' · ')[0];
+            } catch (error) {
+              if (!current.signal.aborted) feedback.textContent = 'Не удалось обновить список. Нажмите «Найти», чтобы повторить.';
+            } finally {
+              if (request === current) rows.removeAttribute('aria-busy');
+            }
+          }, delay);
+        }
+        filters.elements.q.addEventListener('input', event => {
+          if (!event.isComposing) filter(formUrl(), 'replace', 300);
+        });
+        filters.elements.q.addEventListener('compositionend', () => filter(formUrl(), 'replace', 300));
+        filters.addEventListener('change', event => {
+          if (event.target.matches('select')) filter(formUrl(), 'push');
+        });
+        filters.addEventListener('submit', event => {
+          event.preventDefault();
+          filter(formUrl(), 'push');
+        });
+        d.addEventListener('click', event => {
+          const link = event.target.closest('a[data-avito-filter-link], a[data-avito-status]');
+          if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          filter(new URL(link.href), 'push');
+        });
+        window.addEventListener('popstate', () => filter(new URL(location.href), 'pop'));
+      }
     }
 
     if (cats) {

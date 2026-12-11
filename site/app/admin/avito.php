@@ -58,12 +58,17 @@ function av_row(array $row, array $cats, string $back): string {
     </div>
     <div class="av-st" data-avito-st>
       <p class="av-st-top"><span class="a-pill a-pill-<?= h($st['pill']) ?>"><?= h($st['label']) ?></span><?php if ($it['avito_url']): ?> <a href="<?= h($it['avito_url']) ?>" target="_blank" rel="noopener">На Авито <?= a_icon('external') ?></a><?php endif; ?></p>
-      <?php if ($it['feed_at']): ?><small>Обновлено <?= h(av_when($it['feed_at'])) ?></small><?php endif; ?>
-      <?php $issues=array_values(array_unique(array_filter(array_merge([$st['why']],$row['problems'],$row['warnings'])))); ?>
-      <?php if ($issues): ?><div class="av-issues"><ul aria-label="Причины и замечания"><?php foreach($issues as $issue):?><li><?= h($issue) ?></li><?php endforeach;?></ul></div><?php endif; ?>
-      <?php if (empty($row['ad']['TNVED']) || empty($row['ad']['OKPD2'])): ?><a class="av-text-action" href="/admin/avito/codes?q=<?= h(rawurlencode($p['sku'])) ?>">Заполнить коды товара</a><?php endif; ?>
+      <small class="av-row-price"><?= $pr['price'] !== null ? h(av_rub($pr['price'])) : 'Цена не рассчитана' ?></small>
+      <?php $issues = array_values(array_unique(array_filter(array_merge([$st['why']], $row['problems'], $row['warnings'])))); ?>
+      <?php if ($issues): ?><a class="av-text-action" href="/admin/avito/preview/<?= $id ?>#av-issues">Причины и замечания (<?= count($issues) ?>)</a><?php endif; ?>
     </div>
-    <form class="av-edit" method="post" action="/admin/avito/act" data-avito-row>
+    <a class="a-btn a-btn-soft a-btn-sm av-edit-trigger" href="/admin/avito/preview/<?= $id ?>" data-avito-edit>Изменить</a>
+    <dialog class="av-dialog" aria-labelledby="av-editor-title-<?= $id ?>">
+      <header class="av-dialog-head">
+        <h2 id="av-editor-title-<?= $id ?>">Объявление <?= h($p['sku']) ?></h2>
+        <button type="button" class="a-btn a-btn-soft a-btn-sm" data-avito-close autofocus>Закрыть</button>
+      </header>
+      <form class="av-edit" method="post" action="/admin/avito/act" data-avito-row>
       <?= csrf_field() ?><input type="hidden" name="act" value="row"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="back" value="<?= h($back . '#av-' . $id) ?>">
       <section class="av-inline-group" aria-label="Цена и скидка">
         <h3>Цена и скидка</h3>
@@ -83,8 +88,8 @@ function av_row(array $row, array $cats, string $back): string {
         <div class="av-row-links"><a class="a-btn a-btn-tone a-tone-sky a-btn-sm" href="/admin/avito/preview/<?= $id ?>">Предпросмотр</a><a class="a-btn a-btn-tone a-tone-sky a-btn-sm" href="/admin/products/<?= $id ?>">Карточка товара</a></div>
         <div class="av-save-row"><button class="a-btn a-btn-tone a-tone-mint a-btn-sm" type="submit" data-avito-save>Сохранить объявление</button><small class="av-row-msg" role="status" aria-live="polite" data-avito-msg></small></div>
       </section>
-    </form>
-
+      </form>
+    </dialog>
   </li>
   <?php return (string)ob_get_clean();
 }
@@ -110,7 +115,7 @@ if ($sub === 'act') {
         $msg = 'Сохранено.';
         avito_touch();
         if ($ajax) {
-          $cat = avito_catalog([$id]);
+          $cat = avito_catalog(null, false, true);
           json_out(['ok' => true, 'msg' => $msg, 'html' => av_row($cat[$id], categories_all(false), (string)preg_replace('~#.*$~', '', $back()))]);
         }
         break;
@@ -307,6 +312,8 @@ if ($sub === 'codes') {
       avito_log('Коды товара: изменено ' . count($changes) . ' позиций.');
       flash('Сохранено позиций: ' . count($changes) . '. XML обновится при следующем запросе.');
     } catch (Throwable $e) { flash(h($e instanceof DomainException ? $e->getMessage() : 'Не удалось сохранить коды.'), 'err'); }
+    $returnId = (int)($_POST['return_preview'] ?? 0);
+    if ($returnId > 0 && isset($products[$returnId])) redirect('/admin/avito/preview/' . $returnId . '#av-product-codes');
     $query = http_build_query(['q' => mb_substr((string)($_GET['q'] ?? ''),0,100), 'cat' => (int)($_GET['cat'] ?? 0), 'missing' => (int)($_GET['missing'] ?? 0), 'page' => max(1,(int)($_GET['page'] ?? 1))]);
     redirect('/admin/avito/codes?' . $query);
   }
@@ -349,7 +356,12 @@ if ($sub === 'audit') {
   foreach ($catalog as $id=>$row) {
     $p = $row['p']; $ad = $row['ad'];
     $published = !empty($p['published']);
-    $hasOem = !empty($row['oem_info']['original']); $hasCodes = !empty($ad['TNVED']) && !empty($ad['OKPD2']);
+    $hasOem = !empty($row['oem_info']['original']);
+    $rule = avito_cat_rules()[(int)$p['category_id']] ?? [];
+    $tags = avito_schema_classification_tags(avito_schema_fields((string)($rule['leaf'] ?? '')));
+    $row['xml_codes'] = array_intersect_key($ad, ['TNVED' => true, 'OKPD2' => true]);
+    foreach ($tags as $tag => $kind) if (isset($ad[$tag])) $row['xml_codes'][$kind] = $ad[$tag];
+    $hasCodes = !empty($row['xml_codes']['TNVED']) && !empty($row['xml_codes']['OKPD2']);
     $eligible = in_array($row['reason'], ['', 'Не выбрано для выгрузки'], true);
     if ($published) {
       $counts['published']++;
@@ -377,7 +389,7 @@ if ($sub === 'audit') {
     $safe = fn($v) => preg_match('~^[\s\x{FEFF}]*[=+@\-]|^[\t\r\n]~u',(string)$v) ? "'".(string)$v : (string)$v;
     foreach ($rows as $id=>$row) {
       $p=$row['p'];$ad=$row['ad'];$o=$row['oem_info'];
-      $v=[$id,$p['sku'],$cats[$p['category_id']]['name']??'',!empty($p['published'])?'Да':'Нет',$ad['Id']??'',!empty($row['item']['in_feed'])?'Да':'Нет',$row['in_feed']?'Да':'Нет',$row['reason'],$ad['Title']??'', $o['original']??'', $o['source'],implode(', ',$o['candidates']),$ad['Brand']??'',$ad['CountryExpedition']??'',$ad['TNVED']??'',$ad['OKPD2']??'',$ad['Price']??'',$ad['Availability']??'',$ad['WeightForDelivery']??'',$ad['LengthForDelivery']??'',$ad['WidthForDelivery']??'',$ad['HeightForDelivery']??'',count($ad['Images']??[]),implode('; ',array_map(fn($c)=>implode(' ',$c),$ad['CompatibleCars']??[])),$ad['Description']??'',implode('; ',$row['problems']),implode('; ',$row['warnings']),avito_status($row)['label'],avito_description_info($p)['source'],avito_description_info($p)['removed'],$p['description']??'',$ad['Condition']??'',$ad['AdType']??'',$ad['SparePartType']??'',implode('; ',array_intersect_key($ad,array_flip(['BodySparePartType','EngineSparePartType','TransmissionSparePartType']))),$ad['ContactMethod']??'',$ad['Address']??'',implode('; ',$ad['Delivery']??[]),$ad['Originality']??'',$ad['NDS']??'',$ad['ListingFee']??'',$o['original']??'',$ad['Certificate']??'',$ad['Declaration']??'',json_encode($ad,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)];
+      $v=[$id,$p['sku'],$cats[$p['category_id']]['name']??'',!empty($p['published'])?'Да':'Нет',$ad['Id']??'',!empty($row['item']['in_feed'])?'Да':'Нет',$row['in_feed']?'Да':'Нет',$row['reason'],$ad['Title']??'', $o['original']??'', $o['source'],implode(', ',$o['candidates']),$ad['Brand']??'',$ad['CountryExpedition']??'',$row['xml_codes']['TNVED']??'',$row['xml_codes']['OKPD2']??'',$ad['Price']??'',$ad['Availability']??'',$ad['WeightForDelivery']??'',$ad['LengthForDelivery']??'',$ad['WidthForDelivery']??'',$ad['HeightForDelivery']??'',count($ad['Images']??[]),implode('; ',array_map(fn($c)=>implode(' ',$c),$ad['CompatibleCars']??[])),$ad['Description']??'',implode('; ',$row['problems']),implode('; ',$row['warnings']),avito_status($row)['label'],avito_description_info($p)['source'],avito_description_info($p)['removed'],$p['description']??'',$ad['Condition']??'',$ad['AdType']??'',$ad['SparePartType']??'',implode('; ',array_intersect_key($ad,array_flip(['BodySparePartType','EngineSparePartType','TransmissionSparePartType']))),$ad['ContactMethod']??'',$ad['Address']??'',implode('; ',$ad['Delivery']??[]),$ad['Originality']??'',$ad['NDS']??'',$ad['ListingFee']??'',$o['original']??'',$ad['Certificate']??'',$ad['Declaration']??'',json_encode($ad,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)];
       fputcsv($out,array_map($safe,$v),';','"','');
     }
     fclose($out);exit;
@@ -390,10 +402,10 @@ if ($sub === 'audit') {
   <div class="a-page-head"><div><h1>Проверка каталога</h1><p class="a-muted">Полный расчёт по рабочей базе · версия <?= h(APP_VERSION) ?></p></div><div class="a-head-btns"><a class="a-btn a-btn-primary" href="/admin/avito/audit?download=1">Скачать полный CSV</a></div></div>
   <?= av_tabs('/audit') ?>
   <section class="a-card"><h2>Итоги по каталогу</h2><p><b><?= $counts['all'] ?></b> товаров всего · <?= $counts['published'] ?> открыты на сайте</p><p>OEM найден: <b><?= $counts['oem'] ?></b> · не найден: <b><?= $counts['no_oem'] ?></b> · ТН ВЭД и ОКПД 2 заполнены: <?= $counts['codes'] ?> · без полной пары: <?= $counts['missing_codes'] ?></p><p>Готовы по правилам сайта: <?= $counts['ready'] ?> · блокирующие ошибки: <?= $counts['blocked'] ?> · предупреждения: <?= $counts['warnings'] ?></p><p class="a-muted">Проверка не запускает публикацию, не подтверждает модерацию Авито и не изменяет товарные данные. Номера берутся из карточек, а не угадываются.</p>
-  <?php if ($counts['removed_oem']): ?><p class="a-err"><b>Внимание: <?= $counts['removed_oem'] ?> товаров были в предыдущей выгрузке, но теперь имеют блокирующие ошибки.</b> Новая выгрузка приостановлена, чтобы случайно не снять эти объявления. Исправьте указанные ошибки или явно исключите позиции; прежний файл не перезаписан.</p><?php endif; ?></section>
+  <?php if ($counts['removed_oem']): ?><p class="a-err"><b>Внимание: <?= $counts['removed_oem'] ?> товаров были в предыдущей выгрузке, но теперь имеют блокирующие ошибки.</b> Для этих позиций используется предыдущая запись XML, если она доступна. Исправьте данные, чтобы при следующей выгрузке они обновились.</p><?php endif; ?></section>
   <form class="a-filters av-filters" action="/admin/avito/audit" method="get"><label class="a-search"><?= a_icon('search') ?><input type="search" name="q" placeholder="Артикул, OEM, название" value="<?= h($query) ?>"></label><select name="filter"><?php foreach($filters as $k=>$label): ?><option value="<?= h($k) ?>"<?= $filter===$k?' selected':'' ?>><?= h($label) ?></option><?php endforeach; ?></select><select name="cat"><option value="0">Все категории</option><?php foreach(av_alpha($cats) as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $catId===(int)$c['id']?' selected':'' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select><button class="a-btn a-btn-primary">Показать</button><a class="a-btn a-btn-soft" href="<?= h('/admin/avito/audit?'.http_build_query($params+['download'=>1])) ?>">CSV по фильтру</a></form>
   <section class="a-card"><div style="overflow-x:auto"><table class="a-table a-table-compact"><thead><tr><th>Товар</th><th>OEM и источник</th><th>Коды</th><th>Результат проверки</th></tr></thead><tbody>
-  <?php foreach(array_slice($rows,($page-1)*50,50,true) as $id=>$row): $ad=$row['ad'];$p=$row['p'];?><tr><td><a href="/admin/avito/preview/<?= (int)$id ?>"><?= h($ad['Title']??$p['name']) ?></a><br><small><?= h($p['sku']) ?></small><br><a href="/admin/products/<?= (int)$id ?>">Редактировать карточку</a></td><td><b><?= h($row['oem_info']['original']?:'—') ?></b><br><small><?= h($row['oem_info']['source']) ?></small></td><td><?= h($ad['TNVED']??'—') ?><br><?= h($ad['OKPD2']??'—') ?></td><td><?php if($row['reason']):?><p class="a-muted"><?= h($row['reason']) ?></p><?php endif;?><?php foreach($row['problems'] as $problem):?><p class="a-err"><?= h($problem) ?></p><?php endforeach;?><?php foreach($row['warnings'] as $warning):?><p class="a-muted"><?= h($warning) ?></p><?php endforeach;?><?php if(!$row['reason']&&!$row['problems']&&!$row['warnings']):?>Готово по локальной проверке<?php endif;?></td></tr><?php endforeach; ?>
+  <?php foreach(array_slice($rows,($page-1)*50,50,true) as $id=>$row): $ad=$row['ad'];$p=$row['p'];?><tr><td><a href="/admin/avito/preview/<?= (int)$id ?>"><?= h($ad['Title']??$p['name']) ?></a><br><small><?= h($p['sku']) ?></small><br><a href="/admin/products/<?= (int)$id ?>">Редактировать карточку</a></td><td><b><?= h($row['oem_info']['original']?:'—') ?></b><br><small><?= h($row['oem_info']['source']) ?></small></td><td><?= h($row['xml_codes']['TNVED']??'—') ?><br><?= h($row['xml_codes']['OKPD2']??'—') ?></td><td><?php if($row['reason']):?><p class="a-muted"><?= h($row['reason']) ?></p><?php endif;?><?php foreach($row['problems'] as $problem):?><p class="a-err"><?= h($problem) ?></p><?php endforeach;?><?php foreach($row['warnings'] as $warning):?><p class="a-muted"><?= h($warning) ?></p><?php endforeach;?><?php if(!$row['reason']&&!$row['problems']&&!$row['warnings']):?>Готово по локальной проверке<?php endif;?></td></tr><?php endforeach; ?>
   </tbody></table></div><p class="a-muted">Найдено: <?= count($rows) ?> · Страница <?= $page ?> из <?= $pages ?></p><div class="av-btns"><?php if($page>1):?><a class="a-btn a-btn-soft" href="<?= h($href($page-1)) ?>">Назад</a><?php endif;?><?php if($page<$pages):?><a class="a-btn a-btn-soft" href="<?= h($href($page+1)) ?>">Далее</a><?php endif;?></div></section>
   <?php a_foot();return;
 }
@@ -401,7 +413,7 @@ if ($sub === 'audit') {
 /* ================= предпросмотр объявления ================= */
 if ($sub === 'preview') {
   $id = (int)($a[2] ?? 0);
-  $cat = avito_catalog([$id]);
+  $cat = avito_catalog(null, false, true);
   if (!isset($cat[$id])) { http_response_code(404); a_head('Не найдено', '/avito'); echo '<div class="a-card"><h1>Товар не найден</h1><p><a href="/admin/avito">К объявлениям Авито</a></p></div>'; a_foot(); return; }
   $row = $cat[$id]; $ad = $row['ad']; $st = avito_status($row); $p = $row['p'];
   $labels = ['Id' => 'Номер объявления', 'Title' => 'Название', 'Price' => 'Цена', 'Address' => 'Адрес', 'Category' => 'Категория', 'GoodsType' => 'Вид товара', 'ProductType' => 'Тип товара',
@@ -417,11 +429,32 @@ if ($sub === 'preview') {
   <div class="a-page-head"><div><p class="av-crumbs"><a href="/admin/avito">Авито</a> · предпросмотр объявления</p><h1><?= h($ad['Title'] ?? $p['name']) ?></h1>
     <p class="a-muted"><?= h($p['sku']) ?> · <span class="a-pill a-pill-<?= h($st['pill']) ?>"><?= h($st['label']) ?></span></p></div>
     <div class="a-head-btns"><a class="a-btn a-btn-soft" href="/admin/products/<?= $id ?>">Карточка товара</a><a class="a-btn a-btn-primary" href="/admin/avito?q=<?= h(rawurlencode($p['sku'])) ?>#av-<?= $id ?>">Цена и выгрузка</a></div></div>
+  <div id="av-issues">
+  <?php if ($st['why']): ?><p class="a-flash a-flash-warn"><?= h($st['why']) ?></p><?php endif; ?>
   <?php if ($row['problems']): ?><div class="a-flash a-flash-err" role="alert"><?= a_icon('alert') ?><span><b>Не уйдёт на Авито:</b> <?= h(implode('; ', $row['problems'])) ?></span></div><?php endif; ?>
   <?php if ($row['warnings']): ?><div class="a-flash a-flash-warn" role="status"><span><?= h(implode('; ', $row['warnings'])) ?></span></div><?php endif; ?>
+  </div>
   <?php if ($row['reason']): ?><div class="a-flash a-flash-warn" role="status"><?= a_icon('info') ?><span><?= h($row['reason']) ?></span></div><?php endif; ?>
   <?php $notes=setting_raw('avito_report_notes');$history=$notes['items'][$row['item']['ad_id']]??[];if($history):?><details class="a-card"><summary>Сообщения последнего отчёта Авито (история)</summary><?php foreach($history as $note):?><p><?= h(($note['title']??'').' '.($note['description']??'')) ?></p><?php endforeach;?></details><?php endif;?>
-  <?php if(is_owner()): $confirmed=avito_documents_confirmed($p);?><form class="a-card" method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="document_confirm"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="back" value="/admin/avito/preview/<?= $id ?>"><label class="av-chk"><input type="checkbox" name="confirmed" value="1"<?= $confirmed?' checked':'' ?>> Подтверждаю, что разрешительные документы, не указанные к этому товару, не требуются. Несу ответственность за достоверность сведений.</label><p class="a-muted">Отправляется как NoDocuments. Отмечайте только после проверки, что остальные разрешительные документы и маркировка действительно не требуются.</p><button class="a-btn a-btn-soft">Сохранить подтверждение</button></form><?php endif;?>
+  <?php if (is_owner()): $codes = avito_codes($p); ?>
+  <form class="a-card" id="av-product-codes" method="post" action="/admin/avito/codes">
+    <div class="a-card-head"><h2>Коды товара</h2><a href="/admin/avito/codes?q=<?= h(rawurlencode($p['sku'])) ?>">Импорт CSV</a></div>
+    <?= csrf_field() ?>
+    <input type="hidden" name="ids[]" value="<?= $id ?>">
+    <input type="hidden" name="return_preview" value="<?= $id ?>">
+    <p class="a-muted">Источник: <?= h($codes['source']) ?>. Сверьте коды с документами именно этой детали.</p>
+    <div class="a-grid2">
+      <?= a_field('tnved', 'ТН ВЭД ЕАЭС', $codes['pair']['TNVED'] ?? '', ['attrs' => ' inputmode="numeric"']) ?>
+      <?= a_field('okpd2', 'ОКПД 2', $codes['pair']['OKPD2'] ?? '') ?>
+    </div>
+    <label class="av-chk"><input type="checkbox" name="confirmed" value="1"> Коды проверены по документам товара</label>
+    <div class="av-btns">
+      <button class="a-btn a-btn-primary" name="op" value="set">Сохранить коды</button>
+      <?php if ($codes['source'] === 'Подтверждено в админке'): ?><button class="a-btn a-btn-soft" name="op" value="clear">Вернуть коды из карточки</button><?php endif; ?>
+    </div>
+  </form>
+  <?php endif; ?>
+  <?php if(is_owner()): $confirmed=avito_documents_confirmed($p);?><form class="a-card" method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="document_confirm"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="back" value="/admin/avito/preview/<?= $id ?>"><label class="av-chk"><input type="checkbox" name="confirmed" value="1"<?= $confirmed?' checked':'' ?>> Подтверждаю, что разрешительные документы, не указанные к этому товару, не требуются. Несу ответственность за достоверность сведений.</label><p class="a-muted">Авито получит подтверждение, если поле предусмотрено схемой категории. Отмечайте только после проверки, что остальные разрешительные документы и маркировка действительно не требуются.</p><button class="a-btn a-btn-soft">Сохранить подтверждение</button></form><?php endif;?>
   <div class="av-pv">
     <section class="a-card av-pv-photos"><h2>Фото <small class="a-muted"><?= count($ad['Images'] ?? []) ?> из <?= AVITO_PHOTOS_MAX ?></small></h2>
       <?php if (!empty($ad['Images'])): ?><ul><?php foreach (array_slice($p['photos'], 0, AVITO_PHOTOS_MAX) as $i => $ph): ?><li><img src="<?= h(img_url($ph, 400)) ?>" alt="Фото <?= $i + 1 ?>"></li><?php endforeach; ?></ul>
@@ -861,7 +894,10 @@ foreach ($cat as $id => $row) {
   $row['broken'] = $row['ready_all'] && $row['problems'];
   if ($row['broken']) $counts['problem']++;
   if ($row['ready_all'] && !$row['problems']) $counts['ready']++;
-  if ($f['q'] !== '' && !str_contains(norm_code($row['p']['sku']), $qn) && !str_contains(mb_strtolower($row['p']['name']), $ql) && !str_contains(norm_code((string)$row['p']['oem'] . ' ' . implode(' ', $row['oem_info']['candidates'] ?? [])), $qn)) continue;
+  if ($ql !== '') {
+    $codes = norm_code($row['p']['sku'] . ' ' . $row['p']['oem'] . ' ' . implode(' ', $row['oem_info']['candidates'] ?? []));
+    if (!str_contains(mb_strtolower($row['p']['name']), $ql) && ($qn === '' || !str_contains($codes, $qn))) continue;
+  }
   if ($f['cat'] && (int)$row['p']['category_id'] !== $f['cat']) continue;
   $ok = match ($f['st']) {
     '' => (int)$row['p']['published'] || (int)$row['item']['avito_id'],
@@ -921,35 +957,39 @@ a_head('Авито', '/avito');
 
 <?php if ($check && empty($check['token']) && $check['error']): ?><div class="a-flash a-flash-err" role="alert"><?= a_icon('alert') ?><span><?= h($check['error']) ?> <a href="/admin/avito/settings#av-keys">Проверить снова</a></span></div><?php endif; ?>
 
-<div class="a-stats av-stats">
+<nav class="a-product-statuses av-statuses" aria-label="Быстрые фильтры" data-avito-statuses>
   <?php foreach ([
-    ['ready', 'Готовы к отправке', $counts['ready'], 'из ' . $pubN . ' на сайте'],
-    ['feed', 'В последнем файле', $counts['feed'], $s['mode'] === 'all' ? 'весь каталог' : 'выбранные товары'],
-    ['active', 'Опубликовано', $counts['active'], $sync && empty($sync['error']) ? 'на ' . av_when($sync['at']) : 'статусы ещё не получали'],
-    ['review', 'Ожидают обработки', $counts['review'] + $counts['wait'], 'в очереди или на проверке'],
-    ['rejected', 'Отклонено', $counts['rejected'], 'причина в строке'],
-    ['hidden', 'Скрыто', $counts['hidden'], 'причина от Авито'],
-    ['problem', 'Нужны данные', $counts['problem'], 'проверьте обязательные поля'],
-  ] as [$k, $t, $n, $sub2]): ?>
-  <a class="a-stat<?= $f['st'] === $k ? ' is-hot' : '' ?>" href="<?= h($href(['st' => $f['st'] === $k ? null : $k, 'page' => null])) ?>"<?= $f['st'] === $k ? ' aria-current="true"' : '' ?>><small><?= h($t) ?></small><b><?= $n ?></b><span><?= h($sub2) ?></span></a>
+    ['ready', 'Готовы', $counts['ready'], 'sky'],
+    ['feed', 'В XML', $counts['feed'], 'violet'],
+    ['active', 'Опубликовано', $counts['active'], 'mint'],
+    ['review', 'В обработке', $counts['review'] + $counts['wait'], 'sky'],
+    ['rejected', 'Отклонено', $counts['rejected'], 'danger'],
+    ['hidden', 'Скрыто', $counts['hidden'], 'sky'],
+    ['problem', 'Нужны данные', $counts['problem'], 'violet'],
+  ] as [$k, $label, $n, $tone]): ?>
+  <a class="a-btn a-btn-tone a-tone-<?= $tone ?>" data-avito-status="<?= h($k) ?>"
+     href="<?= h($href(['st' => $f['st'] === $k ? null : $k, 'page' => null])) ?>"<?= $f['st'] === $k ? ' aria-current="true"' : '' ?>>
+    <?= h($label) ?> <b><?= $n ?></b>
+  </a>
   <?php endforeach; ?>
-</div>
+</nav>
 
-<form class="a-filters av-filters" method="get" action="/admin/avito">
+<form class="a-filters a-product-filters av-filters" method="get" action="/admin/avito" data-avito-filters>
   <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($f['q']) ?>" placeholder="Артикул, OEM или название" aria-label="Поиск"></label>
   <select name="st" aria-label="Статус"><?php foreach (['' => 'Все товары сайта', 'ready' => 'Готовы к отправке', 'feed' => 'В последнем файле', 'active' => 'Опубликовано', 'review' => 'На проверке', 'rejected' => 'Отклонено', 'hidden' => 'Скрыто', 'off' => 'Снято', 'problem' => 'Нужны данные', 'out' => 'Не выгружаются', 'excluded' => 'Отмечены «Не выгружать»', 'nowb' => 'Без цены WB', 'own' => 'Своя скидка или цена'] as $k => $v): ?><option value="<?= h($k) ?>"<?= $f['st'] === $k ? ' selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select>
   <select name="cat" aria-label="Категория"><option value="">Все категории</option><?php foreach (av_alpha($cats) as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $f['cat'] === (int)$c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
   <select name="sort" aria-label="Порядок"><?php foreach (['' => 'Как в каталоге', 'name' => 'По названию', 'price_desc' => 'Сначала дорогие', 'price_asc' => 'Сначала дешёвые', 'updated' => 'Недавно обновлённые'] as $k => $v): ?><option value="<?= h($k) ?>"<?= $f['sort'] === $k ? ' selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select>
-  <button class="a-btn a-btn-primary" type="submit">Показать</button>
-  <?php if ($query): ?><a class="a-btn a-btn-ghost" href="/admin/avito">Сбросить</a><?php endif; ?>
+  <button class="a-btn a-btn-soft" type="submit">Найти</button>
+  <a class="a-btn a-btn-ghost" href="/admin/avito" data-avito-filter-link>Сбросить</a>
 </form>
+<p class="av-filter-feedback a-muted" role="status" data-avito-filter-feedback></p>
 <form id="av-bulk" class="a-card av-bulk" method="post" action="/admin/avito/act" data-avito-bulk>
   <?= csrf_field() ?><input type="hidden" name="act" value="bulk"><input type="hidden" name="back" value="<?= h($selfHref) ?>">
   <input type="hidden" name="filter_ids" value="<?= h(implode(',', array_keys($rows))) ?>">
   <div class="av-bulk-sel"><strong class="av-bulk-label">Выбор товаров</strong>
     <label class="av-chk"><input type="checkbox" data-avito-all> Отметить все на странице</label>
     <label class="av-chk"><input type="radio" name="scope" value="selected" checked> Отмеченные: <output data-avito-count aria-live="polite">0</output></label>
-    <label class="av-chk"><input type="radio" name="scope" value="filter"> <?= $f['cat'] ? 'Все по фильтру категории' : 'Все по текущему фильтру' ?>: <?= $total ?></label>
+    <label class="av-chk"><input type="radio" name="scope" value="filter"> Все по текущему фильтру: <span data-avito-filter-count><?= $total ?></span></label>
     <label class="av-chk"><input type="radio" name="scope" value="all"> Весь каталог</label>
   </div>
   <div class="av-bulk-panels">
@@ -961,14 +1001,16 @@ a_head('Авито', '/avito');
   <p class="av-bulk-hint a-muted" data-avito-scope-hint>Изменения применяются к отмеченным товарам или текущему фильтру. Выборочная отправка сохраняет остальные объявления.</p>
 </form>
 
+<div data-avito-results data-rounding="<?= (int)$s['rounding'] ?>">
 <p class="a-muted av-count"><?= av_n($total, 'товар', 'товара', 'товаров') ?><?= $pages > 1 ? ' · страница ' . $page . ' из ' . $pages : '' ?><?php if ($feedMeta): ?> · файл для Авито собран <?= h(av_when($feedMeta['at'])) ?> · <a href="/admin/avito/feed" target="_blank" rel="noopener">открыть файл</a><?php endif; ?></p>
 <?php if (!$pageRows): ?>
   <div class="a-card a-empty"><p><?= $query ? 'Ничего не нашли.' : 'Каталог пуст.' ?></p><?php if ($query): ?><a class="a-btn a-btn-soft" href="/admin/avito">Сбросить фильтры</a><?php endif; ?></div>
 <?php else: ?>
 
-<ul class="av-list" data-avito-rows data-rounding="<?= (int)$s['rounding'] ?>">
+<ul class="av-list" data-avito-rows>
   <?php foreach ($pageRows as $row) echo av_row($row, $cats, $selfHref); ?>
 </ul>
 <?php endif; ?>
-<?php if ($pages > 1): ?><nav class="av-pages" aria-label="Страницы"><?php if ($page > 1): ?><a href="<?= h($href(['page' => $page - 1 > 1 ? $page - 1 : null])) ?>" aria-label="Предыдущая страница">‹</a><?php endif; ?><?php for ($i = 1; $i <= $pages; $i++): if ($i > 1 && $i < $pages && abs($i - $page) > 2) { if ($i === 2 || $i === $pages - 1) echo '<span>…</span>'; continue; } ?><a href="<?= h($href(['page' => $i > 1 ? $i : null])) ?>"<?= $i === $page ? ' aria-current="page"' : '' ?>><?= $i ?></a><?php endfor; ?><?php if ($page < $pages): ?><a href="<?= h($href(['page' => $page + 1])) ?>" aria-label="Следующая страница">›</a><?php endif; ?></nav><?php endif; ?>
+<?php if ($pages > 1): ?><nav class="av-pages" aria-label="Страницы"><?php if ($page > 1): ?><a data-avito-filter-link href="<?= h($href(['page' => $page - 1 > 1 ? $page - 1 : null])) ?>" aria-label="Предыдущая страница">‹</a><?php endif; ?><?php for ($i = 1; $i <= $pages; $i++): if ($i > 1 && $i < $pages && abs($i - $page) > 2) { if ($i === 2 || $i === $pages - 1) echo '<span>…</span>'; continue; } ?><a data-avito-filter-link href="<?= h($href(['page' => $i > 1 ? $i : null])) ?>"<?= $i === $page ? ' aria-current="page"' : '' ?>><?= $i ?></a><?php endfor; ?><?php if ($page < $pages): ?><a data-avito-filter-link href="<?= h($href(['page' => $page + 1])) ?>" aria-label="Следующая страница">›</a><?php endif; ?></nav><?php endif; ?>
+</div>
 <?php a_foot();
