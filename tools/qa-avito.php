@@ -274,6 +274,27 @@ foreach ($xml->Ad as $entry) {
 }
 avito_check_test(count($seen) === 299 && !isset($seen[avito_item_id($batch[299])]), 'Batch count or missing-field isolation is wrong.');
 
+$savedTags = [];
+foreach ($expected as $adId => $_) {
+  $savedTags[$adId] = ['TestCustomTnCode' => 'TNVED', 'DocumentExemption' => 'NoDocuments', 'Declaration' => 'Declaration'];
+}
+$fileHash = hash_file('sha256', $feed['file']);
+$savedRows = avito_audit_saved_xml($feed['file'], $savedTags);
+avito_check_test(count($savedRows) === 299 && !isset($savedRows[avito_item_id($batch[299])]),
+  'Stored XML audit counted a missing or blocked listing.');
+$sampleSaved = $savedRows[avito_item_id($sample)];
+avito_check_test($sampleSaved['TNVED']['TestCustomTnCode'] === '8708990000'
+  && $sampleSaved['NoDocuments']['DocumentExemption'] === 'Документы не нужны — подтверждаю'
+  && $sampleSaved['Declaration']['Declaration'] === 'ЕАЭС RU Д-TEST.AA01.00124',
+  'Stored XML audit did not read an alias, a checkbox or a document.');
+avito_check_test(hash_file('sha256', $feed['file']) === $fileHash, 'Audit modified the stored XML.');
+$invalid = $testDir . '/invalid-feed.xml';
+file_put_contents($invalid, '<Ads><Ad><Id>A</Id></Ad><Ad><Id>A</Id></Ad></Ads>');
+avito_check_test(avito_audit_saved_xml($invalid, []) === null, 'Duplicate IDs were accepted in the stored XML audit.');
+file_put_contents($invalid, '<Ads><Ad><Id>A</Id></Ad>');
+avito_check_test(avito_audit_saved_xml($invalid, []) === null, 'A partial XML was reported as complete.');
+echo "OK: read-only audit of current stored XML, aliases, blocked ads and invalid files\n";
+
 q('UPDATE avito_items SET avito_status=? WHERE product_id=?', ['active', $sample]);
 $oldContext = $full[$sample]['document_context'];
 mp_save_product_facts($sample, 'wb', '998001', mp_product_facts($fitAttrs, $completeCodes, [

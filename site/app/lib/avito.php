@@ -1663,6 +1663,46 @@ function avito_previous_ads(string $file,array $ids,array $confirmationTags): ar
   } finally {$reader->close();}
   return $found;
 }
+/** Reads the stored feed without rebuilding it or changing listing status. */
+function avito_audit_saved_xml(string $file, array $tagsById): ?array {
+  if (!is_file($file) || !class_exists('XMLReader') || !class_exists('DOMDocument')) return null;
+  $xml = new XMLReader();
+  if (!@$xml->open($file, null, LIBXML_NONET)) return null;
+  $seen = $rows = [];
+  $isFeed = false;
+  $errorsBefore = libxml_use_internal_errors(true);
+  libxml_clear_errors();
+  try {
+    while ($xml->read()) {
+      if ($xml->nodeType !== XMLReader::ELEMENT) continue;
+      if ($xml->depth === 0) $isFeed = $xml->name === 'Ads';
+      if ($xml->depth !== 1 || $xml->name !== 'Ad') continue;
+      $entry = $xml->readOuterXml();
+      if ($entry === '') return null;
+      $doc = new DOMDocument();
+      if (!$doc->loadXML($entry, LIBXML_NONET)) return null;
+      $fields = [];
+      foreach ($doc->documentElement->childNodes as $node) {
+        if ($node instanceof DOMElement) $fields[$node->tagName] = trim($node->textContent);
+      }
+      $id = $fields['Id'] ?? '';
+      if ($id === '' || isset($seen[$id])) return null;
+      $seen[$id] = true;
+      if (!isset($tagsById[$id])) continue;
+      $row = [];
+      foreach ($tagsById[$id] as $tag => $kind) {
+        if (($fields[$tag] ?? '') !== '') $row[$kind][$tag] = $fields[$tag];
+      }
+      $rows[$id] = $row;
+    }
+    return $isFeed && !libxml_get_errors() ? $rows : null;
+  } finally {
+    $xml->close();
+    libxml_clear_errors();
+    libxml_use_internal_errors($errorsBefore);
+  }
+}
+
 function avito_blocked_previous(array $catalog): array {
   $out=[];foreach($catalog as $id=>$row)if(avito_oem_guard_count([$row]))$out[$id]=(string)$row['item']['ad_id'];return $out;
 }

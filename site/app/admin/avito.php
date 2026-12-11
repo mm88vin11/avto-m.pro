@@ -367,6 +367,8 @@ if ($sub === 'audit') {
   @ini_set('memory_limit', '512M');
   $catalog = avito_catalog(null, false, !isset($_GET['download']));
   $cats = categories_all(false);
+  $rules = avito_cat_rules();
+  $classificationTags = $documentTags = [];
   $counts = ['all'=>count($catalog),'published'=>0,'oem'=>0,'no_oem'=>0,'codes'=>0,'missing_codes'=>0,'ready'=>0,'blocked'=>0,'warnings'=>0,'removed_oem'=>0,'schema'=>0];
   $filter = (string)($_GET['filter'] ?? 'all');
   $query = trim(mb_substr((string)($_GET['q'] ?? ''),0,100));
@@ -376,8 +378,8 @@ if ($sub === 'audit') {
     $p = $row['p']; $ad = $row['ad'];
     $published = !empty($p['published']);
     $hasOem = !empty($row['oem_info']['original']);
-    $rule = avito_cat_rules()[(int)$p['category_id']] ?? [];
-    $tags = avito_schema_classification_tags(avito_schema_fields((string)($rule['leaf'] ?? '')));
+    $slug = (string)($rules[(int)$p['category_id']]['leaf'] ?? '');
+    $tags = $classificationTags[$slug] ??= avito_schema_classification_tags(avito_schema_fields($slug));
     $row['xml_codes'] = array_intersect_key($ad, ['TNVED' => true, 'OKPD2' => true]);
     foreach ($tags as $tag => $kind) if (isset($ad[$tag])) $row['xml_codes'][$kind] = $ad[$tag];
     $hasCodes = !empty($row['xml_codes']['TNVED']) && !empty($row['xml_codes']['OKPD2']);
@@ -401,15 +403,44 @@ if ($sub === 'audit') {
     $rows[$id] = $row;
   }
   if (isset($_GET['download'])) {
+    $tagsById = [];
+    foreach ($rows as $row) {
+      $p = $row['p'];
+      $slug = (string)($rules[(int)$p['category_id']]['leaf'] ?? '');
+      $docs = $documentTags[$slug] ??= avito_schema_document_tags(avito_schema_fields($slug));
+      $tagsById[$row['item']['ad_id']] = ($classificationTags[$slug] ?? []) + $docs + [
+        'TNVED' => 'TNVED', 'OKPD2' => 'OKPD2', 'Certificate' => 'Certificate', 'Declaration' => 'Declaration',
+        'NoDocuments' => 'NoDocuments', 'MarkingCode' => 'Marking', 'ProductMarkingCode' => 'Marking',
+      ];
+    }
+    $savedXml = avito_audit_saved_xml(cfg('data_dir') . '/avito-feed.xml', $tagsById);
+    $savedAt = setting_raw('avito_feed')['at'] ?? '';
+    $json = static fn($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     while (ob_get_level()) ob_end_clean();
     private_headers(); header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="avito-catalog-audit.csv"');
     $out=fopen('php://output','w'); fwrite($out,"\xEF\xBB\xBF");
-    fputcsv($out,['ID товара','Артикул','Категория','На сайте','ID объявления','В предыдущем XML','В текущем расчёте','Причина отбора','Заголовок','OEM','Источник OEM','Найденные номера','Бренд','Страна','ТН ВЭД','ОКПД 2','Цена','Наличие','Вес, кг','Длина, см','Ширина, см','Высота, см','Фото','Совместимые авто','Описание','Ошибки','Предупреждения','Статус Авито','Источник описания','Удалено фрагментов','Исходное описание','Состояние','Вид объявления','Раздел Авито','Уточнение раздела','Способ связи','Адрес','Доставка','Оригинальность','НДС','Оплата размещения','Номер оригинала из карточки','Номер сертификата','Номер декларации','Все поля XML (JSON)'],';', '"','');
+    fputcsv($out,['ID товара','Артикул','Категория','На сайте','ID объявления','В предыдущем XML','В текущем расчёте','Причина отбора','Заголовок','OEM','Источник OEM','Найденные номера','Бренд','Страна','ТН ВЭД','ОКПД 2','Цена','Наличие','Вес, кг','Длина, см','Ширина, см','Высота, см','Фото','Совместимые авто','Описание','Ошибки','Предупреждения','Статус Авито','Источник описания','Удалено фрагментов','Исходное описание','Состояние','Вид объявления','Раздел Авито','Уточнение раздела','Способ связи','Адрес','Доставка','Оригинальность','НДС','Оплата размещения','Номер оригинала из карточки','Номер сертификата','Номер декларации','Все поля XML (JSON)','Wildberries · данные API (JSON)','Ozon · данные API (JSON)','Яндекс Маркет · данные API (JSON)',
+      'Коды на карточке сайта (JSON)','Разрешительные документы на сайте (JSON)','Есть в сохранённом XML',
+      'Сохранённый XML · коды и документы (JSON)','Дата сохранённого XML','Последние сообщения Авито (JSON)','Дата статуса Авито'],';', '"','');
     $safe = fn($v) => preg_match('~^[\s\x{FEFF}]*[=+@\-]|^[\t\r\n]~u',(string)$v) ? "'".(string)$v : (string)$v;
     foreach ($rows as $id=>$row) {
       $p=$row['p'];$ad=$row['ad'];$o=$row['oem_info'];
-      $v=[$id,$p['sku'],$cats[$p['category_id']]['name']??'',!empty($p['published'])?'Да':'Нет',$ad['Id']??'',!empty($row['item']['in_feed'])?'Да':'Нет',$row['in_feed']?'Да':'Нет',$row['reason'],$ad['Title']??'', $o['original']??'', $o['source'],implode(', ',$o['candidates']),$ad['Brand']??'',$ad['CountryExpedition']??'',$row['xml_codes']['TNVED']??'',$row['xml_codes']['OKPD2']??'',$ad['Price']??'',$ad['Availability']??'',$ad['WeightForDelivery']??'',$ad['LengthForDelivery']??'',$ad['WidthForDelivery']??'',$ad['HeightForDelivery']??'',count($ad['Images']??[]),implode('; ',array_map(fn($c)=>implode(' ',$c),$ad['CompatibleCars']??[])),$ad['Description']??'',implode('; ',$row['problems']),implode('; ',$row['warnings']),avito_status($row)['label'],avito_description_info($p)['source'],avito_description_info($p)['removed'],$p['description']??'',$ad['Condition']??'',$ad['AdType']??'',$ad['SparePartType']??'',implode('; ',array_intersect_key($ad,array_flip(['BodySparePartType','EngineSparePartType','TransmissionSparePartType']))),$ad['ContactMethod']??'',$ad['Address']??'',implode('; ',$ad['Delivery']??[]),$ad['Originality']??'',$ad['NDS']??'',$ad['ListingFee']??'',$o['original']??'',$ad['Certificate']??'',$ad['Declaration']??'',json_encode($ad,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)];
+      $tags = $tagsById[$ad['Id']] ?? [];
+      $documentValues = static fn($kind) => implode(', ', array_intersect_key($ad, array_filter($tags, static fn($tagKind) => $tagKind === $kind)));
+      $v=[$id,$p['sku'],$cats[$p['category_id']]['name']??'',!empty($p['published'])?'Да':'Нет',$ad['Id']??'',!empty($row['item']['in_feed'])?'Да':'Нет',$row['in_feed']?'Да':'Нет',$row['reason'],$ad['Title']??'', $o['original']??'', $o['source'],implode(', ',$o['candidates']),$ad['Brand']??'',$ad['CountryExpedition']??'',$row['xml_codes']['TNVED']??'',$row['xml_codes']['OKPD2']??'',$ad['Price']??'',$ad['Availability']??'',$ad['WeightForDelivery']??'',$ad['LengthForDelivery']??'',$ad['WidthForDelivery']??'',$ad['HeightForDelivery']??'',count($ad['Images']??[]),implode('; ',array_map(fn($c)=>implode(' ',$c),$ad['CompatibleCars']??[])),$ad['Description']??'',implode('; ',$row['problems']),implode('; ',$row['warnings']),avito_status($row)['label'],avito_description_info($p)['source'],avito_description_info($p)['removed'],$p['description']??'',$ad['Condition']??'',$ad['AdType']??'',$ad['SparePartType']??'',implode('; ',array_intersect_key($ad,array_flip(['BodySparePartType','EngineSparePartType','TransmissionSparePartType']))),$ad['ContactMethod']??'',$ad['Address']??'',implode('; ',$ad['Delivery']??[]),$ad['Originality']??'',$ad['NDS']??'',$ad['ListingFee']??'',$o['original']??'',$documentValues('Certificate'),$documentValues('Declaration'),json_encode($ad,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)];
+      $sources = avito_product_sources($p);
+      foreach (['wb', 'ozon', 'ymarket'] as $market) {
+        $facts = $sources[$market] ?? [];
+        $v[] = $facts ? $json(array_intersect_key($facts, array_flip(['codes','documents','attributes_complete',
+          'documents_complete','fetched_at','offer_code','payload_sections']))) : '';
+      }
+      $visibleCodes = array_intersect_key(product_public_specs($p), array_flip(['trade-tnved', 'trade-okpd2', 'trade-ean']));
+      $saved = $savedXml[$ad['Id']] ?? null;
+      array_push($v, $p['published'] ? $json($visibleCodes) : '',
+        $p['published'] ? $json(product_public_documents($p)) : '',
+        $savedXml === null ? 'XML недоступен' : ($saved === null ? 'Нет' : 'Да'), $saved === null ? '' : $json($saved),
+        $savedXml === null ? '' : $savedAt, $row['item']['messages'] ?? '', $row['item']['status_at'] ?? '');
       fputcsv($out,array_map($safe,$v),';','"','');
     }
     fclose($out);exit;
