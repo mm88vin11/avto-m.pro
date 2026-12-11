@@ -469,6 +469,20 @@
 
     if (bulk) {
       var all = $('[data-avito-all]', bulk), count = $('[data-avito-count]', bulk), hint = $('[data-avito-scope-hint]', bulk);
+      const bulkDialog = $('[data-avito-bulk-dialog]', bulk);
+      const openBulk = $('[data-avito-bulk-open]', bulk);
+      if (bulkDialog?.showModal && openBulk) {
+        openBulk.hidden = false;
+        const closeBulk = $('[data-avito-bulk-close]', bulkDialog);
+        openBulk.addEventListener('click', () => {
+          const left = window.scrollX, top = window.scrollY;
+          bulkDialog.showModal();
+          closeBulk.focus({ preventScroll: true });
+          if (window.scrollX !== left || window.scrollY !== top) window.scrollTo({ left, top, behavior: 'instant' });
+        });
+        closeBulk.addEventListener('click', () => bulkDialog.close());
+        bulkDialog.addEventListener('close', () => openBulk.focus({ preventScroll: true }));
+      }
       var boxes = function () { return $$('input[name="ids[]"][form="av-bulk"]'); };
       var scopeSync = function () {
         var scope = bulk.querySelector('input[name="scope"]:checked');
@@ -1435,3 +1449,64 @@ document.querySelectorAll('[data-spec-order]').forEach(list => {
     row.querySelector('[data-spec-rank]').dispatchEvent(new Event('change', { bubbles: true }));
   });
 });
+
+(() => {
+  const form = document.querySelector('[data-avito-audit-filters]');
+  if (!form || !window.fetch || !window.AbortController) return;
+  const results = document.querySelector('[data-avito-audit-results]');
+  const statuses = document.querySelector('[data-avito-audit-statuses]');
+  const feedback = document.querySelector('[data-avito-audit-feedback]');
+  const csv = form.querySelector('[data-avito-audit-csv]');
+  let request;
+
+  async function update(url, push) {
+    request?.abort();
+    const current = new AbortController();
+    request = current;
+    results.setAttribute('aria-busy', 'true');
+    feedback.textContent = 'Обновляем проверку…';
+    try {
+      const response = await fetch(url, { signal: current.signal, credentials: 'same-origin' });
+      if (response.redirected) { location.assign(response.url); return; }
+      if (!response.ok) throw new Error();
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const next = page.querySelector('[data-avito-audit-results]');
+      if (!next) throw new Error();
+      if (request !== current || current.signal.aborted) return;
+
+      const active = document.activeElement;
+      const focusResult = results.contains(active);
+      for (const [index, link] of Array.from(statuses.querySelectorAll('a')).entries()) {
+        const updated = page.querySelectorAll('[data-avito-audit-statuses] a')[index];
+        link.href = updated.getAttribute('href');
+        link.replaceChildren(...updated.childNodes);
+        if (updated.hasAttribute('aria-current')) link.setAttribute('aria-current', 'true');
+        else link.removeAttribute('aria-current');
+      }
+      results.replaceChildren(...next.childNodes);
+      for (const input of form.elements) if (input.name) input.value = url.searchParams.get(input.name) || (input.name === 'filter' ? 'all' : input.name === 'cat' ? '0' : '');
+      csv.href = page.querySelector('[data-avito-audit-csv]').getAttribute('href');
+      if (push && url.href !== location.href) history.pushState(null, '', url.href);
+      if (focusResult) (results.querySelector('[data-avito-audit-link]') || form.elements.q).focus({ preventScroll: true });
+      feedback.textContent = '';
+    } catch (error) {
+      if (!current.signal.aborted) feedback.textContent = 'Список пока не обновился. Нажмите «Показать», чтобы повторить.';
+    } finally {
+      if (request === current) results.removeAttribute('aria-busy');
+    }
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const url = new URL(form.action);
+    url.search = new URLSearchParams(new FormData(form)).toString();
+    update(url, true);
+  });
+  document.addEventListener('click', event => {
+    const link = event.target.closest('[data-avito-audit-link]');
+    if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    update(new URL(link.href), true);
+  });
+  window.addEventListener('popstate', () => update(new URL(location.href), false));
+})();

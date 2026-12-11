@@ -119,7 +119,8 @@ function mp_resolve_product(string $code, string $externalId, string $offer, str
   if (count($ids)>1) throw new DomainException('Артикул совпадает с несколькими товарами сайта.');
   $id = (int)($identity['product_id'] ?? $owners[0] ?? $ids[0] ?? 0);
   if (!$id) return $result;
-  if (($owners && $owners[0] !== $id) || ($ids && (int)$ids[0] !== $id)) {
+  // A verified product ID is stronger than the seller's mutable offer code.
+  if (($owners && $owners[0] !== $id) || (empty($identity['product_id']) && $ids && (int)$ids[0] !== $id)) {
     throw new DomainException('ID, ссылка и артикул указывают на разные товары. Привязки сохранены.');
   }
   $bound = (string)q_val('SELECT external_id FROM mp_product_ids WHERE market=? AND product_id=?',[$code,$id]);
@@ -149,4 +150,62 @@ function mp_identity_save(int $id, string $code, string $externalId, string $off
       AND (mp_product_ids.product_id IS NULL OR mp_product_ids.offer_code<>excluded.offer_code
         OR (excluded.listing_key<>'' AND mp_product_ids.listing_key<>excluded.listing_key))",
     [$code,$externalId,$id,$offer,$key,$restore ? 1 : 0,$relinked ? 1 : 0])->rowCount() > 0;
+}
+
+/** Only GS1 codes with a valid check digit can corroborate an offer rename. */
+function mp_verified_gtins(array $values): array {
+  $codes = [];
+  foreach ($values as $text) foreach (preg_split('~[,;\s]+~', (string)$text) ?: [] as $code) {
+    if (!preg_match('~^(?:[0-9]{8}|[0-9]{12,14})$~D', $code)) continue;
+    $sum = 0;
+    $length = strlen($code);
+    for ($i = $length - 2, $weight = 3; $i >= 0; $i--, $weight = 4 - $weight) $sum += (int)$code[$i] * $weight;
+    if ((10 - $sum % 10) % 10 === (int)$code[$length - 1]) $codes[] = str_pad($code, 14, '0', STR_PAD_LEFT);
+  }
+  $codes = array_values(array_unique($codes));
+  sort($codes);
+  return $codes;
+}
+
+function mp_ymarket_renames(string $business, array $cards): array {
+  $present = [];
+  $incoming = [];
+  foreach ($cards as $card) {
+    $id = (string)$card[8];
+    $present[$id] = true;
+    $key = mp_link_key('ymarket', (string)$card[6]);
+    if ($key !== '') $incoming[$key][] = $card;
+  }
+  $byKey = [];
+  foreach (q_all("SELECT i.external_id,i.product_id,i.listing_key,c.payload FROM mp_product_ids i
+    JOIN mp_product_content c ON c.product_id=i.product_id AND c.market=i.market AND c.external_id=i.external_id
+    WHERE i.market='ymarket' AND i.external_id LIKE ? AND i.retired=0 AND i.listing_key<>''", [$business . ':%']) as $row) {
+    $byKey[$row['listing_key']][] = $row;
+  }
+  $renames = [];
+  foreach ($incoming as $key => $offers) {
+    if (count($offers) !== 1 || count($byKey[$key] ?? []) !== 1) continue;
+    $old = $byKey[$key][0];
+    $new = $offers[0];
+    if (isset($present[$old['external_id']]) || q_val("SELECT 1 FROM mp_product_ids WHERE market='ymarket' AND external_id=?", [$new[8]])) continue;
+    $saved = json_decode($old['payload'], true);
+    $priorCodes = mp_verified_gtins((array)($saved['attributes']['trade-ean'] ?? []));
+    $nextCodes = mp_verified_gtins(mp_fact_values($new[2]['trade-ean'] ?? []));
+    if (!$priorCodes || $priorCodes !== $nextCodes || mp_link_owners('ymarket', $key) !== [(int)$old['product_id']]) continue;
+    $renames[$new[8]] = $old;
+  }
+  return $renames;
+}
+
+/** Called inside the same write transaction as product, draft and source updates. */
+function mp_apply_ymarket_rename(array $old, string $next, string $offer): void {
+  if (mp_link_owners('ymarket', $old['listing_key']) !== [(int)$old['product_id']]) throw new DomainException('Ссылка Яндекс Маркета изменилась во время импорта.');
+  $updated = q("UPDATE mp_product_ids SET product_id=NULL, retired=1
+    WHERE market='ymarket' AND external_id=? AND product_id=? AND listing_key=? AND retired=0",
+    [$old['external_id'], $old['product_id'], $old['listing_key']]);
+  if ($updated->rowCount() !== 1) throw new DomainException('Привязка Яндекс Маркета изменилась во время импорта.');
+  q("INSERT INTO mp_product_ids (market,external_id,product_id,offer_code,listing_key) VALUES ('ymarket',?,?,?,?)",
+    [$next, $old['product_id'], $offer, $old['listing_key']]);
+  q("UPDATE mp_product_content SET external_id=? WHERE product_id=? AND market='ymarket' AND external_id=?", [$next, $old['product_id'], $old['external_id']]);
+  q("UPDATE mp_product_payloads SET external_id=? WHERE product_id=? AND market='ymarket' AND external_id=?", [$next, $old['product_id'], $old['external_id']]);
 }

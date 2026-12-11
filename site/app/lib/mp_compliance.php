@@ -14,10 +14,14 @@ function mp_fact_text($value): string {
 }
 
 function mp_fact_values($values): array {
+  if (!is_array($values)) $values = [$values];
   $out = [];
-  foreach ((array)$values as $value) {
-    $text = mp_fact_text(is_array($value) ? ($value['value'] ?? null) : $value);
-    if ($text !== '' && mb_strlen($text) <= 2000) $out[$text] = $text;
+  if (isset($values['value']) || isset($values['text']) || isset($values['values'])) {
+    return mp_fact_values($values['values'] ?? $values['value'] ?? $values['text']);
+  }
+  foreach ($values as $value) {
+    $items = is_array($value) ? mp_fact_values($value['values'] ?? $value['value'] ?? $value['text'] ?? []) : [mp_fact_text($value)];
+    foreach ($items as $item) if ($item !== '' && mb_strlen($item) <= 2000) $out[$item] = $item;
   }
   return array_values($out);
 }
@@ -25,8 +29,8 @@ function mp_fact_values($values): array {
 function mp_regulatory_kind(string $label): string {
   $key = avito_attr_key($label);
   return match (true) {
-    in_array($key, ['тнвэд', 'тнвэдеаэс', 'кодтнвэд', 'кодтнвэдеаэс', 'tnved', 'customscommoditycode'], true) => 'TNVED',
-    in_array($key, ['окпд2', 'кодокпд2', 'okpd2'], true) => 'OKPD2',
+    in_array($key, ['тнвэд', 'тнвэдеаэс', 'кодтнвэд', 'кодтнвэдеаэс', 'тнвед', 'кодтнвед', 'tnved', 'tnvedcode', 'customscommoditycode', 'hscode'], true) => 'TNVED',
+    in_array($key, ['окпд2', 'окпд', 'кодокпд', 'кодокпд2', 'okpd2', 'okpd2code'], true) => 'OKPD2',
     (bool)preg_match('~^(?:номер|ссылкана|url)?(?:сертификат|сертификата|сертификаты)(?:соответствия|качества)?$~uD', $key) => 'Certificate',
     (bool)preg_match('~^(?:номер|ссылкана|url)?деклараци[яию](?:осоответствии|соответствия)?$~uD', $key) => 'Declaration',
     in_array($key, ['кодмаркировки', 'номермаркировки'], true) => 'Marking',
@@ -52,6 +56,135 @@ function mp_document_record(string $number, string $kind = '', string $url = '',
   return ['number' => $number, 'kind' => $kind, 'url' => $url, 'status' => $status, 'expires' => $expires];
 }
 
+function mp_source_label(string $market): string {
+  return ['wb' => 'Wildberries', 'ozon' => 'Ozon', 'ymarket' => 'Яндекс Маркет'][$market] ?? $market;
+}
+
+/** These are explicit labels, never numbers inferred from unlabelled text. */
+function mp_labelled_product_fields(string $description): array {
+  $plain = preg_replace('~<(?:br\b[^>]*|/p|/div|/li)>~iu', "\n", $description);
+  $plain = html_entity_decode(strip_tags($plain), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+  $out = [];
+  foreach (preg_split('~\R~u', $plain) ?: [] as $line) {
+    if (!preg_match('~^\s*[-*•\s]*([^:：=]{2,100})[:：=]\s*(.{1,500})$~uD', $line, $match)) continue;
+    $label = trim($match[1], " *\t");
+    if (mp_regulatory_kind($label) || avito_oem_kind($label)) $out[$label][] = trim($match[2], " *\t");
+  }
+  return $out;
+}
+
+function mp_merge_named_values(array $attributes, array $new): array {
+  foreach ($new as $name => $values) $attributes[$name] = array_values(array_unique(array_merge(mp_fact_values($attributes[$name] ?? []), mp_fact_values($values))));
+  return $attributes;
+}
+
+function mp_structured_product_attributes(array $card): array {
+  $out = [];
+  foreach ([$card, $card['classification'] ?? [], $card['compliance'] ?? [], $card['codes'] ?? []] as $section) {
+    if (!is_array($section)) continue;
+    foreach ($section as $key => $value) {
+      if (is_array($value) && isset($value['type'], $value['code'])) {
+        $key = $value['type'];
+        $value = $value['code'];
+      }
+      if (!is_string($key) || (!mp_regulatory_kind($key) && !avito_oem_kind($key))) continue;
+      $out = mp_merge_named_values($out, [$key => $value]);
+    }
+  }
+  return $out;
+}
+
+function mp_structured_documents(array $card): array {
+  $documents = [];
+  foreach (['compliance','certification'] as $container) {
+    if (isset($card[$container]) && is_array($card[$container])) $documents = array_merge($documents, mp_structured_documents($card[$container]));
+  }
+  foreach (['certificates' => '', 'declarations' => 'Declaration', 'certificate' => 'Certificate', 'declaration' => 'Declaration', 'documents' => ''] as $key => $type) {
+    $value = $card[$key] ?? [];
+    if (is_array($value) && isset($value['items']) && is_array($value['items'])) $value = $value['items'];
+    $items = is_array($value) && array_is_list($value) ? $value : [$value];
+    foreach ($items as $item) {
+      $row = is_array($item) ? $item : ['number' => $item];
+      $kind = match (avito_attr_key((string)($row['type'] ?? $row['type_code'] ?? $row['documentType'] ?? ''))) {
+        'certificate', 'certificateofconformity', 'сертификат', 'сертификатсоответствия' => 'Certificate',
+        'declaration', 'declarationofconformity', 'декларация', 'декларацияосоответствии' => 'Declaration',
+        '' => $type,
+        default => '',
+      };
+      $record = mp_document_record(
+        mp_fact_text($row['number'] ?? $row['certificate_number'] ?? $row['certificateNumber'] ?? $row['declarationNumber'] ?? ''),
+        $kind, mp_fact_text($row['url'] ?? $row['registryUrl'] ?? ''),
+        mp_fact_text($row['status'] ?? $row['status_code'] ?? $row['statusCode'] ?? ''),
+        mp_fact_text($row['expire_date'] ?? $row['expireDate'] ?? $row['validUntil'] ?? '')
+      );
+      if ($record) $documents[] = $record;
+    }
+  }
+  foreach (['certificateNumber' => 'Certificate', 'certificate_number' => 'Certificate', 'declarationNumber' => 'Declaration', 'declaration_number' => 'Declaration'] as $key => $type) {
+    if ($record = mp_document_record(mp_fact_text($card[$key] ?? ''), $type)) $documents[] = $record;
+  }
+  return $documents;
+}
+
+/** Preserve product payloads, with authentication material removed from properties and signed URLs. */
+function mp_clean_product_payload(array $payload): array {
+  $out = [];
+  foreach ($payload as $key => $value) {
+    $field = strtolower(preg_replace('~[^a-zA-Z]~', '', (string)$key));
+    if (in_array($field, ['authorization', 'apikey', 'clientsecret', 'accesstoken', 'refreshtoken', 'token', 'password', 'secret', 'credentials', 'cookie', 'setcookie'], true)) continue;
+    if (is_array($value)) $value = mp_clean_product_payload($value);
+    elseif (is_string($value) && preg_match('~^https?://~i', $value)) {
+      if (parse_url($value, PHP_URL_USER) !== null || preg_match('~[?&](?:token|access_token|auth|api_key|x-amz-[^=]+|signature|sig|key-pair-id|policy)=~i', $value)) {
+        $parts = parse_url($value);
+        $value = isset($parts['host']) ? $parts['scheme'] . '://' . $parts['host'] . ($parts['path'] ?? '') : '';
+      }
+    }
+    $out[$key] = $value;
+  }
+  if (!array_is_list($out)) ksort($out);
+  return $out;
+}
+
+function mp_save_product_payloads(int $id, string $market, string $externalId, array $sections): void {
+  if ($externalId === '') return;
+  foreach ($sections as $section => $payload) {
+    if (!is_array($payload)) continue;
+    $json = json_encode(mp_clean_product_payload($payload), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+    if (strlen($json) > 2_000_000) {
+      log_err($market . ' · товар ' . $id . ': раздел ответа API слишком велик для сохранения.');
+      continue;
+    }
+    q('INSERT INTO mp_product_payloads (product_id,market,external_id,section,payload,fetched_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(product_id,market,section) DO UPDATE SET external_id=excluded.external_id,payload=excluded.payload,fetched_at=excluded.fetched_at',
+      [$id, $market, $externalId, $section, $json, now()]);
+  }
+}
+
+function mp_product_payloads(int $id, ?string $market = null): array {
+  $params = [$id];
+  if ($market !== null) $params[] = $market;
+  $out = [];
+  foreach (q_all('SELECT p.* FROM mp_product_payloads p JOIN mp_product_ids i
+    ON i.product_id=p.product_id AND i.market=p.market AND i.external_id=p.external_id AND i.retired=0
+    WHERE p.product_id=?' . ($market === null ? '' : ' AND p.market=?') . ' ORDER BY p.market,p.section', $params) as $row) {
+    $out[$row['market']][$row['section']] = ['fetched_at' => $row['fetched_at'], 'data' => json_decode($row['payload'], true)];
+  }
+  return $out;
+}
+
+function mp_merge_documents(array $older, array $newer): array {
+  $docs = [];
+  foreach (array_merge($older, $newer) as $doc) {
+    $id = cert_number_key($doc['number'] ?? '') ?: (string)($doc['url'] ?? '');
+    if ($id === '') continue;
+    $prior = $docs[$id] ?? [];
+    // A card label cannot override the status read from the document API.
+    if (!empty($prior['status']) && in_array($doc['status'] ?? '', ['', 'listed'], true)) continue;
+    $docs[$id] = $doc;
+  }
+  return array_values($docs);
+}
+
 function mp_product_facts(array $attributes, array $codes = [], array $documents = []): array {
   $clean = [];
   foreach ($attributes as $label => $raw) {
@@ -71,7 +204,7 @@ function mp_product_facts(array $attributes, array $codes = [], array $documents
     }
   }
   ksort($clean);
-  $documents = array_values(array_unique($documents, SORT_REGULAR));
+  $documents = mp_merge_documents([], $documents);
   return [
     'attributes' => $clean,
     'codes' => ['TNVED' => mp_fact_values($codes['TNVED'] ?? []), 'OKPD2' => mp_fact_values($codes['OKPD2'] ?? [])],
@@ -84,7 +217,7 @@ function mp_save_product_facts(int $id, string $market, string $externalId, arra
   $previous = q_one('SELECT external_id, payload FROM mp_product_content WHERE product_id=? AND market=?', [$id, $market]);
   if (($previous['external_id'] ?? '') === $externalId && (!$documentsComplete || !$attributesComplete)) {
     $previousFacts = json_decode($previous['payload'], true);
-    if (!$documentsComplete) $facts['documents'] = array_values(array_unique(array_merge($facts['documents'], $previousFacts['documents'] ?? []), SORT_REGULAR));
+    if (!$documentsComplete) $facts['documents'] = mp_merge_documents($previousFacts['documents'] ?? [], $facts['documents']);
     if (!$attributesComplete) {
       $facts['attributes'] += $previousFacts['attributes'] ?? [];
       foreach ($facts['codes'] as $code => $values) if (!$values) $facts['codes'][$code] = $previousFacts['codes'][$code] ?? [];
@@ -104,10 +237,11 @@ function mp_product_sources(?array $ids = null): array {
   if ($ids === []) return [];
   $where = $ids === null ? '' : ' WHERE c.product_id IN (' . implode(',', array_map('intval', $ids)) . ')';
   $out = [];
-  foreach (q_all('SELECT c.* FROM mp_product_content c JOIN mp_product_ids i
+  foreach (q_all('SELECT c.*, i.offer_code, EXISTS(SELECT 1 FROM mp_product_payloads r WHERE r.product_id=c.product_id AND r.market=c.market AND r.external_id=c.external_id) AS payload_sections
+    FROM mp_product_content c JOIN mp_product_ids i
     ON i.product_id=c.product_id AND i.market=c.market AND i.external_id=c.external_id AND i.retired=0' . $where . ' ORDER BY c.market') as $row) {
     $facts = json_decode($row['payload'], true);
-    if (is_array($facts)) $out[(int)$row['product_id']][$row['market']] = $facts + ['fetched_at' => $row['fetched_at']];
+    if (is_array($facts)) $out[(int)$row['product_id']][$row['market']] = $facts + ['fetched_at' => $row['fetched_at'], 'payload_sections' => (int)$row['payload_sections'], 'offer_code' => $row['offer_code']];
   }
   return $out;
 }

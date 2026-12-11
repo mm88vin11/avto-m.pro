@@ -41,7 +41,7 @@ function mp_http($method, $url, array $headers, $body = null, $timeout = 40) {
   return $j;
 }
 
-function mp_ozon_offers($base, $h, ?array &$productIds = null) {
+function mp_ozon_offers($base, $h, ?array &$productIds = null, ?array &$payloads = null) {
   $offers = []; $last = '';
   for ($page = 0; $page < 50; $page++) {
     $r = mp_http('POST', $base . '/v3/product/list', $h, ['filter' => ['visibility' => 'ALL'], 'last_id' => $last, 'limit' => 1000]);
@@ -51,6 +51,7 @@ function mp_ozon_offers($base, $h, ?array &$productIds = null) {
       $offer = (string)$it['offer_id'];
       $offers[] = $offer;
       if ($productIds !== null) $productIds[$offer] = mp_external_id($it['product_id'] ?? '');
+      if ($payloads !== null) $payloads[$offer] = $it;
     }
     $last = (string)($res['last_id'] ?? '');
     if ($last === '' || count($res['items'] ?? []) < 1000) break;
@@ -59,14 +60,15 @@ function mp_ozon_offers($base, $h, ?array &$productIds = null) {
 }
 
 /** Ozon: все товары продавца → [артикул => ['url', 'stock']] */
-function mp_ozon_fetch($clientId, $apiKey) {
+function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
   static $cache=[];
-  $cacheKey=hash('sha256',$clientId.':'.$apiKey);
+  $cacheKey=hash('sha256',$clientId.':'.$apiKey.':'.(int)$includePayload);
   if (isset($cache[$cacheKey])) return $cache[$cacheKey];
   $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
   $h = ['Client-Id: ' . $clientId, 'Api-Key: ' . $apiKey];
   $productIds = [];
-  $offers = mp_ozon_offers($base, $h, $productIds);
+  $listings = $includePayload ? [] : null;
+  $offers = mp_ozon_offers($base, $h, $productIds, $listings);
   $out = [];
   foreach (array_chunk(array_values(array_unique($offers)), 1000) as $chunk) {
     $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
@@ -80,6 +82,10 @@ function mp_ozon_fetch($clientId, $apiKey) {
       $offer = (string)$it['offer_id'];
       $out[$offer] = ['url' => $sku ? 'https://www.ozon.ru/product/' . $sku . '/' : '', 'stock' => $stock,
         'external_id' => mp_external_id($it['id'] ?? $it['product_id'] ?? $productIds[$offer] ?? '')];
+      if ($includePayload) {
+        $out[$offer]['payload'] = $it;
+        $out[$offer]['listing_payload'] = $listings[$offer] ?? [];
+      }
     }
   }
   return $cache[$cacheKey]=$out;

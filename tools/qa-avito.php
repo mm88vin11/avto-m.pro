@@ -127,7 +127,7 @@ avito_check_test($recovered['in_feed'] && $recovered['ad']['TestCustomTnCode'] =
 avito_check_test(str_contains($recovered['ad']['Declaration'], '00002') && !str_contains($recovered['ad']['Declaration'], '00003'), 'Expired Ozon document leaked into XML.');
 mp_save_product_facts($missing, 'ozon', '123456', mp_product_facts([], ['TNVED' => '1111111111']), false, false);
 $conflict = avito_catalog(null, true)[$missing];
-avito_check_test(!$conflict['in_feed'] && str_contains(implode(' ', $conflict['problems']), 'расходятся'), 'Conflicting sources should block the outgoing row.');
+avito_check_test(!$conflict['in_feed'] && str_contains(implode(' ', $conflict['problems']), 'Разные значения'), 'Conflicting sources should block the outgoing row.');
 avito_check_test(count(mp_product_sources([$missing])[$missing]['ozon']['documents']) === 2, 'Partial Ozon refresh erased existing documents.');
 setting_save('avito_product_codes', [$missing => ['sku'=>'FIXTURE-4', 'TNVED'=>'0123456789', 'OKPD2'=>'29.32.30.000']]);
 avito_settings_save(['enabled' => true, 'auto_trigger' => true]);
@@ -145,4 +145,64 @@ avito_check_test(array_keys(avito_parts_leaves($tree)) === ['new-parts'], 'Categ
 setting_save('avito_field_schemas', []);
 $withoutSchema = avito_catalog(null, true)[$missing];
 avito_check_test(!$withoutSchema['in_feed'] && str_contains(implode(' ', $withoutSchema['problems']), 'нет схемы XML'), 'Unknown category schema was treated as ready.');
-echo "OK: marketplace source facts, codes, valid documents, conflicts, category gates, IDs, variants, XML and automatic queue\n";
+// Only active rules in the category can block the product.
+setting_save('avito_product_codes', []);
+$optional = [$fields[0], $field('OptionalTnved', 'ТН ВЭД'), $field('Certificate', 'Номер сертификата')];
+setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => $optional]]);
+q("UPDATE products SET cert_no='' WHERE id=?", [$missing]);
+$optionalRow = avito_catalog(null, true)[$missing];
+avito_check_test(!$optionalRow['problems'], 'Optional data blocked the product: ' . implode('; ', $optionalRow['problems']));
+
+$required = [$fields[0], $field('TNVED', 'ТН ВЭД', true), $field('Certificate', 'Номер сертификата')];
+setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => $required]]);
+$latest = mp_product_facts(['ОЕМ-номер' => 'YZ-412345'], ['TNVED' => '8765432100']);
+mp_save_product_facts($missing, 'ymarket', '123:offer', $latest);
+q("UPDATE products SET oem='' WHERE id=?", [$missing]);
+$replacement = avito_catalog(null, true)[$missing];
+avito_check_test($replacement['in_feed'] && $replacement['ad']['TNVED'] === '8765432100', 'Fresh matching source value did not replace the earlier value.');
+avito_check_test($replacement['oem_info']['original'] === 'YZ-412345', 'OEM from linked marketplace was lost.');
+
+mp_save_product_payloads($missing, 'ymarket', '123:offer', ['offer' => [
+  'authorization' => 'never-store', 'regulatory' => ['fields' => [1, 2, 3]],
+  'url' => 'https://market.yandex.ru/card/1?access_token=never-store',
+]]);
+$data = mp_product_payloads($missing, 'ymarket')['ymarket']['offer']['data'];
+avito_check_test($data['regulatory']['fields'] === [1, 2, 3] && !str_contains(json_encode($data), 'never-store'), 'Raw product data was lost or a credential was stored.');
+
+$attributes = mp_structured_product_attributes(['classification' => ['TNVEDCode' => ['value' => '8777777777']]]);
+$attributes = mp_merge_named_values($attributes, mp_labelled_product_fields("<p>**Код ОКПД 2:** 29.32.30.000</p>"));
+$got = mp_product_facts($attributes);
+avito_check_test($got['codes']['TNVED'] === ['8777777777'] && $got['codes']['OKPD2'] === ['29.32.30.000'], 'Nested or explicitly labelled classification was not read.');
+
+$ymLink = 'https://market.yandex.ru/card/gazovyy-upor/900111';
+$oldYm = mp_ymarket_offer_id('123', 'old-article');
+$newYm = mp_ymarket_offer_id('123', 'new-article');
+mp_link_set($good, 'ymarket', $ymLink);
+mp_identity_save($good, 'ymarket', $oldYm, 'old-article', $ymLink);
+mp_save_product_facts($good, 'ymarket', $oldYm, mp_product_facts(['trade-ean' => ['4006381333931']]));
+mp_save_product_payloads($good, 'ymarket', $oldYm, ['offer' => ['offerId' => 'old-article', 'fields' => ['a']]]);
+$newCard = ['new-article', '', ['trade-ean'=>['4006381333931']], [], 'Газовый упор', '', $ymLink, '', $newYm];
+$oldCard = $newCard;
+$oldCard[0] = 'old-article';
+$oldCard[8] = $oldYm;
+avito_check_test(mp_ymarket_renames('123', [$newCard, $oldCard]) === [], 'Two coexisting variants were treated as a rename.');
+$unknown = $newCard;
+$unknown[2] = ['trade-ean'=>['4006381333930']];
+avito_check_test(mp_ymarket_renames('123', [$unknown]) === [], 'An invalid GTIN was used to merge products.');
+$renames = mp_ymarket_renames('123', [$newCard]);
+avito_check_test(isset($renames[$newYm]), 'Verified Yandex rename was not recognized.');
+db()->beginTransaction();
+mp_apply_ymarket_rename($renames[$newYm], $newYm, 'new-article');
+db()->commit();
+avito_check_test((int)mp_resolve_product('ymarket', $newYm, 'new-article', $ymLink)['id'] === $good, 'Yandex relink changed the product ID.');
+avito_check_test(mp_product_payloads($good, 'ymarket')['ymarket']['offer']['data']['fields'] === ['a'], 'Rename dropped previously stored source data.');
+
+mp_identity_save($good, 'ozon', '1234', 'old-article', '');
+avito_check_test(mp_resolve_product('ozon', '1234', 'FIXTURE-2', '')['id'] === $good, 'A renamed Ozon article hijacked another product.');
+avito_check_test(avito_items([$good])[$good]['ad_id'] === avito_item_id($good), 'Marketplace rename changed the Avito ID.');
+$declined = mp_document_record('ЕАЭС RU Д-TEST.AA01.00123', 'Declaration', '', 'declined');
+$approved = mp_document_record('ЕАЭС RU Д-TEST.AA01.00123', 'Declaration', '', 'approved');
+$generic = mp_document_record('ЕАЭС RU Д-TEST.AA01.00123', 'Declaration');
+avito_check_test(mp_merge_documents([$approved], [$declined, $generic])[0]['status'] === 'declined',
+  'An old approval or generic field hid a newly reported rejection.');
+echo "OK: catalogue export, schema requirements, raw product payloads, codes, conflicts and stable marketplace identities\n";

@@ -84,7 +84,7 @@ function flash($msg = null, $kind = 'ok') {
 }
 
 /** Поле формы */
-function a_market_product_sources(array $sources): void {
+function a_market_product_sources(array $sources, int $productId): void {
   if (!$sources) return;
   $labels = ['wb' => 'Wildberries', 'ozon' => 'Ozon', 'ymarket' => 'Яндекс Маркет'];
   $docLabels = ['Certificate' => 'Сертификат', 'Declaration' => 'Декларация'];
@@ -96,6 +96,7 @@ function a_market_product_sources(array $sources): void {
     <?php foreach ($sources as $market => $facts): ?>
       <details class="a-details">
         <summary><?= h($labels[$market] ?? $market) ?> · <?= h($facts['fetched_at']) ?></summary>
+        <?php if (!empty($facts['offer_code'])): ?><p class="a-hint">Артикул на площадке <b><?= h($facts['offer_code']) ?></b></p><?php endif; ?>
         <?php if (($facts['attributes_complete'] ?? true) === false || ($facts['documents_complete'] ?? true) === false): ?>
           <p class="a-hint">Площадка вернула неполный ответ. Данные, полученные ранее, сохранены.</p>
         <?php endif; ?>
@@ -116,6 +117,9 @@ function a_market_product_sources(array $sources): void {
             <tr><th><?= h($name) ?></th><td><?= h(implode(', ', $values)) ?></td></tr>
           <?php endforeach; ?>
         </tbody></table></div><?php endif; ?>
+        <?php if (is_owner() && !empty($facts['payload_sections'])): ?>
+          <p><a class="a-btn a-btn-soft a-btn-sm" href="/admin/avito/source-data/<?= $productId ?>/<?= h($market) ?>">Скачать ответ API</a></p>
+        <?php endif; ?>
       </details>
     <?php endforeach; ?>
   </section>

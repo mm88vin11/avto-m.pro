@@ -796,3 +796,19 @@ ul.tg-how { padding-left: 20px; }
     align-items: start;
   }
 }
+
+.av-bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.av-bulk-actions [hidden] { display: none; }
+.av-dialog[data-avito-bulk-dialog] { position: fixed; inset: 0; margin: auto; }
+.av-bulk-options { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+.av-audit-result p { max-width: 32ch; margin: 4px 0; overflow-wrap: anywhere; }
+.av-audit-result a, .av-audit-result .a-pill { display: block; width: fit-content; }
+.av-row .av-row-ready { color: var(--ok); font-weight: 650; }
+#av-issues details summary { cursor: pointer; font-weight: 650; }
+@media (max-width: 640px) {
+  .av-bulk-options { grid-template-columns: minmax(0, 1fr); }
+  .av-bulk-actions .a-btn { min-width: 0; white-space: normal; }
+}
+
+[data-avito-audit-results] { overflow-anchor: none; }
+[data-avito-audit-results][aria-busy] { cursor: progress; }

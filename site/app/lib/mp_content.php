@@ -73,8 +73,8 @@ function mp_wb_content($token) {
   foreach (mp_wb_cards($base,$headers) as $c) {
     $attrs = []; $photos = [];
     foreach ($c['characteristics'] ?? [] as $a) {
-      $values = array_filter((array)($a['value'] ?? []), 'is_scalar');
-      if (!empty($a['name']) && $values) $attrs[$a['name']] = $values;
+      $values = mp_fact_values($a['value'] ?? $a['values'] ?? []);
+      if (!empty($a['name']) && $values) $attrs = mp_merge_named_values($attrs, [$a['name'] => $values]);
     }
     $dimensions=mp_wb_dimensions($c);
     foreach (array_keys($attrs) as $name) {
@@ -86,19 +86,26 @@ function mp_wb_content($token) {
 
     if ($barcode=mp_wb_barcodes($c['sizes'] ?? [])) $attrs['trade-ean']=$barcode;
     foreach ($c['photos'] ?? [] as $p) $photos[] = $p['big'] ?? $p['c516x688'] ?? '';
-    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? ''];
+    $description = (string)($c['description'] ?? '');
+    $attrs = mp_merge_named_values($attrs, mp_labelled_product_fields($description));
+    $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($c));
+    $docs = mp_structured_documents($c);
+    $facts = mp_product_facts($attrs, [], $docs);
+    $documentsComplete = !empty($facts['documents']) || array_key_exists('certificates', $c) || array_key_exists('documents', $c);
+    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? '', $facts, $documentsComplete, true, ['card' => $c]];
   }
 }
 
 function mp_ozon_content(array $cfg, array &$errors): Generator {
   $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
   $headers = ['Client-Id: ' . $cfg['ozon_client_id'], 'Api-Key: ' . $cfg['ozon_api_key']];
-  $offers = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key']);
+  $offers = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key'], true);
   $details = mp_ozon_product_details($base, $headers, array_keys($offers), $errors);
   $documentsComplete = true;
-  try { $documents = mp_ozon_certificates($base, $headers); }
+  $documentPayloads = [];
+  $documents = [];
+  try { mp_ozon_certificates($base, $headers, $documentPayloads, $documents); }
   catch (RuntimeException $error) {
-    $documents = [];
     $documentsComplete = false;
     $errors[] = 'Ozon · документы: ' . $error->getMessage();
   }
@@ -111,9 +118,22 @@ function mp_ozon_content(array $cfg, array &$errors): Generator {
       $errors[] = 'Ozon · ' . $sku . ': ID характеристик не совпадает с ID товара.';
       continue;
     }
-    $facts = mp_product_facts($attrs, [], $documents[$id] ?? []);
-    yield [(string)$sku, '', $attrs, (array)($card['images'] ?? []), (string)($card['name'] ?? ''), '', $offer['url'],
-      (string)($facts['attributes']['Бренд'][0] ?? ''), $id, '', $facts, $documentsComplete, !empty($detailsRow['complete'])];
+    $info = $offer['payload'] ?? [];
+    $description = mp_fact_text($info['description'] ?? $info['marketing_description'] ?? '');
+    $attrs = mp_merge_named_values($attrs, mp_labelled_product_fields($description));
+    foreach (['tnved' => 'ТН ВЭД ЕАЭС', 'okpd2' => 'ОКПД 2'] as $key => $label) {
+      $attrs = mp_merge_named_values($attrs, [$label => $card[$key] ?? $info[$key] ?? []]);
+    }
+    $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($info));
+    $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($card));
+    $facts = mp_product_facts($attrs, [], array_merge(mp_structured_documents($info), mp_structured_documents($card), $documents[$id] ?? []));
+    $payloads = ['offer' => $info, 'listing' => ['url' => $offer['url'], 'item' => $offer['listing_payload'] ?? []]];
+    if ($card) $payloads['attributes'] = $card;
+    if ($documentsComplete) $payloads['certificates'] = $documentPayloads[$id] ?? [];
+    elseif (!empty($documentPayloads[$id])) $payloads['certificates_partial'] = $documentPayloads[$id];
+    yield [(string)$sku, $description, $attrs, (array)($card['images'] ?? $info['images'] ?? []),
+      (string)($card['name'] ?? $info['name'] ?? ''), '', $offer['url'],
+      (string)($facts['attributes']['Бренд'][0] ?? ''), $id, '', $facts, $documentsComplete, !empty($detailsRow['complete']), $payloads];
   }
 }
 
@@ -148,9 +168,16 @@ function mp_ymarket_content(array $cfg, array &$errors): Generator {
       }
     }
     [$attrs, $codes, $docs] = mp_ymarket_card_facts($offer, $card, $parameters[$category] ?? []);
+    $attrs = mp_merge_named_values($attrs, mp_labelled_product_fields((string)($offer['description'] ?? '')));
+    $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($offer));
+    $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($card));
+    $payloads = ['offer_mapping' => $row, 'listing' => ['url' => $link]];
+    if ($card) $payloads['card'] = $card;
+
     yield [$sku, $offer['description'] ?? '', $attrs, (array)($offer['pictures'] ?? []), $offer['name'] ?? '',
       $mapping['marketCategoryName'] ?? '', $link, $offer['vendor'] ?? '', mp_ymarket_offer_id($business, $sku),
-      '', mp_product_facts($attrs, $codes, $docs), true, $complete && (empty($card['parameterValues']) || !empty($parameters[$category]))];
+      '', mp_product_facts($attrs, $codes, array_merge($docs, mp_structured_documents($offer))),
+      array_key_exists('certificates', $offer), $complete && (empty($card['parameterValues']) || !empty($parameters[$category])), $payloads];
   }
 }
 
@@ -172,7 +199,7 @@ function mp_photo_inputs(array $items): array {
   return array_values($urls);
 }
 
-function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description, $attrs, $urls, $brand, $externalId, $restoreDeleted, string $taxonomy = '', ?array $facts = null, bool $documentsComplete = true, bool $attributesComplete = true) {
+function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description, $attrs, $urls, $brand, $externalId, $restoreDeleted, string $taxonomy = '', ?array $facts = null, bool $documentsComplete = true, bool $attributesComplete = true, array $payloads = [], ?array $rename = null) {
   $urls = mp_photo_inputs((array)$urls);
   $title = mp_card_text($title);
   if (!$id && !mp_is_auto_part($title,$category,$taxonomy,(string)$description)) return ['excluded'];
@@ -182,6 +209,7 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
   // Acquire the SQLite write lock before resolving the card. The image worker writes in parallel.
   $db->exec('BEGIN IMMEDIATE');
   try {
+      if ($rename) mp_apply_ymarket_rename($rename, $externalId, $sku);
       $resolved = mp_resolve_product($code,$externalId,$sku,$link);
       if ($resolved['id'] !== $id || ($resolved['deleted'] && !$restoreDeleted)) {
         throw new DomainException('Привязка изменилась. Повторите импорт.');
@@ -206,15 +234,22 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
         $changes[] = 'created';
       }
       $draft=draft_get('product',$id);
+      $previousLink = $code === 'ozon' && $link !== '' ? q_val("SELECT payload FROM mp_product_payloads WHERE product_id=? AND market='ozon' AND external_id=? AND section='listing'", [$id, $externalId]) : null;
+      $priorImported = $previousLink ? (json_decode($previousLink, true)['url'] ?? '') : '';
+      $previousOffer = $externalId !== '' ? q_val('SELECT offer_code FROM mp_product_ids WHERE market=? AND external_id=?', [$code, $externalId]) : null;
+      if ($rename || ($previousOffer !== null && $previousOffer !== '' && $sku !== '' && $previousOffer !== $sku)) $changes[] = 'rename';
       if (mp_identity_save($id,$code,$externalId,$sku,$link,$restoreDeleted)) $changes[] = 'identity';
       $facts ??= mp_product_facts((array)$attrs);
       if (mp_save_product_facts($id, $code, $externalId, $facts, $documentsComplete, $attributesComplete)) $changes[] = 'facts';
-        if ($link !== '' && mp_product_link($id,$code) === '') {
+      mp_save_product_payloads($id, $code, $externalId, $payloads);
+        $currentLink = mp_product_link($id, $code);
+        if ($link !== '' && ($currentLink === '' || ($priorImported !== '' && $currentLink === $priorImported && $link !== $currentLink))) {
           if ($reason = mp_link_conflict($id,$code,$link)) throw new DomainException($reason);
           mp_link_set($id,$code,$link);
-          if ($draft && empty(draft_links($draft)[$code])) {
+          if ($draft && (empty(draft_links($draft)[$code]) || (draft_links($draft)[$code] ?? '') === $currentLink)) {
             $draft['links']=draft_links($draft);
             $draft['links'][$code]=$link;
+            if ($code === 'ozon') $draft['ozon_url'] = $link;
             draft_save('product',$id,$draft);
           }
           $changes[] = 'links';
@@ -315,9 +350,15 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
     foreach ($loaders as $source=>$load) {
       $code = ['WB'=>'wb','Ozon'=>'ozon','Яндекс Маркет'=>'ymarket'][$source];
       if ($only!=='' && $only!==$code) continue;
-      $stats=['excluded'=>0,'deleted_skipped'=>0,'restored'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0,'facts'=>0,'identity'=>0,'links'=>0,'conflicts'=>0];
+      $stats=['excluded'=>0,'deleted_skipped'=>0,'restored'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0,'facts'=>0,'rename'=>0,'identity'=>0,'links'=>0,'conflicts'=>0];
       try {
-        $cards = iterator_to_array($load(),false);
+        $cards = [];
+        $complete = true;
+        try { foreach ($load() as $card) $cards[] = $card; }
+        catch (Throwable $error) {
+          $complete = false;
+          $report['errors'][] = $source . ' · импорт прерван: ' . $error->getMessage();
+        }
         $offers = [];
         $externalIds = [];
         $stats['received']=count($cards);
@@ -326,6 +367,7 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
           if ($offer !== '') $offers[$offer][$externalId] = true;
           if ($externalId !== '') $externalIds[$externalId][$offer] = true;
         }
+        $renames = $code === 'ymarket' && $complete ? mp_ymarket_renames($cfg['ymarket_business_id'], $cards) : [];
         foreach ($cards as $card) {
           [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand,$externalId,$taxonomy] = $card;
           $sku = trim((string)$sku);
@@ -334,7 +376,8 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
             if (($code!=='wb' && count($offers[mb_strtolower($sku)] ?? []) > 1) || count($externalIds[$externalId] ?? []) > 1) {
               throw new DomainException('Площадка вернула неоднозначную пару артикула и ID.');
             }
-            $matched = mp_resolve_product($code,$externalId,$sku,$link);
+            $rename = $renames[$externalId] ?? null;
+            $matched = $rename ? ['id' => $rename['product_id'], 'deleted' => false] : mp_resolve_product($code,$externalId,$sku,$link);
             $id = $matched['id'];
             if ($code==='wb' && !$id && count($offers[mb_strtolower($sku)] ?? [])>1) throw new DomainException('Несколько новых nmID с одним артикулом продавца. Укажите точные ссылки в карточках сайта; спорные товары не создаются.');
             $deleted = $matched['deleted'] || (!$id && q_val('SELECT 1 FROM mp_excluded_skus WHERE sku=?',[$sku]));
@@ -347,7 +390,7 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
             if ($id) $stats['matched']++;
             if ($code==='ymarket' && $link==='') $stats['unmapped']=($stats['unmapped'] ?? 0)+1;
             $changes = mp_fill_card($id, $sku, $title, $category, $code, $link, $desc, $attrs, $urls, $brand, $externalId,
-              $restoreDeleted, $taxonomy, $card[10] ?? null, $card[11] ?? true, $card[12] ?? true);
+              $restoreDeleted, $taxonomy, $card[10] ?? null, $card[11] ?? true, $card[12] ?? true, $card[13] ?? [], $rename);
             if (in_array('photos',$changes,true)) $photoProducts[(int)$id]=true;
             if (in_array('excluded',$changes,true)) {
               $label=$category ?: 'Без категории';
@@ -380,6 +423,7 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
       } catch (Throwable $e) { $report['errors'][]='Проверка фотографий: '.$e->getMessage(); }
     }
     mp_refresh_prices($cfg,$report['errors']);
+    if ($report['errors']) $report['status'] = 'partial';
     setting_save('mp_content_last',$report);
     if (function_exists('avito_touch')) avito_touch();
     return $report;

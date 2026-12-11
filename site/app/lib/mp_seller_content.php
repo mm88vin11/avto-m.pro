@@ -7,7 +7,7 @@ function mp_ozon_attributes(array $card, array $names): array {
   $groups = [(array)($card['attributes'] ?? [])];
   foreach ($card['complex_attributes'] ?? [] as $group) $groups[] = (array)($group['attributes'] ?? []);
   foreach ($groups as $group) foreach ($group as $field) {
-    $id = (int)($field['id'] ?? 0);
+    $id = (int)($field['id'] ?? $field['attribute_id'] ?? 0);
     if (!$id) continue;
     $name = $names[$id] ?? 'Ozon · характеристика №' . $id;
     $attrs[$name] = array_values(array_unique(array_merge($attrs[$name] ?? [], mp_fact_values($field['values'] ?? []))));
@@ -27,8 +27,7 @@ function mp_ozon_attributes(array $card, array $names): array {
   return $attrs;
 }
 
-function mp_ozon_certificates(string $base, array $headers): array {
-  $byProduct = [];
+function mp_ozon_certificates(string $base, array $headers, array &$payloads = [], array &$byProduct = []): array {
   for ($page = 1; $page <= 100; $page++) {
     $result = mp_http('POST', $base . '/v1/product/certificate/list', $headers, ['page' => $page, 'page_size' => 1000])['result'] ?? [];
     if (!is_array($result['certificates'] ?? null)) throw new RuntimeException('Ozon не вернул список документов.');
@@ -56,6 +55,7 @@ function mp_ozon_certificates(string $base, array $headers): array {
           $doc = $record;
           if (($link['product_status_code'] ?? '') !== 'approved') $doc['status'] = 'link:' . ($link['product_status_code'] ?? 'unknown');
           $byProduct[$productId][] = $doc;
+          $payloads[$productId][] = ['certificate' => $certificate, 'binding' => $link];
         }
         if (count($links) < 1000) break;
         $next = mp_external_id(end($links)['product_id'] ?? '');
@@ -63,7 +63,8 @@ function mp_ozon_certificates(string $base, array $headers): array {
         $last = $next;
       }
     }
-    if ($page >= (int)($result['page_count'] ?? 0)) return $byProduct;
+    $pages = (int)($result['page_count'] ?? 0);
+    if ($pages ? $page >= $pages : count($result['certificates']) < 1000) return $byProduct;
   }
   throw new RuntimeException('Не удалось дочитать список документов Ozon.');
 }

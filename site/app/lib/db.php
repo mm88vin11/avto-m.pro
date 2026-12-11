@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 24;
+const DB_SCHEMA_VERSION = 25;
 
 function db() {
   static $pdo = null;
@@ -272,6 +272,12 @@ SQL);
     $attribute = $pdo->prepare("INSERT OR IGNORE INTO attributes(code,name,type,filter,in_card,sort) VALUES (?,?,'text',0,0,1000)");
     foreach (PRODUCT_COMPLIANCE_FIELDS as $code => $label) $attribute->execute([$code, $label]);
   }
+  if ($from < 25) $pdo->exec('CREATE TABLE IF NOT EXISTS mp_product_payloads (
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    market TEXT NOT NULL, external_id TEXT NOT NULL, section TEXT NOT NULL,
+    payload TEXT NOT NULL, fetched_at TEXT NOT NULL,
+    PRIMARY KEY (product_id, market, section)
+  )');
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();
 }

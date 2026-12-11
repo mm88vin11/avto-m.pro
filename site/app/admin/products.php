@@ -882,7 +882,7 @@ a_head($title, '/products');
           <?= a_field('cert_no', 'Сертификат или декларация', $data['cert_no'] ?? '', ['optional' => true, 'error' => $errors['cert_no'] ?? '', 'placeholder' => 'ЕАЭС RU С-AE.НА72.В.00863/24', 'hint' => 'Номер покажем в характеристиках. Если товар не подлежит обязательной сертификации — оставьте пустым.']) ?>
           <?= a_field('cert_url', 'Ссылка на сертификат в реестре', $data['cert_url'] ?? '', ['type' => 'url', 'optional' => true, 'error' => $errors['cert_url'] ?? '', 'placeholder' => 'https://pub.fsa.gov.ru/rss/certificate/view/…/baseInfo', 'hint' => 'Найдите сертификат на pub.fsa.gov.ru и скопируйте адрес страницы. Номер на сайте станет ссылкой.']) ?>
         </div>
-        <?php if ($id) a_market_product_sources(mp_product_sources([$id])[$id] ?? []); ?>
+        <?php if ($id) a_market_product_sources(mp_product_sources([$id])[$id] ?? [], $id); ?>
         <?= a_field('analogs', 'Альтернативные артикулы товара', $data['analogs'] ?? '', ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'hint' => 'Номера этой детали в каталогах других производителей, через точку с запятой. Поиск находит товар и по ним.']) ?>
       </section>
 
