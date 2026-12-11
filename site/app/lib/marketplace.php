@@ -42,21 +42,31 @@ function mp_http($method, $url, array $headers, $body = null, $timeout = 40) {
 }
 
 function mp_ozon_offers($base, $h, ?array &$productIds = null, ?array &$payloads = null) {
-  $offers = []; $last = '';
+  $offers = []; $last = ''; $seen = [];
   for ($page = 0; $page < 50; $page++) {
-    $r = mp_http('POST', $base . '/v3/product/list', $h, ['filter' => ['visibility' => 'ALL'], 'last_id' => $last, 'limit' => 1000]);
-    $res = $r['result'] ?? $r;
-    foreach ($res['items'] ?? [] as $it) {
-      if (!isset($it['offer_id']) || $it['offer_id'] === '') continue;
-      $offer = (string)$it['offer_id'];
-      $offers[] = $offer;
-      if ($productIds !== null) $productIds[$offer] = mp_external_id($it['product_id'] ?? '');
-      if ($payloads !== null) $payloads[$offer] = $it;
+    $response = mp_http('POST', $base . '/v3/product/list', $h, ['filter' => ['visibility' => 'ALL'], 'last_id' => $last, 'limit' => 1000]);
+    $result = $response['result'] ?? $response;
+    $items = $result['items'] ?? null;
+    if (!is_array($items)) throw new RuntimeException('Ozon не вернул список товаров.');
+    foreach ($items as $item) {
+      $offer = (string)($item['offer_id'] ?? '');
+      if ($offer === '') throw new RuntimeException('Ozon вернул товар без артикула.');
+      $offers[$offer] = $offer;
+      if ($productIds !== null) $productIds[$offer] = mp_external_id($item['product_id'] ?? '');
+      if ($payloads !== null) $payloads[$offer] = $item;
     }
-    $last = (string)($res['last_id'] ?? '');
-    if ($last === '' || count($res['items'] ?? []) < 1000) break;
+    $total = $result['total_items'] ?? $result['total'] ?? null;
+    $next = (string)($result['last_id'] ?? '');
+    if ($total !== null && count($offers) >= (int)$total) return array_values($offers);
+    if ($next === '' || !$items) {
+      if ($total !== null && count($offers) < (int)$total) throw new RuntimeException('Ozon завершил выдачу до получения всех товаров.');
+      return array_values($offers);
+    }
+    if (isset($seen[$next])) throw new RuntimeException('Ozon повторил курсор страницы каталога.');
+    $seen[$next] = true;
+    $last = $next;
   }
-  return array_values(array_unique($offers));
+  throw new RuntimeException('Ozon превысил предел страниц каталога.');
 }
 
 /** Ozon: все товары продавца → [артикул => ['url', 'stock']] */
@@ -72,7 +82,9 @@ function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
   $out = [];
   foreach (array_chunk(array_values(array_unique($offers)), 1000) as $chunk) {
     $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
-    foreach (($r['items'] ?? ($r['result']['items'] ?? [])) as $it) {
+    $items = $r['items'] ?? $r['result']['items'] ?? null;
+    if (!is_array($items)) throw new RuntimeException('Ozon не вернул сведения о товарах.');
+    foreach ($items as $it) {
       $sku = $it['sku'] ?? null;
       if (!$sku) foreach ($it['sources'] ?? [] as $src) if (!empty($src['sku'])) { $sku = $src['sku']; break; }
       if (!$sku) $sku = $it['fbo_sku'] ?? ($it['fbs_sku'] ?? null);
@@ -87,6 +99,9 @@ function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
         $out[$offer]['listing_payload'] = $listings[$offer] ?? [];
       }
     }
+  }
+  if ($includePayload) foreach ($offers as $offer) {
+    $out[$offer] ??= ['url' => '', 'stock' => null, 'external_id' => $productIds[$offer] ?? '', 'listing_payload' => $listings[$offer] ?? []];
   }
   return $cache[$cacheKey]=$out;
 }

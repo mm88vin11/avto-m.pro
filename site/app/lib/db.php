@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 25;
+const DB_SCHEMA_VERSION = 26;
 
 function db() {
   static $pdo = null;
@@ -277,6 +277,10 @@ SQL);
     market TEXT NOT NULL, external_id TEXT NOT NULL, section TEXT NOT NULL,
     payload TEXT NOT NULL, fetched_at TEXT NOT NULL,
     PRIMARY KEY (product_id, market, section)
+  )');
+  if ($from < 26) $pdo->exec('CREATE TABLE IF NOT EXISTS mp_pending_cards (
+    market TEXT NOT NULL, external_id TEXT NOT NULL, payload TEXT NOT NULL, fetched_at TEXT NOT NULL,
+    PRIMARY KEY (market, external_id)
   )');
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

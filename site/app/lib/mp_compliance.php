@@ -56,6 +56,29 @@ function mp_document_record(string $number, string $kind = '', string $url = '',
   return ['number' => $number, 'kind' => $kind, 'url' => $url, 'status' => $status, 'expires' => $expires];
 }
 
+/** Public numbers come from the same document validation used for Avito. */
+function product_public_documents(array $product): array {
+  $knownUrls = [];
+  foreach (avito_product_sources($product) as $facts) foreach ($facts['documents'] ?? [] as $document) {
+    $key = cert_number_key($document['number'] ?? '');
+    $url = cert_registry_url($document['url'] ?? '');
+    if ($key !== '' && $url !== '') $knownUrls[$key][$url] = true;
+  }
+  $documents = [];
+  $manualUrl = product_certificate_url($product);
+  $manualNumber = cert_number_key($product['cert_no'] ?? '');
+  foreach (avito_documents($product) as $kind => $values) foreach (explode(', ', $values) as $number) {
+    $key = cert_number_key($number);
+    $links = $knownUrls[$key] ?? [];
+    $url = $key === $manualNumber && $manualUrl ? $manualUrl : (count($links) === 1 ? array_key_first($links) : '');
+    $documents[] = [
+      'label' => $kind === 'Certificate' ? 'Номер сертификата соответствия' : 'Номер декларации о соответствии',
+      'number' => $number, 'url' => $url,
+    ];
+  }
+  return $documents;
+}
+
 function mp_source_label(string $market): string {
   return ['wb' => 'Wildberries', 'ozon' => 'Ozon', 'ymarket' => 'Яндекс Маркет'][$market] ?? $market;
 }
@@ -158,6 +181,23 @@ function mp_save_product_payloads(int $id, string $market, string $externalId, a
       ON CONFLICT(product_id,market,section) DO UPDATE SET external_id=excluded.external_id,payload=excluded.payload,fetched_at=excluded.fetched_at',
       [$id, $market, $externalId, $section, $json, now()]);
   }
+}
+
+function mp_pending_card_sections(string $market, string $id): array {
+  $stored = q_val('SELECT payload FROM mp_pending_cards WHERE market=? AND external_id=?', [$market, $id]);
+  return $stored ? (json_decode($stored, true)['sections'] ?? []) : [];
+}
+
+/** Preserve an unlinked seller card for inspection without attaching it to a site product. */
+function mp_save_pending_card(string $market, string $id, string $sku, array $sections): void {
+  if ($id === '') throw new DomainException('API не вернул ID предложения.');
+  $hasCompleteCertificates = array_key_exists('certificates', $sections);
+  $sections = array_replace(mp_pending_card_sections($market, $id), mp_clean_product_payload($sections));
+  if ($hasCompleteCertificates) unset($sections['certificates_partial']);
+  $payload = json_encode(['sku' => $sku, 'sections' => $sections], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+  if (strlen($payload) > 8_000_000) throw new DomainException('Ответ площадки слишком большой для сохранения предложения.');
+  q('INSERT INTO mp_pending_cards (market,external_id,payload,fetched_at) VALUES (?,?,?,?)
+    ON CONFLICT(market,external_id) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at', [$market, $id, $payload, now()]);
 }
 
 function mp_product_payloads(int $id, ?string $market = null): array {

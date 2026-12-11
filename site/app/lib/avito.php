@@ -1247,6 +1247,22 @@ function avito_cars(array $p, bool $allGens = false): array {
 
 function avito_photo_url(array $ph): string { return site_url('/avito/photo/' . (int)$ph['id'] . '.jpg'); }
 
+function avito_report_required_codes(array $item): array {
+  $notes = json_decode((string)($item['messages'] ?? '[]'), true) ?: [];
+  $required = [];
+  foreach ($notes as $note) {
+    if (!in_array($note['type'] ?? '', ['warning', 'alarm', 'error'], true)) continue;
+    $text = ($note['title'] ?? '') . ' ' . ($note['text'] ?? '');
+    if (!preg_match('~добавьте|заполните|укажите|отсутствует|не указан|не заполнен~iu', $text)) continue;
+    if (preg_match('~тн[\s.-]*вэд|tnved~iu', $text)) $required['TNVED'] = 'ТН ВЭД ЕАЭС';
+    if (preg_match('~окпд|okpd2~iu', $text)) $required['OKPD2'] = 'ОКПД 2';
+    if (preg_match('~добавьте\s+коды\s+товара~iu', $text)) {
+      $required += ['TNVED' => 'ТН ВЭД ЕАЭС', 'OKPD2' => 'ОКПД 2'];
+    }
+  }
+  return $required;
+}
+
 /**
  * Объявление для товара: ['ad' => поля, 'problems' => причины, по которым не выгружается, 'warnings' => замечания].
  */
@@ -1364,7 +1380,9 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
   }
   if ($leaf && !$schema) $problems[] = 'Для категории ещё нет схемы XML от Авито. Обновите поля в разделе «Категории».';
   if ($schema) {
+    $sentCodes = [];
     foreach (avito_schema_classification_tags($schema) as $tag => $kind) {
+      if (!empty($ad[$tag])) $sentCodes[$kind] = true;
       if (empty($codes['conflicts'][$kind])) continue;
       foreach ($schema as $field) if (($field['tag'] ?? '') === $tag && ($rule = avito_schema_active_rule($field, $ad))) {
         $message = 'Разные значения «' . ($field['label'] ?? $tag) . '» в ответах площадок.';
@@ -1372,6 +1390,9 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
         else $warnings[] = $message;
         break;
       }
+    }
+    foreach (array_diff_key(avito_report_required_codes($item), $sentCodes) as $label) {
+      $problems[] = 'По отчёту Авито требуется «' . $label . '», но этого значения нет в XML. Проверьте код и поля категории.';
     }
   }
   return ['ad' => $ad, 'problems' => array_values(array_unique($problems)), 'warnings' => array_values(array_unique($warnings)), 'oem_info' => $oemInfo, 'schema_missing' => !$schema, 'document_context' => $context, 'document_tags' => array_keys(array_filter(avito_schema_document_tags($schema), static fn($kind) => $kind === 'NoDocuments'))];
@@ -1414,7 +1435,7 @@ function avito_view_context(array $s,array $leaves): string {
 }
 function avito_view_key(array $p,array $item,array $price,?array $rule,$codes,$docs): string {
   // Include all actual input fields (not just updated_at, because import and bulk edits can bypass it).
-  return hash('sha256',serialize([$p,$price,$rule,$codes,$docs,$item['ad_id'],$item['title'],avito_has_previous_listing($item)]));
+  return hash('sha256',serialize([$p,$price,$rule,$codes,$docs,$item['ad_id'],$item['title'],$item['messages']??'',avito_has_previous_listing($item)]));
 }
 function avito_view_read(string $context): array {
   $file=cfg('data_dir').'/avito-view-cache.json';
@@ -2065,6 +2086,7 @@ function avito_sync_statuses(): array {
       $upd->execute([$it['avito_id'] ?? null, $it['url'] ?? null, $it['avito_status'] ?? null, $it['section']['slug'] ?? null, $it['section']['title'] ?? null, json_encode($msgs, JSON_UNESCAPED_UNICODE), now(), $adId]);
     }
     db()->commit();
+    if ($items) avito_touch();
     $res['items'] = count($items);
     // Отчёт описывает последнюю выгрузку, а не текущую публикацию.
     try {

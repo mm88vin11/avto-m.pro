@@ -100,6 +100,8 @@ function mp_ozon_content(array $cfg, array &$errors): Generator {
   $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
   $headers = ['Client-Id: ' . $cfg['ozon_client_id'], 'Api-Key: ' . $cfg['ozon_api_key']];
   $offers = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key'], true);
+  $missing = count(array_filter($offers, static fn($offer) => !array_key_exists('payload', $offer)));
+  if ($missing) $errors[] = 'Ozon · сведения о ' . $missing . ' товарах отсутствовали в ответе метода /v3/product/info/list.';
   $details = mp_ozon_product_details($base, $headers, array_keys($offers), $errors);
   $documentsComplete = true;
   $documentPayloads = [];
@@ -127,13 +129,14 @@ function mp_ozon_content(array $cfg, array &$errors): Generator {
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($info));
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($card));
     $facts = mp_product_facts($attrs, [], array_merge(mp_structured_documents($info), mp_structured_documents($card), $documents[$id] ?? []));
-    $payloads = ['offer' => $info, 'listing' => ['url' => $offer['url'], 'item' => $offer['listing_payload'] ?? []]];
+    $payloads = ['listing' => ['url' => $offer['url'], 'item' => $offer['listing_payload'] ?? []]];
+    if (array_key_exists('payload', $offer)) $payloads['offer'] = $info;
     if ($card) $payloads['attributes'] = $card;
     if ($documentsComplete) $payloads['certificates'] = $documentPayloads[$id] ?? [];
     elseif (!empty($documentPayloads[$id])) $payloads['certificates_partial'] = $documentPayloads[$id];
     yield [(string)$sku, $description, $attrs, (array)($card['images'] ?? $info['images'] ?? []),
       (string)($card['name'] ?? $info['name'] ?? ''), '', $offer['url'],
-      (string)($facts['attributes']['Бренд'][0] ?? ''), $id, '', $facts, $documentsComplete, !empty($detailsRow['complete']), $payloads];
+      (string)($facts['attributes']['Бренд'][0] ?? ''), $id, '', $facts, $documentsComplete, array_key_exists('payload', $offer) && !empty($detailsRow['complete']), $payloads];
   }
 }
 
@@ -241,7 +244,10 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
       if (mp_identity_save($id,$code,$externalId,$sku,$link,$restoreDeleted)) $changes[] = 'identity';
       $facts ??= mp_product_facts((array)$attrs);
       if (mp_save_product_facts($id, $code, $externalId, $facts, $documentsComplete, $attributesComplete)) $changes[] = 'facts';
-      mp_save_product_payloads($id, $code, $externalId, $payloads);
+      $pending = $code === 'wb' ? [] : mp_pending_card_sections($code, $externalId);
+      if (array_key_exists('certificates', $payloads)) unset($pending['certificates_partial']);
+      mp_save_product_payloads($id, $code, $externalId, $payloads + $pending);
+      if ($pending) q('DELETE FROM mp_pending_cards WHERE market=? AND external_id=?', [$code, $externalId]);
         $currentLink = mp_product_link($id, $code);
         if ($link !== '' && ($currentLink === '' || ($priorImported !== '' && $currentLink === $priorImported && $link !== $currentLink))) {
           if ($reason = mp_link_conflict($id,$code,$link)) throw new DomainException($reason);
@@ -384,7 +390,8 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
             if ($deleted && !$restoreDeleted) { $stats['deleted_skipped']++; continue; }
             if (!$id && $externalId === '') throw new DomainException('API не вернул ID карточки. Товар не создан.');
             if (!$id && $code!=='wb') {
-              $report['unlinked_'.$code][]=['sku'=>$sku,'name'=>$title,'url'=>$link];
+              mp_save_pending_card($code, $externalId, $sku, $card[13] ?? []);
+              $report['unlinked_'.$code][]=['sku'=>$sku,'name'=>$title,'url'=>$link,'external_id'=>$externalId];
               continue;
             }
             if ($id) $stats['matched']++;

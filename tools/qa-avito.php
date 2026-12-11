@@ -312,3 +312,29 @@ avito_check_test($scalarRow['ad']['NoDocuments'] === 'Да' && !$scalarRow['in_f
 avito_save_documents_confirmation([$sample], 1, false);
 avito_check_test(!isset(avito_catalog([$sample], true)[$sample]['ad']['NoDocuments']), 'Revoked confirmation is still present.');
 echo "OK: 300-item batch, 299 unique complete XML ads, missing-code block, marketplace compatibility and document confirmation\n";
+
+$optionalCodeFields = [$field('TNVED', 'ТН ВЭД ЕАЭС'), $field('OKPD2', 'ОКПД 2')];
+setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => $optionalCodeFields]]);
+$reported = $batch[299];
+avito_check_test(avito_catalog([$reported], true)[$reported]['in_feed'], 'Optional data without a report must not prevent export.');
+q('UPDATE avito_items SET messages=? WHERE product_id=?', [json_encode([
+  ['type' => 'error', 'title' => 'Скрыто: добавьте коды товара'],
+], JSON_UNESCAPED_UNICODE), $reported]);
+$reportedRow = avito_catalog([$reported], true)[$reported];
+avito_check_test(!$reportedRow['in_feed'] && str_contains(implode(' ', $reportedRow['problems']), 'ОКПД 2'),
+  'An explicit requirement from the Avito report allowed incomplete XML.');
+$reportedSku = $reportedRow['p']['sku'];
+mp_save_product_facts($reported, 'ymarket', mp_ymarket_offer_id('123', $reportedSku), mp_product_facts([], $completeCodes));
+avito_check_test(avito_catalog([$reported], true)[$reported]['in_feed'], 'Old report blocked a corrected XML record.');
+echo "OK: explicit requirements from Avito reports block incomplete ads and allow corrected ads\n";
+
+$publicId = $batch[2];
+$publicCard = avito_catalog([$publicId], true)[$publicId]['p'];
+$publicFields = product_public_specs($publicCard);
+avito_check_test($publicFields['trade-tnved'][1] === '8708990000' && $publicFields['trade-okpd2'][1] === '29.32.30.000',
+  'Imported product codes did not reach the public card.');
+avito_check_test(product_public_documents($publicCard)[0]['number'] === $suppliedCertificate,
+  'Imported certificate did not reach the public card.');
+$declinedForPublic = avito_catalog([$sample], true)[$sample]['p'];
+avito_check_test(!product_public_documents($declinedForPublic), 'Declined certificate was displayed in the public card.');
+echo "OK: validated marketplace codes and documents on the public product page\n";

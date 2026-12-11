@@ -24,6 +24,7 @@ $analogs = list_split($p['analogs'] ?? '');
 // применимость коротко: модели без повторов, с годами
 $fits = [];
 foreach ($p['compat'] as $c) { $k = $c['make_name'] . ' ' . $c['model_name']; $fits[$k] ??= ['/avto/' . $c['make'] . '/' . $c['model'], years_label($c['year_from'], $c['year_to'])]; }
+$p['_mp_sources'] = avito_product_sources($p);
 $attrs = product_public_specs(array_replace($p, [
   'brand_id'=>$b ? $p['brand_id'] : 0,'category_id'=>$cat ? $p['category_id'] : 0,'public_fit'=>(bool)$fits,
 ]));
@@ -33,9 +34,10 @@ $markets = product_mp_list($p);
 $hasMp = (bool)$markets;
 $stockCls = ['in' => 'ok', 'order' => 'warn'][$p['stock']] ?? 'muted';
 $deliveryUrl = site('delivery_url') ?: '/how-to-buy#dostavka';
-$certUrl = product_certificate_url($p);
-$certExempt=!empty(product_category_rules((int)$p['category_id'])['cert_exempt']);
-$hasCertificate=$certExempt || $certUrl || !empty($p['cert_no']);
+$certUrl = empty($p['cert_no']) ? product_certificate_url($p) : '';
+$documents = product_public_documents($p);
+$certExempt = !$documents && ($certUrl === '') && !empty(product_category_rules((int)$p['category_id'])['cert_exempt']);
+$hasCertificate = $certExempt || $certUrl || $documents;
 $description = product_public_description($p['description'] ?? '');
 $from = is_string($_GET['from'] ?? null) ? $_GET['from'] : '';
 $backUrl = $cat ? catalog_section_url($cat) : '/catalog';
@@ -266,11 +268,13 @@ jsonld($ld);
       <section class="panel pp-sec" aria-labelledby="sec-certificate">
         <h2 id="sec-certificate">Сертификат или декларация</h2>
         <?php if ($certExempt): ?><p>Сертификат не требуется</p><?php endif; ?>
-        <?php if (!empty($p['cert_no'])): ?>
-          <p class="pp-sku"><span><?= h($p['cert_no']) ?></span><button class="copy" type="button" data-copy="<?= h($p['cert_no']) ?>" aria-label="Скопировать номер документа"><?= icon('copy') ?></button></p>
-        <?php endif; ?>
-        <?php if ($certUrl): ?><a class="link-arrow" href="<?= h($certUrl) ?>" target="_blank" rel="noopener">Открыть документ в Росаккредитации <?= icon('external') ?></a>
-        <?php elseif (!empty($p['cert_no'])): ?><a class="link-arrow" href="https://pub.fsa.gov.ru/" target="_blank" rel="noopener">Найти документ по номеру в Росаккредитации <?= icon('external') ?></a><?php endif; ?>
+        <?php foreach ($documents as $document): ?>
+          <p><?= h($document['label']) ?></p>
+          <p class="pp-sku"><span><?= h($document['number']) ?></span><button class="copy" type="button" data-copy="<?= h($document['number']) ?>" aria-label="Скопировать номер документа"><?= icon('copy') ?></button></p>
+          <?php if ($document['url']): ?><a class="link-arrow" href="<?= h($document['url']) ?>" target="_blank" rel="noopener">Открыть документ в Росаккредитации <?= icon('external') ?></a><?php endif; ?>
+        <?php endforeach; ?>
+        <?php if (!$documents && $certUrl): ?><a class="link-arrow" href="<?= h($certUrl) ?>" target="_blank" rel="noopener">Открыть документ в Росаккредитации <?= icon('external') ?></a>
+        <?php elseif ($documents && !array_filter(array_column($documents, 'url'))): ?><a class="link-arrow" href="https://pub.fsa.gov.ru/" target="_blank" rel="noopener">Найти документ по номеру в Росаккредитации <?= icon('external') ?></a><?php endif; ?>
       </section>
       <?php endif; ?>
       <?php if ($description !== ''): ?>

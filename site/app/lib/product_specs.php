@@ -202,6 +202,13 @@ function product_public_specs(array $product): array {
   if (!$order) $order=$categoryFields ?? [];
   $keys=product_prioritize_specs($keys,$order);
   $tradeValues=array_intersect($keys,array_keys(PRODUCT_TRADE_CODES)) ? product_trade_code_values($values) : [];
+  if (isset($product['_mp_sources']) && array_intersect(['trade-tnved', 'trade-okpd2'], $keys)) {
+    $codes = avito_codes($product)['values'];
+    foreach (['TNVED' => 'trade-tnved', 'OKPD2' => 'trade-okpd2'] as $kind => $code) {
+      unset($tradeValues[$code]);
+      if (isset($codes[$kind]) && $codes[$kind] !== 'Не требуется') $tradeValues[$code] = $codes[$kind];
+    }
+  }
   $seen=[];
   if (in_array('_brand',$keys,true) && isset($core['_brand'])) $seen['builtin-brand']=true;
   if (in_array('_kit',$keys,true) && isset($core['_kit'])) $seen['builtin-kit']=true;

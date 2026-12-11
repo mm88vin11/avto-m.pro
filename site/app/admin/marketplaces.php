@@ -3,6 +3,21 @@
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 require_once APP_DIR . '/lib/marketplace.php';
 
+if (isset($_GET['pending_market'], $_GET['pending_id'])) {
+  if (!is_owner()) not_found();
+  $market = (string)$_GET['pending_market'];
+  $id = (string)$_GET['pending_id'];
+  $row = q_one('SELECT payload,fetched_at FROM mp_pending_cards WHERE market=? AND external_id=?', [$market, $id]);
+  if (!$row) not_found();
+  while (ob_get_level()) ob_end_clean();
+  header('Content-Type: application/json; charset=utf-8');
+  header('Content-Disposition: attachment; filename="marketplace-product.json"');
+  header('Cache-Control: no-store');
+  echo json_encode(['market' => $market, 'id' => $id, 'fetched_at' => $row['fetched_at']] + json_decode($row['payload'], true),
+    JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+  exit;
+}
+
 $cfg = mp_api_settings();
 $report = null;
 if (a_require_post()) {
@@ -156,7 +171,7 @@ a_head('Маркетплейсы', '/products');
   <?php foreach (['ozon'=>'Ozon','ymarket'=>'Яндекс Маркет'] as $code=>$label): if ($unlinked = ($contentLast['unlinked_'.$code] ?? [])): ?>
     <details class="a-details"><summary><?= h($label) ?> · предложения без привязки · <?= count($unlinked) ?></summary>
       <p>Если товар уже есть на сайте, сверьте артикул или вставьте точную ссылку в его карточку.</p>
-      <ul class="import-results"><?php foreach ($unlinked as $item): ?><li><?= h($item['name']) ?><small><?= h($item['sku']) ?><?php if ($item['url'] && mp_link_ok($item['url'],$code)): ?> · <a href="<?= h($item['url']) ?>" target="_blank" rel="noopener">Открыть на площадке</a><?php endif; ?></small></li><?php endforeach; ?></ul>
+      <ul class="import-results"><?php foreach ($unlinked as $item): ?><li><?= h($item['name']) ?><small><?= h($item['sku']) ?><?php if ($item['url'] && mp_link_ok($item['url'],$code)): ?> · <a href="<?= h($item['url']) ?>" target="_blank" rel="noopener">Открыть на площадке</a><?php endif; ?><?php if (is_owner() && !empty($item['external_id'])): ?> · <a href="/admin/products/mp?pending_market=<?= h(rawurlencode($code)) ?>&amp;pending_id=<?= h(rawurlencode($item['external_id'])) ?>">Скачать ответ API</a><?php endif; ?></small></li><?php endforeach; ?></ul>
     </details>
   <?php endif; endforeach; ?>
   <?php if (isset($contentLast['new_products'])): $added=$contentLast['new_products']; ?>
