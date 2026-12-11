@@ -21,7 +21,7 @@ meta('canonical', '/search');
   </div>
   <form class="search-big panel" action="/search" method="get" role="search">
     <label class="sr" for="q2">Что ищем</label>
-    <input id="q2" name="q" type="search" value="<?= h($qs) ?>" placeholder="Например: Focus 2 седан, LAP-10262 или 1336159" autofocus>
+    <input id="q2" name="q" type="search" value="<?= h($qs) ?>" placeholder="Например: Focus 2 седан, LAP-10262 или 1336159">
     <button class="btn btn-primary btn-lg" type="submit"><?= icon('search') ?>Найти</button>
   </form>
   <?php if ($items): ?>

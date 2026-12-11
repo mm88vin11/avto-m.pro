@@ -31,9 +31,11 @@ function mp_regulatory_kind(string $label): string {
   return match (true) {
     in_array($key, ['тнвэд', 'тнвэдеаэс', 'кодтнвэд', 'кодтнвэдеаэс', 'тнвед', 'кодтнвед', 'tnved', 'tnvedcode', 'customscommoditycode', 'hscode'], true) => 'TNVED',
     in_array($key, ['окпд2', 'окпд', 'кодокпд', 'кодокпд2', 'okpd2', 'okpd2code'], true) => 'OKPD2',
+    in_array($key, ['certificatenumber', 'conformitycertificatenumber'], true),
     (bool)preg_match('~^(?:номер|ссылкана|url)?(?:сертификат|сертификата|сертификаты)(?:соответствия|качества)?$~uD', $key) => 'Certificate',
+    in_array($key, ['declarationnumber', 'conformitydeclarationnumber'], true),
     (bool)preg_match('~^(?:номер|ссылкана|url)?деклараци[яию](?:осоответствии|соответствия)?$~uD', $key) => 'Declaration',
-    in_array($key, ['кодмаркировки', 'номермаркировки'], true) => 'Marking',
+    in_array($key, ['кодмаркировки', 'номермаркировки', 'markingcode', 'productmarkingcode'], true) => 'Marking',
     default => '',
   };
 }

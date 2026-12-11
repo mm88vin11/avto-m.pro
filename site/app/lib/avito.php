@@ -1033,9 +1033,19 @@ function avito_source_attribute(array $product, string ...$labels): ?string {
 }
 
 function avito_marking_value(array $p, string $label): ?string {
-  $value = avito_attr_code($p, 'compliance-marking') ?? avito_attr($p, [$label]) ?? avito_source_attribute($p, $label);
-  return is_scalar($value) && preg_match('~^[\p{L}\p{N}][\p{L}\p{N} ()._+/-]{4,499}$~uD', (string)$value)
-    && preg_match('~[0-9]~', (string)$value) ? (string)$value : null;
+  $validate = static function ($value): ?string {
+    $value = is_scalar($value) ? trim((string)$value) : '';
+    return preg_match('~^[\p{L}\p{N}][\p{L}\p{N} ()._+/-]{4,499}$~uD', $value)
+      && preg_match('~[0-9]~', $value) ? $value : null;
+  };
+  $manual = avito_attr_code($p, 'compliance-marking') ?? avito_attr($p, [$label]);
+  if ($manual !== null && $manual !== '') return $validate($manual);
+  $candidates = [];
+  foreach (avito_product_sources($p) as $facts) foreach ($facts['attributes'] ?? [] as $name => $raw) {
+    if (mp_regulatory_kind($name) !== 'Marking' && avito_attr_key($name) !== avito_attr_key($label)) continue;
+    foreach (mp_fact_values($raw) as $entry) if ($value = $validate($entry)) $candidates[$value] = $value;
+  }
+  return count($candidates) === 1 ? reset($candidates) : null;
 }
 
 function avito_document_confirmation_value(array $options): ?string {

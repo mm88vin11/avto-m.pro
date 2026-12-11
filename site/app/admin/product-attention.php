@@ -26,7 +26,7 @@ function product_attention_list(): array {
     $dismissed[(int)substr($row['key'],18)] = (array)json_decode($row['value'],true);
   }
   $attention = [];
-  foreach (products_all(true) as $id => $product) {
+  foreach (products_all(true, compatibility: false) as $id => $product) {
     $issues = array_diff_key(product_attention_reasons($product),$dismissed[$id] ?? []);
     if ($issues) $attention[$id] = $issues;
   }

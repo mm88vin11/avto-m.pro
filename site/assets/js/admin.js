@@ -811,7 +811,10 @@ function bindProductList(signal) {
 
     if (next()) next().hidden=loading;
   }
-  selectAll.addEventListener('change',showProgress);
+  selectAll.addEventListener('change', () => {
+    showProgress();
+    if (selectAll.checked && next() && !continuation.querySelector('[data-product-first]')) load();
+  });
 
   document.addEventListener('keydown', event => {
     const field = event.target;
@@ -936,7 +939,18 @@ function bindProductList(signal) {
     event.preventDefault();
     load();
   });
-  if (!continuation.querySelector('[data-product-first]') && next()) load();
+  if (!continuation.querySelector('[data-product-first]') && next()) {
+    if (restore) load();
+    else if ('IntersectionObserver' in window) {
+      const remaining = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        remaining.disconnect();
+        load();
+      }, {rootMargin:'240px 0px'});
+      remaining.observe(list.lastElementChild);
+      signal.addEventListener('abort', () => remaining.disconnect(), {once:true});
+    }
+  }
 
   const categoryOptions=document.querySelector('[data-product-category-options]');
   if (categoryOptions) list.addEventListener('focusin',event=>{
@@ -977,17 +991,19 @@ function bindProductList(signal) {
         status.textContent='Не удалось сохранить порядок. Повторите перемещение.';
       } finally { saving=false; updatePositions(); }
     }
-    list.addEventListener('change',event=>{
-      const field=event.target;
+    list.addEventListener('change', async event => {
+      const field = event.target;
       if (!field.matches('[data-product-position]')) return;
-      const row=field.closest('.a-prow');
-      const position=field.valueAsNumber-1;
-      const current=Array.from(list.children).indexOf(row);
-      if (loading || saving || !Number.isInteger(position) || position<0 || position>=list.children.length) {
-        field.value=current+1;
+      const row = field.closest('.a-prow');
+      const position = field.valueAsNumber - 1;
+      const current = Array.from(list.children).indexOf(row);
+      if (loading || saving || !Number.isInteger(position) || position < 0 || position >= total) {
+        field.value = current + 1;
         return;
       }
-      if (position!==current) move(row,list.children[position],position<current?'before':'after');
+      if (position >= list.children.length && next()) await load();
+      if (position >= list.children.length || signal.aborted) { field.value = current + 1; return; }
+      if (position !== current) move(row,list.children[position],position<current?'before':'after');
     });
     list.addEventListener('keydown',event=>{
       if (event.key==='Enter' && event.target.matches('[data-product-position]')) {
@@ -1028,11 +1044,14 @@ function bindProductList(signal) {
       drag=null;
       clearTarget();
     });
-    function moveOne(control,direction) {
-      const row=control.closest('.a-prow');
-      const other=direction<0?row.previousElementSibling:row.nextElementSibling;
-      if (!other || loading || saving) return;
-      move(row,other,direction<0?'before':'after');
+    async function moveOne(control,direction) {
+      const row = control.closest('.a-prow');
+      if (loading || saving) return;
+      if (direction > 0 && !row.nextElementSibling && next()) await load();
+      if (signal.aborted) return;
+      const other = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+      if (!other) return;
+      move(row, other, direction < 0 ? 'before' : 'after');
       control.focus({preventScroll:true});
     }
     list.addEventListener('click',event=>{
@@ -1196,7 +1215,7 @@ function bindProductList(signal) {
     for (const [key,value] of new FormData(form)) if (value!=='') url.searchParams.set(key,value);
     results.setAttribute('aria-busy','true');
     try {
-      const response=await fetch(url,{signal:current.signal});
+      const response=await fetch(url,{signal:current.signal,headers:{'X-Product-Filter':'1'}});
       if (!response.ok || response.redirected) throw Error();
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       const next=doc.querySelector('[data-product-results]');

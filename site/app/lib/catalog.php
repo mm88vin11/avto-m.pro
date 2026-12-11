@@ -118,10 +118,10 @@ function catalog_marketplace_compat(array $attributes): array {
 }
 
 /** Все опубликованные товары с характеристиками, фото и совместимостью — каталог небольшой, фильтруем в памяти */
-function products_all($includeHidden = false, bool $refresh = false, ?array $only = null) {
+function products_all($includeHidden = false, bool $refresh = false, ?array $only = null, bool $compatibility = true) {
   static $cache = [];
   if ($refresh) { $cache = []; categories_all(false, true); brands_all(false, true); attributes_all(true); product_spec_fields(true); }
-  $k = (int)$includeHidden;
+  $k = $compatibility ? (int)$includeHidden : 2 + (int)$includeHidden;
   if ($only !== null) {
     $only = array_values(array_unique(array_filter(array_map('intval', $only), fn($id) => $id > 0)));
     if (!$only) return [];
@@ -168,27 +168,29 @@ function products_all($includeHidden = false, bool $refresh = false, ?array $onl
   foreach (q_all("SELECT pp.product_id, pp.alt, ph.* FROM product_photos pp JOIN photos ph ON ph.id = pp.photo_id WHERE pp.product_id IN ($ids) ORDER BY pp.sort, ph.id") as $p) {
     $list[$p['product_id']]['photos'][] = ['id' => (int)$p['id'], 'file' => $p['file'], 'ext' => $p['ext'], 'w' => $p['w'], 'h' => $p['h'], 'alt' => $p['alt']];
   }
-  foreach (q_all("SELECT c.*, m.name AS model_name, m.slug AS model_slug, m.aliases AS model_aliases, mk.name AS make_name, mk.slug AS make_slug, mk.aliases AS make_aliases
-      FROM compat c JOIN models m ON m.id = c.model_id JOIN makes mk ON mk.id = m.make_id WHERE c.product_id IN ($ids) ORDER BY c.sort, c.id") as $c) {
-    $list[$c['product_id']]['compat'][] = compat_row_norm($c);
-  }
-  $unmapped = array_keys(array_filter($list, static fn($entry) => !$entry['compat']));
-  $marketplaceFits = [];
-  if ($unmapped) {
-    $fitIds = implode(',', $unmapped);
-    foreach (q_all("SELECT c.product_id, json_extract(c.payload,'$.attributes') AS attrs
-      FROM mp_product_content c JOIN mp_product_ids i
-      ON i.product_id=c.product_id AND i.market=c.market AND i.external_id=c.external_id AND i.retired=0
-      WHERE c.product_id IN ($fitIds)") as $source) {
-      $fits = catalog_marketplace_compat(json_decode($source['attrs'] ?? '', true) ?: []);
-      if ($fits) $marketplaceFits[$source['product_id']] = ($marketplaceFits[$source['product_id']] ?? []) + $fits;
+  if ($compatibility) {
+    foreach (q_all("SELECT c.*, m.name AS model_name, m.slug AS model_slug, m.aliases AS model_aliases, mk.name AS make_name, mk.slug AS make_slug, mk.aliases AS make_aliases
+        FROM compat c JOIN models m ON m.id = c.model_id JOIN makes mk ON mk.id = m.make_id WHERE c.product_id IN ($ids) ORDER BY c.sort, c.id") as $c) {
+      $list[$c['product_id']]['compat'][] = compat_row_norm($c);
     }
+    $unmapped = array_keys(array_filter($list, static fn($entry) => !$entry['compat']));
+    $marketplaceFits = [];
+    if ($unmapped) {
+      $fitIds = implode(',', $unmapped);
+      foreach (q_all("SELECT c.product_id, json_extract(c.payload,'$.attributes') AS attrs
+        FROM mp_product_content c JOIN mp_product_ids i
+        ON i.product_id=c.product_id AND i.market=c.market AND i.external_id=c.external_id AND i.retired=0
+        WHERE c.product_id IN ($fitIds)") as $source) {
+        $fits = catalog_marketplace_compat(json_decode($source['attrs'] ?? '', true) ?: []);
+        if ($fits) $marketplaceFits[$source['product_id']] = ($marketplaceFits[$source['product_id']] ?? []) + $fits;
+      }
+    }
+    foreach ($list as $id => &$entry) {
+      if (isset($marketplaceFits[$id])) $entry['compat'] = array_values($marketplaceFits[$id]);
+      else catalog_append_inferred_compat($entry, catalog_product_inferred_models($entry));
+    }
+    unset($entry);
   }
-  foreach ($list as $id => &$entry) {
-    if (isset($marketplaceFits[$id])) $entry['compat'] = array_values($marketplaceFits[$id]);
-    else catalog_append_inferred_compat($entry, catalog_product_inferred_models($entry));
-  }
-  unset($entry);
   foreach(q_all("SELECT key,value FROM settings WHERE key GLOB 'row_stock.*'") as $item) {
     $id=(int)substr($item['key'],10);
     $value=json_decode($item['value'],true);

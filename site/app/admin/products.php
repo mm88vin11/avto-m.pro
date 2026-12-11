@@ -298,6 +298,7 @@ if ($sub === 'list-edit' && a_require_post()) {
 /* ================= список ================= */
 if ($sub === '') {
   $fragment = ($_SERVER['HTTP_X_PRODUCT_ROWS'] ?? '') === '1';
+  $filterUpdate = ($_SERVER['HTTP_X_PRODUCT_FILTER'] ?? '') === '1';
   $indexOnly = ($_SERVER['HTTP_X_PRODUCT_INDEX'] ?? '') === '1';
   $editorBatch = ($_SERVER['HTTP_X_PRODUCT_EDITORS'] ?? '') === '1';
   $editorIds = $editorBatch ? array_values(array_unique(array_filter(array_map('intval',explode(',',(string)($_GET['editor_ids'] ?? ''),17)),fn($id)=>$id>0))) : [];
@@ -344,7 +345,7 @@ if ($sub === '') {
     $params[]=$defaultSource;
     $params[]=$src;
   }
-  $attention = !$editorBatch && (!$fragment && !$indexOnly || $fs==='attention') ? product_attention_list() : [];
+  $attention = !$editorBatch && (!$fragment && !$indexOnly && !$filterUpdate || $fs==='attention') ? product_attention_list() : [];
   $attentionCount = count($attention);
   if ($fs==='attention') $conditions[]=$attention ? 'p.id IN ('.implode(',',array_keys($attention)).')' : '0';
   if ($fs === 'pub') $conditions[] = 'p.published=1';
@@ -433,7 +434,10 @@ if ($sub === '') {
     require __DIR__.'/product-rows.php';
     return;
   }
-  a_head('Товары', '/products');
+  if ($filterUpdate) {
+    private_headers();
+    header('Content-Type: text/html; charset=utf-8');
+  } else a_head('Товары', '/products');
   ?>
   <div class="a-page-head" data-product-heading><div><h1><?= $assign ? 'Добавить товары в «'.h($assignCategory['name']).'»' : ($fc && isset($cats[$fc]) ? h($cats[$fc]['name']) : 'Товары') ?></h1>
   <?php if ($assign): ?><a class="a-back" href="/admin/products?cat=<?= $assign ?>">Товары категории</a><?php elseif ($fc && isset($cats[$fc])): ?><a class="a-btn a-btn-primary" href="/admin/products?assign=<?= $fc ?>">Добавить товары в категорию</a><?php endif; ?>
@@ -444,6 +448,7 @@ if ($sub === '') {
       <a class="a-btn a-btn-tone a-tone-sky" href="/admin/products/import"><?= a_icon('plus') ?><span>Загрузить таблицу</span></a>
       <a class="a-btn a-btn-primary" href="/admin/products/new"><?= a_icon('plus') ?>Добавить товар</a>
     </div></div>
+  <?php if (!$filterUpdate): ?>
   <nav class="a-product-statuses" aria-label="Быстрые фильтры">
     <a class="a-btn a-btn-tone a-tone-violet" href="/admin/products?st=import_new">Добавлены с маркетплейсов</a>
     <a class="a-btn a-btn-tone a-tone-sky" href="/admin/products?st=import_updated">Обновлены импортом</a>
@@ -462,6 +467,7 @@ if ($sub === '') {
     </select></label>
     <button class="a-btn a-btn-soft" type="submit">Найти</button>
   </form>
+  <?php endif; ?>
   <div data-product-results>
   <?php if (!$rows): ?><div class="a-card a-empty"><p><?= !$listQuery ? 'Каталог пока пуст.' : ($fs==='attention' ? 'Нет товаров, требующих внимания по выбранным фильтрам.' : 'Ничего не нашли.') ?></p><a class="a-btn a-btn-primary" href="/admin/products/new">Добавить товар</a> <a class="a-btn a-btn-soft" href="/admin/products/mp#card-content">Загрузить с маркетплейсов</a></div>
   <?php else: ?>
@@ -506,7 +512,7 @@ if ($sub === '') {
   </div>
   <?php endif; ?>
   </div>
-  <?php a_foot();
+  <?php if (!$filterUpdate) a_foot();
   return;
 }
 

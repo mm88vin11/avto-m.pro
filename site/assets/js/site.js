@@ -181,13 +181,10 @@
   /* ---------- поиск с подсказками ---------- */
   $$('[data-search]').forEach(function (form) {
     var input = $('textarea, input', form), box = $('.suggest', form), timer, ctrl, idx = -1;
-    if (input.tagName==='TEXTAREA' && !(window.CSS && CSS.supports('field-sizing','content'))) {
-      var fitSearch=function(){input.style.height='auto';input.style.height=(input.scrollHeight+2)+'px';};
-      input.addEventListener('input',fitSearch);
-      window.addEventListener('resize',fitSearch,{passive:true});
-      fitSearch();
-    }
+    var rendered = '';
     function hide() { box.hidden = true; idx = -1; input.setAttribute('aria-expanded', 'false'); }
+    function cancel() { clearTimeout(timer); if (ctrl) ctrl.abort(); hide(); }
+    function show() { box.hidden = false; input.setAttribute('aria-expanded', 'true'); }
     function mark(t, q) { var w = q.trim().split(/\s+/)[0]; if (!w || w.length < 2) return esc(t); var i = t.toLowerCase().indexOf(w.toLowerCase()); return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + w.length)) + '</mark>' + esc(t.slice(i + w.length)); }
     function render(r, q) {
       idx=-1;
@@ -196,16 +193,23 @@
       if (r.items.length) { h += '<p class="sg-h">Товары</p>'; r.items.forEach(function (p) { h += '<a class="sg-item" role="option" href="' + esc(p.url+'?from='+encodeURIComponent('/search?q='+encodeURIComponent(q))) + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="48" height="48">' : '<span class="sg-ph"></span>') + '<span><b>' + mark(p.name, q) + '</b><small>' + esc(p.sku) + ' · ' + esc(p.compat) + '</small></span></a>'; }); }
       if (!r.items.length && !(r.models || []).length) h = '<p class="sg-empty">Ничего не нашли. Попробуйте артикул, номер детали или модель автомобиля.</p>';
       else if (r.total > r.items.length) h += '<a class="sg-all" href="' + B + '/search?q=' + encodeURIComponent(q) + '">Показать все — ' + r.total + icon('arrow') + '</a>';
-      box.innerHTML = h; box.hidden = false; input.setAttribute('aria-expanded', 'true');
+      box.innerHTML = h; box.scrollTop = 0; rendered = q; show();
     }
-    input.addEventListener('input', function () {
-      clearTimeout(timer); if (ctrl) ctrl.abort(); var q = input.value.trim();
-      if (q.length < 2) { hide(); return; }
+    function suggest(e) {
+      cancel();
+      var q = input.value.trim();
+      if (e.isComposing || q.length < 2) return;
       timer = setTimeout(function () {
-        if (ctrl) ctrl.abort(); ctrl = window.AbortController ? new AbortController() : null;
-        fetch(B + '/api/search?q=' + encodeURIComponent(q), ctrl ? { signal: ctrl.signal } : {}).then(function (r) { return r.json(); }).then(function (r) { if(input.value.trim()===q)render(r, q); }).catch(function () {});
+        ctrl = window.AbortController ? new AbortController() : null;
+        var request = ctrl;
+        fetch(B + '/api/search?q=' + encodeURIComponent(q), request ? { signal: request.signal } : {})
+          .then(function (r) { return r.json(); }).then(function (r) {
+            if (!request?.signal.aborted && d.activeElement === input && input.value.trim() === q) render(r, q);
+          }).catch(function () {});
       }, 180);
-    });
+    }
+    input.addEventListener('input', suggest);
+    input.addEventListener('compositionend', suggest);
     input.addEventListener('keydown', function (e) {
       var items = box.hidden ? [] : $$('.sg-item, .sg-all', box);
       if (e.key==='Enter' && !e.isComposing) {
@@ -214,13 +218,20 @@
         else form.requestSubmit();
         return;
       }
-      if (!items.length) return;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; items.forEach(function (x, i) { x.classList.toggle('is-on', i === idx); }); items[idx].scrollIntoView({ block: 'nearest' }); }
-      
-      if (e.key === 'Escape') hide();
+      if (e.key === 'Escape') { cancel(); return; }
+      if (!items.length || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+      e.preventDefault();
+      idx = idx < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) :
+        (idx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach(function (item, i) { item.classList.toggle('is-on', i === idx); });
+      var itemRect = items[idx].getBoundingClientRect(), boxRect = box.getBoundingClientRect();
+      if (itemRect.bottom > boxRect.bottom) box.scrollTop += itemRect.bottom - boxRect.bottom;
+      else if (itemRect.top < boxRect.top) box.scrollTop -= boxRect.top - itemRect.top;
     });
-    d.addEventListener('click', function (e) { if (!form.contains(e.target)) hide(); });
-    input.addEventListener('focus', function () { if (box.querySelector('.sg-item,.sg-empty') && input.value.trim().length > 1) box.hidden = false; });
+    d.addEventListener('click', function (e) { if (!form.contains(e.target)) cancel(); });
+    input.addEventListener('focus', function () { if (rendered && rendered === input.value.trim()) show(); });
+    form.addEventListener('focusout', function (e) { if (!form.contains(e.relatedTarget)) cancel(); });
+
   });
 
   /* ---------- подбор по автомобилю ---------- */
@@ -522,7 +533,6 @@
     p.forEach(function (v, k) { if (v !== '') out.append(k, v); });
     return out.toString();
   }
-  var refocusName = false;
   function bindCatalog(root) {
     var form = $('[data-filters]', root); if (!form) return;
     var directory = $('[data-category-directory]',root);
@@ -561,27 +571,55 @@
       countRequest = new AbortController();
       fetch(B + '/api/count?' + q + (cat ? '&cat=' + encodeURIComponent(cat) : ''),{signal:countRequest.signal}).then(function (r) { return r.json(); }).then(function (r) { applyBtn.textContent = 'Показать ' + r.n + ' ' + plural(r.n, 'товар', 'товара', 'товаров'); }).catch(function () {});
     }
-    function load(url, push) {
+    function load(url, push, liveName) {
       var res = $('[data-results]', root); if (res) res.setAttribute('aria-busy', 'true');
       if (filterRequest) filterRequest.abort();
       filterRequest = new AbortController();
-      fetch(url, { signal:filterRequest.signal }).then(function (r) { if (!r.ok) throw Error(); return r.text(); }).then(function (htmlText) {
+      var request = filterRequest;
+      fetch(url, { signal:request.signal }).then(function (r) { if (!r.ok) throw Error(); return r.text(); }).then(function (htmlText) {
+        if (request.signal.aborted) return;
         var doc = new DOMParser().parseFromString(htmlText, 'text/html'), fresh = doc.querySelector('[data-catalog]');
-        if (!fresh) { location.href = url; return; }
+        if (!fresh) throw Error();
         var swap = function () {
-          var keepOpen = filters && filters.classList.contains('is-open');
-          if (sectionResize) sectionResize.disconnect();
-          root.replaceWith(fresh); root = fresh; filters = $('#filters'); backdrop = $('.filters-backdrop');
-          if (keepOpen) openFilters();
-          bindCatalog(fresh); counts(); reveal(fresh, true);
-          if (refocusName) { var ni = $('[data-name-filter]', fresh); if (ni) { ni.focus({ preventScroll: true }); try { ni.setSelectionRange(ni.value.length, ni.value.length); } catch (er) {} } refocusName = false; } d.title = doc.title; d.dispatchEvent(new CustomEvent('avtom:swap', { detail: fresh }));
+          if (request.signal.aborted) return;
+          var name = $('[data-name-filter]', form);
+          if (liveName && name === d.activeElement) {
+            var nextResult = $('[data-results]', fresh);
+            if (!res || !nextResult) throw Error();
+            var oldFilters = $('.filters-scroll', form);
+            var newFilters = $('.filters-scroll', fresh);
+            var filterScroll = oldFilters.scrollTop;
+            var nameGroup = name.closest('fieldset');
+            var nextNameGroup = $('[data-name-filter]', newFilters).closest('fieldset');
+            root.style.minHeight = Math.max(0, Math.ceil(window.innerHeight - root.getBoundingClientRect().top)) + 'px';
+            while (nameGroup.nextElementSibling) nameGroup.nextElementSibling.remove();
+            while (nextNameGroup.nextElementSibling) oldFilters.appendChild(nextNameGroup.nextElementSibling);
+            if (applyBtn) applyBtn.textContent = $('[data-apply] span', fresh).textContent;
+            $$('[data-picker]', oldFilters).forEach(pickerInit);
+            oldFilters.scrollTop = filterScroll;
+            res.replaceWith(nextResult);
+            reveal(nextResult, true);
+          } else {
+            var keepOpen = filters && filters.classList.contains('is-open');
+            if (sectionResize) sectionResize.disconnect();
+            root.replaceWith(fresh); root = fresh; filters = $('#filters'); backdrop = $('.filters-backdrop');
+            if (keepOpen) openFilters();
+            bindCatalog(fresh); reveal(fresh, true);
+          }
+          counts(); d.title = doc.title;
+          d.dispatchEvent(new CustomEvent('avtom:swap', { detail: root }));
+          if (push) history.pushState({ catalog: 1 }, '', url);
         };
-        if (d.startViewTransition && !reduce) d.startViewTransition(swap); else swap();
-        if (push) history.pushState({ catalog: 1 }, '', url);
-      }).catch(function (error) { if (error.name !== 'AbortError') location.href = url; });
+        if (d.startViewTransition && !reduce && !liveName) d.startViewTransition(swap); else swap();
+      }).catch(function (error) {
+        if (error.name === 'AbortError' || request.signal.aborted) return;
+        if (liveName) { if (res) res.removeAttribute('aria-busy'); return; }
+        location.href = url;
+      });
     }
     form.addEventListener('change', function (e) {
-      var c = form.elements.make ? form : null;
+      if (e.target.matches('[data-name-filter]')) return;
+      if (filterRequest) filterRequest.abort();
       if (e.target.name === 'make' || e.target.name === 'model' || e.target.name === 'year' || e.target.name === 'body' || e.target.name === 'engine') { var pk = $('[data-picker]', form); if (pk && pk.__fields) saveCar(pk.__fields); renderGarage(); }
       clearTimeout(t);
       if (isDesktop()) t = setTimeout(function () { load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); }, 250);
@@ -589,10 +627,20 @@
     });
     // «Название детали»: ищем по мере ввода (на компьютере — сразу в выдаче, на телефоне — в счётчике кнопки)
     var nameIn = $('[data-name-filter]', form);
-    if (nameIn) nameIn.addEventListener('input', function () {
-      clearTimeout(t);
-      t = setTimeout(function () { if (isDesktop()) { refocusName = true; load(form.action + (cleanQuery(form) ? '?' + cleanQuery(form) : ''), true); } else liveCount(); }, 450);
-    });
+    if (nameIn) {
+      var scheduleName = function (e) {
+        clearTimeout(t);
+        if (filterRequest) filterRequest.abort();
+        if (e.isComposing) return;
+        t = setTimeout(function () {
+          if (isDesktop()) { var query = cleanQuery(form); load(form.action + (query ? '?' + query : ''), true, true); }
+          else liveCount();
+        }, 450);
+      };
+      nameIn.addEventListener('input', scheduleName);
+      nameIn.addEventListener('compositionend', scheduleName);
+      nameIn.addEventListener('blur', function () { root.style.removeProperty('min-height'); });
+    }
     function submitSearch(e) {
       e.preventDefault();
       clearTimeout(t);
@@ -636,7 +684,7 @@
       var a = e.target.closest('.active-chips a, .viewsw a, .carbar a, .empty a');
       if (a && a.href.indexOf(location.origin + B + '/catalog') === 0) { e.preventDefault(); if (a.closest('.carbar')) { store.set('avtom-car', null); renderGarage(); } load(a.href, true); }
     });
-    $$('[data-sort]',root).forEach(function(sort){sort.addEventListener('change',function(){load(sort.value,true);});});
+    root.addEventListener('change', function (e) { if (e.target.matches('[data-sort]')) load(e.target.value, true); });
   }
   function markProductTitles(root) {
     $$('.pc .pc-title-text',root).forEach(function (title) {

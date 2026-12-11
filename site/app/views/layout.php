@@ -101,7 +101,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
       </div>
       <form class="search" action="/search" method="get" role="search" data-search>
         <label class="sr" for="q">Поиск по названию, артикулу или номеру</label>
-        <textarea id="q" name="q" rows="1" maxlength="160" placeholder="Название или артикул" autocomplete="off" aria-autocomplete="list" aria-controls="suggest" enterkeyhint="search" spellcheck="false"><?= h($_GET['q'] ?? '') ?></textarea>
+        <input id="q" name="q" type="search" maxlength="160" placeholder="Название или артикул" autocomplete="off" aria-autocomplete="list" aria-controls="suggest" aria-expanded="false" enterkeyhint="search" spellcheck="false" value="<?= h(is_string($_GET['q'] ?? null) ? $_GET['q'] : '') ?>">
         <button class="search-go" type="submit" aria-label="Найти"><?= icon('search') ?><span>Найти</span></button>
         <div class="suggest" id="suggest" role="listbox" hidden></div>
       </form>

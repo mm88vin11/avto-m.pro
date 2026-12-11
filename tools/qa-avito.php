@@ -338,3 +338,19 @@ avito_check_test(product_public_documents($publicCard)[0]['number'] === $supplie
 $declinedForPublic = avito_catalog([$sample], true)[$sample]['p'];
 avito_check_test(!product_public_documents($declinedForPublic), 'Declined certificate was displayed in the public card.');
 echo "OK: validated marketplace codes and documents on the public product page\n";
+
+$technical = mp_structured_product_attributes(['compliance' => [
+  'certificateNumber' => 'ЕАЭС RU С-TEST.АА01.01991', 'declarationNumber' => 'ЕАЭС RU Д-TEST.AA01.01992',
+  'productMarkingCode' => '4605690182345',
+]]);
+$technicalFacts = mp_product_facts($technical);
+avito_check_test(array_column($technicalFacts['documents'], 'kind') === ['Certificate', 'Declaration'],
+  'Explicit API document-number fields were not recognized.');
+$publicCard['_mp_sources'] = ['ozon' => $technicalFacts];
+avito_check_test(avito_marking_value($publicCard, 'Код маркировки') === '4605690182345',
+  'Explicit API product marking did not reach the XML field resolver.');
+$publicCard['_mp_sources']['wb'] = mp_product_facts(['Код маркировки' => '4605690182346']);
+avito_check_test(avito_marking_value($publicCard, 'Код маркировки') === null, 'Conflicting marking codes were treated as verified.');
+avito_check_test(products_all(true, true, [$sample], false)[$sample]['compat'] === [] &&
+  count(products_all(true, false, [$sample])[$sample]['compat']) === 1, 'Admin attention mode corrupted the compatibility view.');
+echo "OK: explicit API document and marking fields, conflicting codes and isolated admin catalogue loads\n";
