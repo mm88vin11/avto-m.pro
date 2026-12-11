@@ -84,6 +84,44 @@ function flash($msg = null, $kind = 'ok') {
 }
 
 /** Поле формы */
+function a_market_product_sources(array $sources): void {
+  if (!$sources) return;
+  $labels = ['wb' => 'Wildberries', 'ozon' => 'Ozon', 'ymarket' => 'Яндекс Маркет'];
+  $docLabels = ['Certificate' => 'Сертификат', 'Declaration' => 'Декларация'];
+  $statuses = ['approved' => 'одобрен', 'listed' => 'указан в кабинете', 'awaiting_verification' => 'ожидает проверки',
+    'verification' => 'на проверке', 'declined' => 'отклонён'];
+  ?>
+  <section class="a-step">
+    <h3>Данные из кабинетов продавца</h3>
+    <?php foreach ($sources as $market => $facts): ?>
+      <details class="a-details">
+        <summary><?= h($labels[$market] ?? $market) ?> · <?= h($facts['fetched_at']) ?></summary>
+        <?php if (($facts['attributes_complete'] ?? true) === false || ($facts['documents_complete'] ?? true) === false): ?>
+          <p class="a-hint">Площадка вернула неполный ответ. Данные, полученные ранее, сохранены.</p>
+        <?php endif; ?>
+        <p><b>ТН ВЭД</b> <?= h(implode(', ', $facts['codes']['TNVED'] ?? []) ?: '—') ?>
+          · <b>ОКПД 2</b> <?= h(implode(', ', $facts['codes']['OKPD2'] ?? []) ?: '—') ?></p>
+        <?php if (!empty($facts['documents'])): ?><ul class="import-results">
+          <?php foreach ($facts['documents'] as $document): ?>
+          <li><?= h($docLabels[$document['kind']] ?? 'Документ, уточните тип') ?>
+            <?= h($document['number']) ?>
+            <?php if (!empty($document['status'])): ?> · <?= h($statuses[$document['status']] ?? $document['status']) ?><?php endif; ?>
+            <?php if (!empty($document['expires'])): ?> · действует до <?= h($document['expires']) ?><?php endif; ?>
+            <?php if (!empty($document['url'])): ?> <a href="<?= h($document['url']) ?>" target="_blank" rel="noopener">В реестре</a><?php endif; ?>
+          </li>
+          <?php endforeach; ?>
+        </ul><?php endif; ?>
+        <?php if (!empty($facts['attributes'])): ?><div class="a-table-wrap"><table class="a-table a-table-compact"><tbody>
+          <?php foreach ($facts['attributes'] as $name => $values): ?>
+            <tr><th><?= h($name) ?></th><td><?= h(implode(', ', $values)) ?></td></tr>
+          <?php endforeach; ?>
+        </tbody></table></div><?php endif; ?>
+      </details>
+    <?php endforeach; ?>
+  </section>
+  <?php
+}
+
 function a_field($name, $label, $value, $opts = []) {
   $type = $opts['type'] ?? 'text';
   $id = 'f_' . preg_replace('~[^a-z0-9_]~i', '_', $name);

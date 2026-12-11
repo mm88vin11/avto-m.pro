@@ -2,6 +2,7 @@
 /** Offline verification with generated test data and a representative XML schema. Run with PHP CLI. */
 if (PHP_SAPI !== 'cli') exit(1);
 require __DIR__ . '/../site/app/lib/bootstrap.php';
+require APP_DIR . '/lib/mp_content.php';
 
 function avito_check_test(bool $condition, string $message): void {
   if (!$condition) throw new RuntimeException($message);
@@ -46,6 +47,9 @@ $fields = [
   $field('TestCustomTnCode', 'Код ТН ВЭД ЕАЭС', true),
   $field('OKPD2', 'ОКПД 2', true),
   $field('ContactMethod', 'Способ связи'),
+  $field('Certificate', 'Номер сертификата соответствия'),
+  $field('Declaration', 'Номер декларации о соответствии'),
+  $field('MarkingCode', 'Код маркировки'),
   $field('Warranty', 'Гарантия', true, ['xlsx']),
 ];
 setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => $fields]]);
@@ -53,7 +57,8 @@ setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' =
 $create = static function (string $sku, bool $codes, string $name, string $oem, string $kit = '2 шт.') use ($catId, $brandId, $modelId, $photoId, $partAttr, $tnAttr, $okAttr): int {
   $id = q_ins('products', ['slug' => strtolower($sku), 'sku' => $sku, 'name' => $name, 'published' => 1,
     'category_id' => $catId, 'brand_id' => $brandId, 'oem' => $oem, 'kit' => $kit,
-    'description' => '<p>https://example.invalid</p><p>Ключевые слова: запчасти, авто</p>']);
+    'description' => '<p>https://example.invalid</p><p>Ключевые слова: запчасти, авто</p>',
+    'cert_no' => 'ЕАЭС RU С-TEST.АА01.00001']);
   q_ins('compat', ['product_id' => $id, 'model_id' => $modelId, 'year_from' => 2005, 'year_to' => 2010]);
   q_ins('product_photos', ['product_id' => $id, 'photo_id' => $photoId]);
   q_ins('product_attrs', ['product_id' => $id, 'attribute_id' => $partAttr, 'value_text' => 'ST-12345']);
@@ -77,7 +82,7 @@ avito_check_test(!$catalog[$good]['problems'], implode('; ', $catalog[$good]['pr
 avito_check_test(str_contains($ad['Title'], 'Ford Focus II') && mb_strlen($ad['Title']) <= AVITO_TITLE_MAX, $ad['Title']);
 avito_check_test(avito_title($catalog[$good]['p'], ['title' => 'Упоры Ford Focus II']) === 'Упоры Ford Focus II', 'Manual title lost the vehicle.');
 avito_check_test(str_contains($ad['Description'], 'Ford Focus II') && !str_contains($ad['Description'], 'https://'), 'Unsafe or incomplete description.');
-avito_check_test($ad['PartNumber'] === 'ST-12345' && $ad['OriginalNumber'] === '4M51-A406A10-AA', 'Product number and OEM were confused.');
+avito_check_test($ad['PartNumber'] === 'FIXTURE-1' && $ad['OriginalNumber'] === '4M51-A406A10-AA', 'Product number and OEM were confused.');
 avito_check_test($ad['TestCustomTnCode'] === '8708990000' && $ad['OKPD2'] === '29.32.30.000' && !isset($ad['TNVED']) && !isset($ad['Warranty']), 'Unexpected XML code mapping.');
 avito_check_test(!$catalog[$repeat]['in_feed'] && $catalog[$variant]['in_feed'], 'Repeat or pack-size handling is wrong.');
 avito_check_test(!$catalog[$missing]['in_feed'] && str_contains(implode(' ', $catalog[$missing]['problems']), 'ОКПД'), 'A missing required classification was not blocked.');
@@ -100,4 +105,44 @@ $xml = simplexml_load_file($feed['file']);
 avito_check_test($feed['retained'] === 0 && !in_array(avito_item_id($good), array_map('strval', $xml->xpath('/Ads/Ad/Id')), true), 'Rejected incomplete XML must not be sent again.');
 $state = avito_source_state(static fn() => ['feeds_data' => [['feed_url' => 'fixture'], ['feed_url' => 'fixture']]], 'fixture', false);
 avito_check_test($state['state'] === 'duplicate', 'Duplicate feed source was not detected.');
-echo "OK: title, description, identifiers, codes, variants, duplicate detection and XML retention\n";
+$wb = mp_product_facts(['ТН ВЭД ЕАЭС' => ['0123456789'], 'Номер сертификата' => 'ЕАЭС RU С-TEST.АА01.00002']);
+avito_check_test($wb['codes']['TNVED'] === ['0123456789'] && $wb['documents'][0]['kind'] === 'Certificate', 'WB source facts lost a code or document.');
+$ozon = mp_ozon_attributes(['attributes' => [['id' => 81, 'values' => [['value' => '29.32.30.000']]]], 'barcodes' => ['4600000000000']], [81 => 'Код ОКПД 2']);
+$ozonFacts = mp_product_facts($ozon, [], [mp_document_record('ЕАЭС RU Д-TEST.АА01.00002', 'Declaration', '', 'approved', '2099-12-31'),
+  mp_document_record('ЕАЭС RU Д-TEST.АА01.00003', 'Declaration', '', 'approved', '2000-01-01')]);
+avito_check_test($ozonFacts['codes']['OKPD2'] === ['29.32.30.000'], 'Ozon dictionary values lost the classification.');
+[$attrs,$codes,$docs] = mp_ymarket_card_facts(['commodityCodes' => [['code' => '0123456789', 'type' => 'CUSTOMS_COMMODITY_CODE'],
+    ['code' => '12345678901234567', 'type' => 'IKPU_CODE']], 'certificates' => ['ЕАЭС RU Д-TEST.АА01.00004']],
+    ['parameterValues' => [['parameterId' => 23, 'value' => '29.32.30.000']]], [23 => ['name' => 'ОКПД 2']]);
+$ym = mp_product_facts($attrs, $codes, $docs);
+avito_check_test($ym['codes']['TNVED'] === ['0123456789'] && $ym['codes']['OKPD2'] === ['29.32.30.000'], 'Yandex classification lost its meaning.');
+avito_check_test($ym['documents'][0]['kind'] === 'Declaration', 'Yandex declaration was not recognized.');
+
+mp_identity_save($missing, 'ozon', '123456', 'FIXTURE-4', '');
+mp_identity_save($missing, 'ymarket', '123:offer', 'FIXTURE-4', '');
+mp_save_product_facts($missing, 'ozon', '123456', $ozonFacts);
+mp_save_product_facts($missing, 'ymarket', '123:offer', $ym);
+$recovered = avito_catalog(null, true)[$missing];
+avito_check_test($recovered['in_feed'] && $recovered['ad']['TestCustomTnCode'] === '0123456789', 'Two linked marketplaces did not supply the missing codes.');
+avito_check_test(str_contains($recovered['ad']['Declaration'], '00002') && !str_contains($recovered['ad']['Declaration'], '00003'), 'Expired Ozon document leaked into XML.');
+mp_save_product_facts($missing, 'ozon', '123456', mp_product_facts([], ['TNVED' => '1111111111']), false, false);
+$conflict = avito_catalog(null, true)[$missing];
+avito_check_test(!$conflict['in_feed'] && str_contains(implode(' ', $conflict['problems']), 'расходятся'), 'Conflicting sources should block the outgoing row.');
+avito_check_test(count(mp_product_sources([$missing])[$missing]['ozon']['documents']) === 2, 'Partial Ozon refresh erased existing documents.');
+setting_save('avito_product_codes', [$missing => ['sku'=>'FIXTURE-4', 'TNVED'=>'0123456789', 'OKPD2'=>'29.32.30.000']]);
+avito_settings_save(['enabled' => true, 'auto_trigger' => true]);
+$autoFeed = avito_feed_build();
+avito_check_test(avito_auto_upload_due(avito_settings(), $autoFeed), 'A newly eligible product was not queued.');
+setting_save('avito_upload_last', ['ts'=>time(),'built_dirty'=>$autoFeed['built_dirty']]);
+avito_check_test(!avito_auto_upload_due(avito_settings(), $autoFeed), 'Accepted feed should not queue a second request.');
+q("UPDATE mp_product_ids SET retired=1 WHERE market='ozon' AND product_id=?", [$missing]);
+avito_check_test(!isset(mp_product_sources([$missing])[$missing]['ozon']), 'Unlinked data leaked into the product.');
+$tree = [['name' => 'Транспорт', 'nested' => [
+  ['name' => 'Запчасти и аксессуары', 'nested' => [['name' => 'Новый раздел', 'slug' => 'new-parts']]],
+  ['name' => 'Другой раздел', 'slug' => 'unrelated'],
+]]];
+avito_check_test(array_keys(avito_parts_leaves($tree)) === ['new-parts'], 'Category discovery escaped the spare parts branch.');
+setting_save('avito_field_schemas', []);
+$withoutSchema = avito_catalog(null, true)[$missing];
+avito_check_test(!$withoutSchema['in_feed'] && str_contains(implode(' ', $withoutSchema['problems']), 'нет схемы XML'), 'Unknown category schema was treated as ready.');
+echo "OK: marketplace source facts, codes, valid documents, conflicts, category gates, IDs, variants, XML and automatic queue\n";

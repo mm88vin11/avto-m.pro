@@ -183,6 +183,10 @@ if ($sub === 'act') {
         $records=(array)(setting_raw('avito_no_documents')?:[]);
         if(!empty($_POST['confirmed'])){$records[$id]=['sku'=>(string)$p['sku'],'confirmed'=>true,'at'=>now(),'documents'=>avito_documents($p)];}else unset($records[$id]);
         setting_save('avito_no_documents',$records);avito_touch();$msg='Подтверждение сохранено.';break;
+      case 'refresh_tree':
+        if (!is_owner()) throw new DomainException('Обновлять дерево категорий может владелец.');
+        $msg = 'Дерево Авито обновлено. Найдено разделов запчастей и аксессуаров: ' . avito_refresh_tree() . '.';
+        break;
       case 'add_leaf':
         if(!is_owner())throw new DomainException('Добавлять разделы может владелец.');
         avito_add_leaf(trim((string)($_POST['slug']??'')));$msg='Раздел добавлен. Выберите его у категории и сопоставьте поля.';break;
@@ -244,6 +248,9 @@ if ($sub === 'feed') {
 /* ================= коды товара ================= */
 if ($sub === 'codes') {
   $products = products_all(true); $cats = categories_all(false);
+  $sources = mp_product_sources(array_keys($products));
+  foreach ($products as $id => &$product) $product['_mp_sources'] = $sources[$id] ?? [];
+  unset($product);
   $saved = (array)(setting_raw('avito_product_codes') ?: []);
   if (isset($_GET['download'])) {
     while (ob_get_level()) ob_end_clean();
@@ -469,6 +476,7 @@ if ($sub === 'preview') {
       </tbody></table>
       <?php if (!empty($ad['CompatibleCars'])): ?><h3>Совместимые автомобили</h3><ul class="av-pv-cars"><?php foreach ($ad['CompatibleCars'] as $c): ?><li><?= h($c['Make'] . ' ' . $c['Model'] . ' ' . $c['Generation']) ?></li><?php endforeach; ?></ul><?php endif; ?>
     </section>
+    <?php if ($sourcesForPreview = avito_product_sources($p)): ?><div class="a-card av-pv-desc"><?php a_market_product_sources($sourcesForPreview); ?></div><?php endif; ?>
     <section class="a-card av-pv-desc"><p><a href="/admin/avito/codes?q=<?= h(rawurlencode($p['sku'])) ?>">Коды товара: проверить или заполнить</a></p><p class="a-muted">Источник: <?= h(avito_description_info($p)['source']) ?> · найдено рискованных фрагментов в исходном тексте: <?= (int)avito_description_info($p)['removed'] ?></p><h2>Описание <small class="a-muted"><?= mb_strlen((string)($ad['Description'] ?? '')) ?> из <?= AVITO_DESC_MAX ?> знаков</small></h2><div class="av-pv-text"><?= nl2br(h((string)($ad['Description'] ?? ''))) ?></div></section>
   </div>
   <?php
@@ -490,7 +498,9 @@ if ($sub === 'settings') {
     $sec = trim(post_plain('client_secret'));
     if ($sec !== '') { if (!preg_match('~^[A-Za-z0-9_-]{10,200}$~', $sec)) $err[] = 'client_secret — латинские буквы и цифры, как в кабинете Авито.'; else $patch['secret'] = avito_secret_enc($sec); }
     $patch['enabled'] = !empty($in['enabled']);
+    $patch['auto_trigger'] = !empty($in['auto_trigger']);
     $patch['mode'] = in_array(($in['mode'] ?? ''), ['selected','all'], true) ? (string)$in['mode'] : ($s['mode'] === 'all' ? 'all' : 'selected');
+    if ($patch['auto_trigger'] && (!$patch['enabled'] || $patch['mode'] !== 'all')) $err[] = 'Для автоматического запуска включите выгрузку всего каталога.';
     if ($patch['mode'] === 'all' && $s['mode'] !== 'all' && empty($in['confirm_auto_catalog'])) $err[] = 'Подтвердите автоматическое добавление всего каталога — размещение на Авито может быть платным.';
     $iv = (int)($in['interval'] ?? 3); $patch['interval'] = in_array($iv, [1, 2, 3, 4, 6, 8, 12, 24], true) ? $iv : 3;
     foreach (['address' => 256, 'phone' => 40, 'manager' => 40, 'report_email' => 120] as $k => $max) {
@@ -599,11 +609,14 @@ if ($sub === 'settings') {
       <?= a_check('enabled', 'Включить расписание публикации', $s['enabled'], 'Для профиля через API управляет расписанием. Если ссылка добавлена через кабинет, включайте и выключайте расписание в самом Авито.') ?>
       <?= a_field('mode', 'Какие товары добавлять автоматически', $s['mode'] === 'all' ? 'all' : 'selected', ['type'=>'select','options'=>['selected'=>'Только выбранные товары','all'=>'Весь каталог — новые товары автоматически'],'attrs'=>$dis,'hint'=>'В режиме всего каталога каждый новый опубликованный товар с заполненными обязательными полями автоматически попадает в XML. Черновики, скрытые, исключённые товары и выключенные категории не добавляются. В выборочном режиме новые товары нужно добавить вручную. Уже отправленные позиции сохраняются.']) ?>
       <?php if ($owner && $s['mode'] !== 'all'): ?><?= a_check('confirm_auto_catalog','Подтверждаю автоматическое добавление всех готовых товаров',false,'Размещение новых объявлений может быть платным. Нужно только при переходе на весь каталог.') ?><?php endif; ?>
+      <?php if ($owner): ?>
+      <?= a_check('auto_trigger', 'Запрашивать загрузку сразу после появления готовых товаров', $s['auto_trigger'], 'Планировщик отправляет запрос не чаще раза в час. Авито обрабатывает весь файл профиля, включая другие источники, и может списать плату сверх лимита расписания.') ?>
+      <?php endif; ?>
       <p class="a-muted">Ручной выбор товара или категории больше не отключает режим всего каталога. Изменить режим можно здесь.</p>
       <?php $cronLast=setting_raw('avito_cron_last'); $feedLast=setting_raw('avito_feed'); ?>
-      <p class="a-muted">Последняя сборка XML: <?= h(av_when($feedLast['at']??null)) ?> · товаров: <?= isset($feedLast['count'])?(int)$feedLast['count']:'—' ?>. Последний запуск планировщика сайта: <?= h(av_when($cronLast['at']??null)) ?>.</p>
+      <p class="a-muted">Последняя сборка XML: <?= h(av_when($feedLast['at']??null)) ?> · товаров: <?= isset($feedLast['count'])?(int)$feedLast['count']:'—' ?>. Последний запуск планировщика сайта: <?= h(av_when($cronLast['finished'] ?? $cronLast['started'] ?? null)) ?>.</p>
       <?php if (!empty($cronLast['errors'])): ?><div class="a-flash a-flash-warn"><?= h(implode(' · ', $cronLast['errors'])) ?></div><?php endif; ?>
-      <?php if (!$cronLast || strtotime((string)$cronLast['at']) < time()-7200): ?><p class="a-hint">Планировщик сайта не отмечался последние 2 часа. Проверьте ежечасный запуск app/jobs/avito.php или защищённого /cron на хостинге. Авито также забирает XML самостоятельно по своему расписанию.</p><?php endif; ?>
+      <?php if (!$cronLast || strtotime((string)($cronLast['finished'] ?? $cronLast['started'] ?? '')) < time()-7200): ?><p class="a-hint">Планировщик сайта не отмечался последние 2 часа. Проверьте ежечасный запуск app/jobs/avito.php или защищённого /cron на хостинге. Авито также забирает XML самостоятельно по своему расписанию.</p><?php endif; ?>
       <div class="a-grid2">
         <?= a_field('interval', 'Как часто Авито забирает файл', (string)$s['interval'], ['type' => 'select', 'options' => [1 => 'Каждый час', 2 => 'Раз в 2 часа', 3 => 'Раз в 3 часа', 4 => 'Раз в 4 часа', 6 => 'Раз в 6 часов', 8 => 'Раз в 8 часов', 12 => 'Раз в 12 часов', 24 => 'Раз в сутки'], 'hint' => 'Авито разрешает не чаще раза в час.', 'attrs' => $dis]) ?>
         <?= a_field('report_email', 'Почта для отчётов Авито', $s['report_email'], ['type' => 'email', 'optional' => true, 'hint' => 'Авито присылает сюда отчёт о каждой загрузке.', 'attrs' => $dis]) ?>
@@ -761,13 +774,32 @@ if ($sub === 'categories') {
   $cnt = []; foreach (q_all('SELECT category_id, COUNT(*) n FROM products WHERE published=1 GROUP BY category_id') as $r) $cnt[(int)$r['category_id']] = (int)$r['n'];
   $saved = setting_raw('avito_cats') !== null;
   $onCats = 0; $onGoods = 0; foreach ($cats as $id => $c) if (!$rules[$id]['off'] && $rules[$id]['leaf']) { $onCats++; $onGoods += $cnt[$id] ?? 0; }
+  $apiTree = setting_raw('avito_parts_tree') ?: [];
+  $storedSchemas = (array)setting_raw('avito_field_schemas');
   $leafOpts = av_alpha(array_map(fn($l) => ['name' => $l['path'], 'slug' => $l['slug']], $leaves));
   a_head('Авито · Категории', '/avito');
   ?>
   <div class="a-page-head"><div><h1>Авито</h1><p class="a-muted">Категории сайта → разделы Авито «Запчасти и аксессуары»</p></div>
     <?php if (is_owner()): ?><div class="a-head-btns"><button class="a-btn a-btn-primary" type="submit" form="av-cats">Сохранить</button></div><?php endif; ?></div>
   <?= av_tabs('/categories') ?>
-  <?php if(is_owner()):?><form class="a-card" method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="refresh_schema"><input type="hidden" name="back" value="/admin/avito/categories"><h2>Поля и требования Авито</h2><p class="a-muted">Загрузите актуальные поля всех поддерживаемых разделов. При ошибке API предыдущая схема сохраняется.</p><button class="a-btn a-btn-primary">Обновить поля из API</button></form><details class="a-card"><summary>Добавить новый раздел Авито</summary><form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="add_leaf"><input type="hidden" name="back" value="/admin/avito/categories"><label>Slug конечного раздела из API<input name="slug" required pattern="[A-Za-z0-9_-]+"></label><p class="a-muted">Сайт проверит поля по API и добавит раздел в список. Сопоставьте его с категорией сайта.</p><button class="a-btn a-btn-soft">Добавить раздел</button></form></details><?php endif; ?>
+  <?php if(is_owner()):?><form class="a-card" method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="refresh_schema"><input type="hidden" name="back" value="/admin/avito/categories"><h2>Поля и требования Авито</h2><p class="a-muted">Загрузите актуальные поля всех поддерживаемых разделов. При ошибке API предыдущая схема сохраняется.</p><button class="a-btn a-btn-primary">Обновить поля из API</button></form><details class="a-card"><summary>Добавить новый раздел Авито</summary><?php endif; ?>
+  <?php if (is_owner()): ?>
+    <form class="a-card" method="post" action="/admin/avito/act">
+      <?= csrf_field() ?>
+      <input type="hidden" name="back" value="/admin/avito/categories">
+      <h2>Разделы из справочника Авито</h2>
+      <p class="a-muted"><?= $apiTree ? 'Получено ' . count($apiTree['leaves']) . ' разделов · ' . h(av_when($apiTree['at'])) : 'Загрузите дерево категорий для поиска новых разделов.' ?></p>
+      <button class="a-btn a-btn-soft" name="act" value="refresh_tree" formnovalidate>Обновить дерево запчастей</button>
+      <label class="a-lbl" for="av-new-leaf">Добавить раздел по идентификатору API</label>
+      <input id="av-new-leaf" name="slug" list="av-category-tree" required>
+      <datalist id="av-category-tree">
+        <?php foreach (($apiTree['leaves'] ?? []) as $slug => $path): if (isset($leaves[$slug])) continue; ?>
+          <option value="<?= h($slug) ?>"><?= h($path) ?></option>
+        <?php endforeach; ?>
+      </datalist>
+      <button class="a-btn a-btn-primary" name="act" value="add_leaf">Получить поля и добавить</button>
+    </form>
+  <?php endif; ?>
   <?php if (!$saved): ?><div class="a-flash a-flash-warn" role="status"><?= a_icon('info') ?><span>Разделы подобраны по названиям категорий автоматически. Проверьте их и нажмите «Сохранить».</span></div><?php endif; ?>
   <form id="av-cats" method="post" action="/admin/avito/categories" data-avito-cats data-dirty-guard>
     <?= csrf_field() ?>
@@ -781,7 +813,7 @@ if ($sub === 'categories') {
       <ul class="av-cats">
         <?php foreach ($cats as $id => $c): $r = $rules[$id]; $n = $cnt[$id] ?? 0; $on = !$r['off'] && $r['leaf']; ?>
         <li class="av-cat<?= $n ? '' : ' is-empty' ?><?= $on ? '' : ' is-off' ?>" data-avito-cat data-name="<?= h(mb_strtolower($c['name'])) ?>" data-n="<?= $n ?>"<?= $n ? '' : ' hidden' ?>>
-          <div class="av-cat-name"><b><?= h($c['name']) ?></b><?php if($r['leaf']):?><a href="/admin/avito/fields/<?= (int)$id ?>">Поля категории</a><?php endif;?><small><?= av_n($n, 'товар', 'товара', 'товаров') ?><?= !$c['published'] ? ' · скрыта на сайте' : '' ?></small><?php if (!$r['leaf'] && ($note = avito_cat_note($c['name']))): ?><small class="av-cat-note"><?= h($note) ?></small><?php endif; ?></div>
+          <div class="av-cat-name"><b><?= h($c['name']) ?></b><?php if($r['leaf']):?><a href="/admin/avito/fields/<?= (int)$id ?>">Поля категории</a><?php endif;?><small><?= av_n($n, 'товар', 'товара', 'товаров') ?><?php if ($r['leaf']): ?> · <?= !empty($storedSchemas[$r['leaf']]['at']) ? 'схема ' . h(av_when($storedSchemas[$r['leaf']]['at'])) : 'схема не загружена' ?><?php endif; ?><?= !$c['published'] ? ' · скрыта на сайте' : '' ?></small><?php if (!$r['leaf'] && ($note = avito_cat_note($c['name']))): ?><small class="av-cat-note"><?= h($note) ?></small><?php endif; ?></div>
           <label class="av-cat-f"><span class="av-cat-l">Раздел Авито</span><select name="cat[<?= $id ?>][leaf]" data-avito-leaf>
             <option value="">— не выбран —</option>
             <?php foreach ($leafOpts as $slug => $l): ?><option value="<?= h($slug) ?>"<?= $r['leaf'] === $slug ? ' selected' : '' ?>><?= h($l['name']) ?></option><?php endforeach; ?>

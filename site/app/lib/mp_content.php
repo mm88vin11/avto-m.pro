@@ -2,6 +2,7 @@
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 require_once __DIR__ . '/marketplace.php';
 require_once __DIR__ . '/mp_catalog_rules.php';
+require_once __DIR__ . '/mp_seller_content.php';
 
 function mp_card_text($value) {
   $plain = preg_replace('~<(?:br\s*/?|/p)>~i', "\n", (string)$value);
@@ -73,63 +74,83 @@ function mp_wb_content($token) {
     $attrs = []; $photos = [];
     foreach ($c['characteristics'] ?? [] as $a) {
       $values = array_filter((array)($a['value'] ?? []), 'is_scalar');
-      if (!empty($a['name']) && $values) $attrs[$a['name']] = implode(', ', $values);
+      if (!empty($a['name']) && $values) $attrs[$a['name']] = $values;
     }
     $dimensions=mp_wb_dimensions($c);
     foreach (array_keys($attrs) as $name) {
       if (($dimension=product_dimension_attribute($name)) && isset($dimensions[$dimension[0]])) unset($attrs[$name]);
     }
     $attrs+=$dimensions;
+    if (!empty($c['tnved'])) $attrs['ТН ВЭД ЕАЭС'] ??= $c['tnved'];
+    if (!empty($c['okpd2'])) $attrs['ОКПД 2'] ??= $c['okpd2'];
+
     if ($barcode=mp_wb_barcodes($c['sizes'] ?? [])) $attrs['trade-ean']=$barcode;
     foreach ($c['photos'] ?? [] as $p) $photos[] = $p['big'] ?? $p['c516x688'] ?? '';
     yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? ''];
   }
 }
 
-function mp_ozon_link_rows(array $cfg): Generator {
-  foreach (mp_ozon_fetch($cfg['ozon_client_id'],$cfg['ozon_api_key']) as $sku=>$offer) {
-    yield [(string)$sku,'',[],[],'','',$offer['url'],'',$offer['external_id'],''];
+function mp_ozon_content(array $cfg, array &$errors): Generator {
+  $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
+  $headers = ['Client-Id: ' . $cfg['ozon_client_id'], 'Api-Key: ' . $cfg['ozon_api_key']];
+  $offers = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key']);
+  $details = mp_ozon_product_details($base, $headers, array_keys($offers), $errors);
+  $documentsComplete = true;
+  try { $documents = mp_ozon_certificates($base, $headers); }
+  catch (RuntimeException $error) {
+    $documents = [];
+    $documentsComplete = false;
+    $errors[] = 'Ozon · документы: ' . $error->getMessage();
   }
-}
-
-function mp_ymarket_link_rows(array $cfg): Generator {
-  $business=mp_ymarket_scope($cfg);
-  foreach (mp_ymarket_pages($cfg,'offer-mappings','offerMappings') as $row) {
-    $offer=$row['offer'] ?? [];
-    $mapping=$row['mapping'] ?? [];
-    $sku=trim((string)($offer['offerId'] ?? ''));
-    $marketSku=mp_external_id($mapping['marketSku'] ?? '');
-    $link=$marketSku ? mp_ymarket_card_url($marketSku,(string)($mapping['marketSkuName'] ?? $offer['name'] ?? '')) : '';
-    yield [$sku,'',[],[],(string)($offer['name'] ?? ''),'',$link,'',mp_ymarket_offer_id($business,$sku),''];
-  }
-}
-
-function mp_attach_reference(int $id,string $code,string $sku,string $link,string $externalId,bool $restore): array {
-  $db=db();
-  $db->exec('BEGIN IMMEDIATE');
-  try {
-    $resolved=mp_resolve_product($code,$externalId,$sku,$link);
-    if ($resolved['id']!==$id || ($resolved['deleted'] && !$restore)) throw new DomainException('Привязка изменилась. Повторите импорт.');
-    $changes=[];
-    if (mp_identity_save($id,$code,$externalId,$sku,$link,$restore)) $changes[]='identity';
-    if ($link!=='' && mp_product_link($id,$code)==='') {
-      if ($reason=mp_link_conflict($id,$code,$link)) throw new DomainException($reason);
-      mp_link_set($id,$code,$link);
-      $draft=draft_get('product',$id);
-      if ($draft && empty(draft_links($draft)[$code])) {
-        $draft['links']=draft_links($draft);
-        $draft['links'][$code]=$link;
-        if ($code==='ozon') $draft['ozon_url']=$link;
-        draft_save('product',$id,$draft);
-      }
-      $changes[]='links';
+  foreach ($offers as $sku => $offer) {
+    $detailsRow = $details[$sku] ?? [];
+    $card = $detailsRow['card'] ?? [];
+    $attrs = $detailsRow['attrs'] ?? [];
+    $id = $offer['external_id'];
+    if ($card && mp_external_id($card['id'] ?? '') !== $id) {
+      $errors[] = 'Ozon · ' . $sku . ': ID характеристик не совпадает с ID товара.';
+      continue;
     }
-    if ($changes) version_add('product',$id,product_snapshot($id),'publish','Привязка к маркетплейсу');
-    $db->exec('COMMIT');
-    return $changes;
-  } catch (Throwable $e) {
-    try { $db->exec('ROLLBACK'); } catch (Throwable $ignored) {}
-    throw $e;
+    $facts = mp_product_facts($attrs, [], $documents[$id] ?? []);
+    yield [(string)$sku, '', $attrs, (array)($card['images'] ?? []), (string)($card['name'] ?? ''), '', $offer['url'],
+      (string)($facts['attributes']['Бренд'][0] ?? ''), $id, '', $facts, $documentsComplete, !empty($detailsRow['complete'])];
+  }
+}
+
+function mp_ymarket_content(array $cfg, array &$errors): Generator {
+  $business = mp_ymarket_scope($cfg);
+  $base = rtrim(cfg('ymarket_api') ?: 'https://api.partner.market.yandex.ru', '/');
+  $headers = ['Api-Key: ' . $cfg['ymarket_token']];
+  $cards = [];
+  $complete = true;
+  try {
+    foreach (mp_ymarket_pages($cfg, 'offer-cards', 'offerCards') as $card) {
+      if (!empty($card['offerId'])) $cards[(string)$card['offerId']] = $card;
+    }
+  } catch (RuntimeException $error) {
+    $complete = false;
+    $errors[] = 'Яндекс Маркет · характеристики: ' . $error->getMessage();
+  }
+  $parameters = [];
+  foreach (mp_ymarket_pages($cfg, 'offer-mappings', 'offerMappings') as $row) {
+    $offer = $row['offer'] ?? [];
+    $mapping = $row['mapping'] ?? [];
+    $sku = trim((string)($offer['offerId'] ?? ''));
+    $marketSku = mp_external_id($mapping['marketSku'] ?? '');
+    $link = $marketSku ? mp_ymarket_card_url($marketSku, (string)($mapping['marketSkuName'] ?? $offer['name'] ?? '')) : '';
+    $card = $cards[$sku] ?? [];
+    $category = (int)($card['mapping']['marketCategoryId'] ?? $mapping['marketCategoryId'] ?? $offer['marketCategoryId'] ?? 0);
+    if ($category && !isset($parameters[$category])) {
+      try { $parameters[$category] = mp_ymarket_parameters($base, $headers, $category); }
+      catch (RuntimeException $error) {
+        $parameters[$category] = [];
+        $errors[] = 'Яндекс Маркет · справочник ' . $category . ': ' . $error->getMessage();
+      }
+    }
+    [$attrs, $codes, $docs] = mp_ymarket_card_facts($offer, $card, $parameters[$category] ?? []);
+    yield [$sku, $offer['description'] ?? '', $attrs, (array)($offer['pictures'] ?? []), $offer['name'] ?? '',
+      $mapping['marketCategoryName'] ?? '', $link, $offer['vendor'] ?? '', mp_ymarket_offer_id($business, $sku),
+      '', mp_product_facts($attrs, $codes, $docs), true, $complete && (empty($card['parameterValues']) || !empty($parameters[$category]))];
   }
 }
 
@@ -151,7 +172,7 @@ function mp_photo_inputs(array $items): array {
   return array_values($urls);
 }
 
-function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description, $attrs, $urls, $brand, $externalId, $restoreDeleted, string $taxonomy = '') {
+function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description, $attrs, $urls, $brand, $externalId, $restoreDeleted, string $taxonomy = '', ?array $facts = null, bool $documentsComplete = true, bool $attributesComplete = true) {
   $urls = mp_photo_inputs((array)$urls);
   $title = mp_card_text($title);
   if (!$id && !mp_is_auto_part($title,$category,$taxonomy,(string)$description)) return ['excluded'];
@@ -186,6 +207,8 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
       }
       $draft=draft_get('product',$id);
       if (mp_identity_save($id,$code,$externalId,$sku,$link,$restoreDeleted)) $changes[] = 'identity';
+      $facts ??= mp_product_facts((array)$attrs);
+      if (mp_save_product_facts($id, $code, $externalId, $facts, $documentsComplete, $attributesComplete)) $changes[] = 'facts';
         if ($link !== '' && mp_product_link($id,$code) === '') {
           if ($reason = mp_link_conflict($id,$code,$link)) throw new DomainException($reason);
           mp_link_set($id,$code,$link);
@@ -207,18 +230,12 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
         $byCode[$a['code']]=$a;
       }
       foreach ($attrs as $name => $raw) {
-        $name = trim(strip_tags((string)$name)); $key = mb_strtolower($name); $value = mp_card_text($raw);
+        $name = trim(strip_tags((string)$name)); $key = mb_strtolower($name); $value = implode(', ', mp_fact_values($raw));
         if ($key === '' || $value === '' || mb_strlen($name)>200 || mb_strlen($value)>2000) continue;
         $tradeCode=product_trade_code_group(['code'=>$name,'name'=>$name]);
-        if (preg_match('~^(?:номер )?(?:сертификат(?:а)?|деклараци[яи])(?: соответствия)?$~iu',$key)
-            && !str_contains($value,'://') && mb_strlen($value)<=100 && preg_match('~\d~',$value)) {
-          if (q("UPDATE products SET cert_no=? WHERE id=? AND trim(coalesce(cert_no,''))=''",[cert_clean($value),$id])->rowCount()) $changes['attrs']='attrs';
-          continue;
-        }
-        if (preg_match('~^(?:ссылка на |url )?(?:сертификат|деклараци)~iu',$key) && ($document=cert_registry_url($value))) {
-          if (q("UPDATE products SET cert_url=? WHERE id=? AND trim(coalesce(cert_url,''))=''",[$document,$id])->rowCount()) $changes['attrs']='attrs';
-          continue;
-        }
+        // Regulatory values stay separated by source until validated for the export.
+        if (mp_regulatory_kind($name) !== '' || in_array($tradeCode, ['trade-tnved', 'trade-okpd2'], true)
+            || str_contains($name, ' · характеристика №') || str_starts_with($name, 'Ozon · по умолчанию:')) continue;
         $canonical=$tradeCode ?? (isset(PRODUCT_DIMENSIONS[$name]) ? $name : null);
         $a=$canonical ? ($byCode[$canonical] ?? null) : ($known[$key] ?? null);
         if (!$a) {
@@ -292,13 +309,13 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
     $photoProducts=[];
     $loaders=[];
     if ($cfg['wb_token']) $loaders['WB']=fn()=>mp_wb_content($cfg['wb_token']);
-    if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) $loaders['Ozon']=fn()=>mp_ozon_link_rows($cfg);
-    if ($cfg['ymarket_token'] && $cfg['ymarket_business_id']) $loaders['Яндекс Маркет']=fn()=>mp_ymarket_link_rows($cfg);
+    if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) $loaders['Ozon']=function () use ($cfg, &$report) { return mp_ozon_content($cfg, $report['errors']); };
+    if ($cfg['ymarket_token'] && $cfg['ymarket_business_id']) $loaders['Яндекс Маркет']=function () use ($cfg, &$report) { return mp_ymarket_content($cfg, $report['errors']); };
     if (!$loaders) $report['errors'][]='Заполните ключи в разделе «Маркетплейсы».';
     foreach ($loaders as $source=>$load) {
       $code = ['WB'=>'wb','Ozon'=>'ozon','Яндекс Маркет'=>'ymarket'][$source];
       if ($only!=='' && $only!==$code) continue;
-      $stats=['excluded'=>0,'deleted_skipped'=>0,'restored'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0,'identity'=>0,'links'=>0,'conflicts'=>0];
+      $stats=['excluded'=>0,'deleted_skipped'=>0,'restored'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0,'facts'=>0,'identity'=>0,'links'=>0,'conflicts'=>0];
       try {
         $cards = iterator_to_array($load(),false);
         $offers = [];
@@ -309,7 +326,8 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
           if ($offer !== '') $offers[$offer][$externalId] = true;
           if ($externalId !== '') $externalIds[$externalId][$offer] = true;
         }
-        foreach ($cards as [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand,$externalId,$taxonomy]) {
+        foreach ($cards as $card) {
+          [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand,$externalId,$taxonomy] = $card;
           $sku = trim((string)$sku);
           if ($sku === '' && ($code!=='wb' || $externalId==='')) { $stats['incomplete']++; continue; }
           try {
@@ -328,9 +346,8 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
             }
             if ($id) $stats['matched']++;
             if ($code==='ymarket' && $link==='') $stats['unmapped']=($stats['unmapped'] ?? 0)+1;
-            $changes=$code==='wb'
-              ? mp_fill_card($id,$sku,$title,$category,$code,$link,$desc,$attrs,$urls,$brand,$externalId,$restoreDeleted,$taxonomy)
-              : mp_attach_reference($id,$code,$sku,$link,$externalId,$restoreDeleted);
+            $changes = mp_fill_card($id, $sku, $title, $category, $code, $link, $desc, $attrs, $urls, $brand, $externalId,
+              $restoreDeleted, $taxonomy, $card[10] ?? null, $card[11] ?? true, $card[12] ?? true);
             if (in_array('photos',$changes,true)) $photoProducts[(int)$id]=true;
             if (in_array('excluded',$changes,true)) {
               $label=$category ?: 'Без категории';

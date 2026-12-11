@@ -796,6 +796,11 @@ if (a_require_post()) {
     $d['attrs'][(string)$k] = $v;
   }
   a_product_apply_trade_codes($d['attrs'],(array)($P['trade_codes'] ?? []));
+  foreach (PRODUCT_COMPLIANCE_FIELDS as $field => $label) {
+    $value = $P['compliance_fields'][$field] ?? null;
+    if (is_string($value)) $d['attrs'][$field] = mb_substr(trim($value), 0, 500);
+  }
+
   a_product_apply_vehicle_model($d['attrs'],$P['vehicle_model'] ?? null);
   $d['photos'] = [];
   foreach ((array)($P['photos'] ?? []) as $ph) if (!empty($ph['id'])) $d['photos'][] = ['id' => (int)$ph['id'], 'alt' => trim((string)($ph['alt'] ?? ''))];
@@ -877,6 +882,7 @@ a_head($title, '/products');
           <?= a_field('cert_no', 'Сертификат или декларация', $data['cert_no'] ?? '', ['optional' => true, 'error' => $errors['cert_no'] ?? '', 'placeholder' => 'ЕАЭС RU С-AE.НА72.В.00863/24', 'hint' => 'Номер покажем в характеристиках. Если товар не подлежит обязательной сертификации — оставьте пустым.']) ?>
           <?= a_field('cert_url', 'Ссылка на сертификат в реестре', $data['cert_url'] ?? '', ['type' => 'url', 'optional' => true, 'error' => $errors['cert_url'] ?? '', 'placeholder' => 'https://pub.fsa.gov.ru/rss/certificate/view/…/baseInfo', 'hint' => 'Найдите сертификат на pub.fsa.gov.ru и скопируйте адрес страницы. Номер на сайте станет ссылкой.']) ?>
         </div>
+        <?php if ($id) a_market_product_sources(mp_product_sources([$id])[$id] ?? []); ?>
         <?= a_field('analogs', 'Альтернативные артикулы товара', $data['analogs'] ?? '', ['type' => 'textarea', 'rows' => 2, 'optional' => true, 'hint' => 'Номера этой детали в каталогах других производителей, через точку с запятой. Поиск находит товар и по ним.']) ?>
       </section>
 
@@ -932,6 +938,13 @@ a_head($title, '/products');
         <div class="a-card-head"><h2><span class="a-step-n">4</span>Характеристики</h2><a href="<?= h($data['category_id'] ? '/admin/categories/'.(int)$data['category_id'].'?'.http_build_query(['product'=>$id,'list'=>$backQuery]).'#category-specs' : '/admin/categories') ?>" class="a-link-sm" data-spec-config data-product="<?= $id ?>" data-product-list="<?= h($backQuery) ?>">Настроить поля категории</a></div>
         <?php a_product_spec_json(); a_product_spec_group($data,$data['attrs'] ?? [],$errors); a_product_vehicle_model_field($data['attrs'] ?? []); a_product_dimensions($data['attrs'] ?? [],$errors); ?>
         <?php a_product_trade_fields($data['attrs'] ?? []); ?>
+        <h3>Сертификаты, декларации и маркировка</h3>
+        <div class="a-grid2">
+          <?php foreach (PRODUCT_COMPLIANCE_FIELDS as $field => $label): ?>
+            <?= a_field('compliance_fields[' . $field . ']', $label, $data['attrs'][$field] ?? '', ['optional' => true, 'attrs' => ' maxlength="500"']) ?>
+          <?php endforeach; ?>
+        </div>
+
       </section>
 
       <section class="a-card a-step" id="compat">

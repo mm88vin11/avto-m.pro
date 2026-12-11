@@ -131,7 +131,7 @@ a_head('Маркетплейсы', '/products');
 <?php if (is_owner()): $contentLast = setting_raw('mp_content_last'); ?>
 <section class="a-card" id="card-content">
   <h2>Фото, описание и характеристики</h2>
-  <p>Wildberries поставляет новые товары, фотографии, описания и характеристики. Ozon и Яндекс Маркет добавляют ссылки к сопоставленным товарам. Цены обновляются отдельно по подключённым площадкам.</p>
+  <p>Wildberries поставляет новые товары, фотографии, описания и характеристики. Ozon и Яндекс Маркет добавляют доступные характеристики, коды и документы к сопоставленным товарам. Цены обновляются отдельно по подключённым площадкам.</p>
   <form method="post">
     <?= csrf_field() ?>
     <?= a_check('content_auto', 'Загружать ежедневно', setting_raw('mp_content_auto') !== false, 'Используются сохранённые ниже ключи.') ?>
@@ -143,8 +143,9 @@ a_head('Маркетплейсы', '/products');
   <?php if (setting_raw('mp_content_requested')): ?><p>Запрос принят планировщиком. Обновите страницу через несколько минут.</p><?php endif; ?>
   <?php if ($contentLast): ?><p>Последняя обработка · <?= h($contentLast['at']) ?></p>
   <?php if (isset($contentLast['photo_scan']['ready'])): ?><p>Снимков сравнено при импорте: <?= (int)$contentLast['photo_scan']['ready'] ?>.</p><?php endif; ?>
+  <?php if (!empty($contentLast['errors'])): ?><details class="a-details" open><summary>Ошибки API и частичные ответы</summary><ul class="import-results"><?php foreach ($contentLast['errors'] as $error): ?><li><?= h($error) ?></li><?php endforeach; ?></ul></details><?php endif; ?>
   <?php if (!empty($contentLast['conflicts'])): ?><details class="a-details" open><summary>Конфликты привязки: <?= count($contentLast['conflicts']) ?></summary><p>Сверьте карточку на площадке и ссылки товаров в админке. Спорные привязки пропущены.</p><ul class="import-results"><?php foreach ($contentLast['conflicts'] as $conflict): ?><li><?= h($conflict) ?></li><?php endforeach; ?></ul></details><?php endif; ?>
-  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · получено <?= (int)($st['received'] ?? 0) ?>, вне ассортимента <?= (int)($st['excluded'] ?? 0) ?><?php if (!empty($st['unmapped'])): ?>, без ссылки от Маркета <?= (int)$st['unmapped'] ?><?php endif; ?>, совпало <?= (int)$st['matched'] ?>, создано <?= (int)($st['created'] ?? 0) ?>, восстановлено <?= (int)($st['restored'] ?? 0) ?>, пропущено как удалённые <?= (int)($st['deleted_skipped'] ?? 0) ?>, пропущено без названия или фото <?= (int)($st['incomplete'] ?? 0) ?>, изменено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>.</p><?php endforeach; ?>
+  <?php foreach ($contentLast['sources'] as $name => $st): ?><p><?= h($name) ?> · получено <?= (int)($st['received'] ?? 0) ?>, вне ассортимента <?= (int)($st['excluded'] ?? 0) ?><?php if (!empty($st['unmapped'])): ?>, без ссылки от Маркета <?= (int)$st['unmapped'] ?><?php endif; ?>, совпало <?= (int)$st['matched'] ?>, создано <?= (int)($st['created'] ?? 0) ?>, восстановлено <?= (int)($st['restored'] ?? 0) ?>, пропущено как удалённые <?= (int)($st['deleted_skipped'] ?? 0) ?>, пропущено без названия или фото <?= (int)($st['incomplete'] ?? 0) ?>, изменено <?= (int)$st['changed'] ?>. Товаров с добавленными фото — <?= (int)$st['photos'] ?>, описанием — <?= (int)$st['description'] ?>, характеристиками — <?= (int)$st['attrs'] ?>, обновлёнными данными площадки — <?= (int)($st['facts'] ?? 0) ?>.</p><?php endforeach; ?>
   <?php if (!empty($contentLast['excluded_examples'])): ?>
     <details class="a-details"><summary>Категории и примеры пропущенных предложений</summary>
       <?php foreach ($contentLast['excluded_examples'] as $source=>$groups): ?><h3><?= h($source) ?></h3>

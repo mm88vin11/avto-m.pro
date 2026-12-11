@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 23;
+const DB_SCHEMA_VERSION = 24;
 
 function db() {
   static $pdo = null;
@@ -262,6 +262,15 @@ SQL);
       CREATE INDEX IF NOT EXISTS avito_items_feed ON avito_items (in_feed);
       CREATE TABLE IF NOT EXISTS avito_runs (id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL, ads INTEGER NOT NULL DEFAULT 0, result TEXT, error TEXT);
       CREATE TABLE IF NOT EXISTS avito_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'info', text TEXT NOT NULL);");
+  }
+  if ($from < 24) {
+    $pdo->exec('CREATE TABLE IF NOT EXISTS mp_product_content (
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    market TEXT NOT NULL, external_id TEXT NOT NULL, payload TEXT NOT NULL, fetched_at TEXT NOT NULL,
+    PRIMARY KEY (product_id, market)
+  )');
+    $attribute = $pdo->prepare("INSERT OR IGNORE INTO attributes(code,name,type,filter,in_card,sort) VALUES (?,?,'text',0,0,1000)");
+    foreach (PRODUCT_COMPLIANCE_FIELDS as $code => $label) $attribute->execute([$code, $label]);
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();
