@@ -91,7 +91,7 @@ function mp_wb_content($token) {
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($c));
     $docs = mp_structured_documents($c);
     $facts = mp_product_facts($attrs, [], $docs);
-    $documentsComplete = !empty($facts['documents']) || array_key_exists('certificates', $c) || array_key_exists('documents', $c);
+    $documentsComplete = is_array($c['certificates'] ?? null) || is_array($c['documents'] ?? null);
     yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? '', $facts, $documentsComplete, true, ['card' => $c]];
   }
 }
@@ -118,7 +118,7 @@ function mp_ozon_content(array $cfg, array &$errors): Generator {
     $id = $offer['external_id'];
     if ($card && mp_external_id($card['id'] ?? '') !== $id) {
       $errors[] = 'Ozon · ' . $sku . ': ID характеристик не совпадает с ID товара.';
-      continue;
+      $card = $attrs = $detailsRow = [];
     }
     $info = $offer['payload'] ?? [];
     $description = mp_fact_text($info['description'] ?? $info['marketing_description'] ?? '');
@@ -148,21 +148,35 @@ function mp_ymarket_content(array $cfg, array &$errors): Generator {
   $complete = true;
   try {
     foreach (mp_ymarket_pages($cfg, 'offer-cards', 'offerCards') as $card) {
-      if (!empty($card['offerId'])) $cards[(string)$card['offerId']] = $card;
+      $sku = trim((string)($card['offerId'] ?? ''));
+      if ($sku !== '') $cards[$sku] = $card;
     }
   } catch (RuntimeException $error) {
     $complete = false;
     $errors[] = 'Яндекс Маркет · характеристики: ' . $error->getMessage();
   }
+  $mappings = [];
+  try {
+    foreach (mp_ymarket_pages($cfg, 'offer-mappings', 'offerMappings') as $row) {
+      $sku = trim((string)($row['offer']['offerId'] ?? ''));
+      if ($sku !== '') $mappings[$sku] = $row;
+    }
+  } catch (RuntimeException $error) {
+    $complete = false;
+    $errors[] = 'Яндекс Маркет · ассортимент: ' . $error->getMessage();
+  }
+  $onlyCards = array_diff_key($cards, $mappings);
+  if ($onlyCards) $errors[] = 'Яндекс Маркет · предложений есть только в ответе с характеристиками: ' . count($onlyCards) . '. Карточки сохранены с признаком неполных данных.';
   $parameters = [];
-  foreach (mp_ymarket_pages($cfg, 'offer-mappings', 'offerMappings') as $row) {
+  foreach ($mappings + array_fill_keys(array_keys($onlyCards), []) as $sku => $row) {
+    $sku = (string)$sku;
     $offer = $row['offer'] ?? [];
-    $mapping = $row['mapping'] ?? [];
-    $sku = trim((string)($offer['offerId'] ?? ''));
-    $marketSku = mp_external_id($mapping['marketSku'] ?? '');
-    $link = $marketSku ? mp_ymarket_card_url($marketSku, (string)($mapping['marketSkuName'] ?? $offer['name'] ?? '')) : '';
     $card = $cards[$sku] ?? [];
-    $category = (int)($card['mapping']['marketCategoryId'] ?? $mapping['marketCategoryId'] ?? $offer['marketCategoryId'] ?? 0);
+    $mapping = ($row['mapping'] ?? []) + (array)($card['mapping'] ?? []);
+    $marketSku = mp_external_id($mapping['marketSku'] ?? '');
+    $lead = (string)($mapping['marketSkuName'] ?? $offer['name'] ?? '');
+    $link = $marketSku ? mp_ymarket_card_url($marketSku, $lead) : '';
+    $category = (int)($mapping['marketCategoryId'] ?? $offer['marketCategoryId'] ?? 0);
     if ($category && !isset($parameters[$category])) {
       try { $parameters[$category] = mp_ymarket_parameters($base, $headers, $category); }
       catch (RuntimeException $error) {
@@ -174,13 +188,14 @@ function mp_ymarket_content(array $cfg, array &$errors): Generator {
     $attrs = mp_merge_named_values($attrs, mp_labelled_product_fields((string)($offer['description'] ?? '')));
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($offer));
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($card));
-    $payloads = ['offer_mapping' => $row, 'listing' => ['url' => $link]];
+    $payloads = ['listing' => ['url' => $link]];
+    if ($row) $payloads['offer_mapping'] = $row;
     if ($card) $payloads['card'] = $card;
 
-    yield [$sku, $offer['description'] ?? '', $attrs, (array)($offer['pictures'] ?? []), $offer['name'] ?? '',
+    yield [$sku, $offer['description'] ?? '', $attrs, (array)($offer['pictures'] ?? []), $offer['name'] ?? $lead,
       $mapping['marketCategoryName'] ?? '', $link, $offer['vendor'] ?? '', mp_ymarket_offer_id($business, $sku),
-      '', mp_product_facts($attrs, $codes, array_merge($docs, mp_structured_documents($offer))),
-      array_key_exists('certificates', $offer), $complete && (empty($card['parameterValues']) || !empty($parameters[$category])), $payloads];
+      '', mp_product_facts($attrs, $codes, array_merge($docs, mp_structured_documents($offer), mp_structured_documents($card))),
+      is_array($offer['certificates'] ?? null), $complete && $row && $card && (empty($card['parameterValues']) || !empty($parameters[$category])), $payloads];
   }
 }
 
@@ -359,6 +374,7 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
       $stats=['excluded'=>0,'deleted_skipped'=>0,'restored'=>0,'created'=>0,'incomplete'=>0,'matched'=>0,'changed'=>0,'photos'=>0,'description'=>0,'attrs'=>0,'facts'=>0,'rename'=>0,'identity'=>0,'links'=>0,'conflicts'=>0];
       try {
         $cards = [];
+        $errorsBeforeLoad = count($report['errors']);
         $complete = true;
         try { foreach ($load() as $card) $cards[] = $card; }
         catch (Throwable $error) {
@@ -373,7 +389,8 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
           if ($offer !== '') $offers[$offer][$externalId] = true;
           if ($externalId !== '') $externalIds[$externalId][$offer] = true;
         }
-        $renames = $code === 'ymarket' && $complete ? mp_ymarket_renames($cfg['ymarket_business_id'], $cards) : [];
+        $wholeMarket = $complete && count($report['errors']) === $errorsBeforeLoad;
+        $renames = $code === 'ymarket' && $wholeMarket ? mp_ymarket_renames($cfg['ymarket_business_id'], $cards) : [];
         foreach ($cards as $card) {
           [$sku,$desc,$attrs,$urls,$title,$category,$link,$brand,$externalId,$taxonomy] = $card;
           $sku = trim((string)$sku);

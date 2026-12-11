@@ -375,3 +375,31 @@ avito_check_test(avito_marking_value($publicCard, 'Код маркировки')
 avito_check_test(products_all(true, true, [$sample], false)[$sample]['compat'] === [] &&
   count(products_all(true, false, [$sample])[$sample]['compat']) === 1, 'Admin attention mode corrupted the compatibility view.');
 echo "OK: explicit API document and marking fields, conflicting codes and isolated admin catalogue loads\n";
+
+$availability = [
+  'tag' => 'Axles', 'label' => 'Оси установки', 'feed_format' => ['xml'],
+  'content' => [['field_type' => 'checkbox', 'required' => true,
+    'values' => [['value' => 'Передняя'], ['value' => 'Задняя']]]],
+  'children' => [['tag' => 'Option']],
+];
+$width = $field('FrontWidth', 'Ширина передней детали');
+$width['content'][0]['data_type'] = 'integer';
+$width['content'][0]['dependencies'] = [
+  ['action' => 'required', 'pairs' => [['clause' => 'filled', 'source_field_tag' => 'Axles']]],
+];
+$choiceFields = [$width, $availability];
+$sourceProduct = $publicCard;
+$sourceProduct['_mp_sources'] = [
+  'wb' => mp_product_facts(['Оси установки' => ['задняя', 'передняя']]),
+  'ozon' => mp_product_facts(['Axles' => ['Передняя', 'Задняя']]),
+];
+$choice = avito_schema_apply($sourceProduct, [], $choiceFields, [], ['original' => ''], [], [], false);
+avito_check_test($choice['ad']['Axles'] === ['Передняя', 'Задняя'] && str_contains(implode(' ', $choice['problems']), 'Ширина передней детали'),
+  'Marketplace checkbox did not activate the dependent required field.');
+$sourceProduct['_mp_sources']['wb'] = mp_product_facts(['Оси установки' => ['Задняя', 'Передняя'], 'Ширина передней детали' => '45']);
+$choice = avito_schema_apply($sourceProduct, [], $choiceFields, [], ['original' => ''], [], [], false);
+avito_check_test($choice['ad']['FrontWidth'] === '45' && !$choice['problems'], 'Corrected attribute did not clear the dependency error.');
+$sourceProduct['_mp_sources']['ozon'] = mp_product_facts(['Axles' => 'Задняя']);
+$choice = avito_schema_apply($sourceProduct, [], $choiceFields, [], ['original' => ''], [], [], false);
+avito_check_test(!isset($choice['ad']['Axles']) && $choice['problems'], 'Conflicting checkbox sets were silently combined.');
+echo "OK: multiple marketplace values, Avito option spelling, dependencies and conflict handling\n";

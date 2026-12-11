@@ -84,16 +84,21 @@ function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
     $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
     $items = $r['items'] ?? $r['result']['items'] ?? null;
     if (!is_array($items)) throw new RuntimeException('Ozon не вернул сведения о товарах.');
+    $requested = array_fill_keys($chunk, true);
     foreach ($items as $it) {
+      $offer = (string)($it['offer_id'] ?? '');
+      if (!isset($requested[$offer])) continue;
+      $id = mp_external_id($it['id'] ?? $it['product_id'] ?? '');
+      $listedId = $productIds[$offer] ?? '';
+      if ($includePayload && $listedId !== '' && $id !== '' && $id !== $listedId) continue;
       $sku = $it['sku'] ?? null;
       if (!$sku) foreach ($it['sources'] ?? [] as $src) if (!empty($src['sku'])) { $sku = $src['sku']; break; }
       if (!$sku) $sku = $it['fbo_sku'] ?? ($it['fbs_sku'] ?? null);
       $stock = null;
       if (isset($it['stocks']['has_stock'])) $stock = (bool)$it['stocks']['has_stock'];
       elseif (isset($it['stocks']['stocks'])) $stock = array_sum(array_map(fn($s) => (int)($s['present'] ?? 0) - (int)($s['reserved'] ?? 0), $it['stocks']['stocks'])) > 0;
-      $offer = (string)$it['offer_id'];
       $out[$offer] = ['url' => $sku ? 'https://www.ozon.ru/product/' . $sku . '/' : '', 'stock' => $stock,
-        'external_id' => mp_external_id($it['id'] ?? $it['product_id'] ?? $productIds[$offer] ?? '')];
+        'external_id' => $id !== '' ? $id : $listedId];
       if ($includePayload) {
         $out[$offer]['payload'] = $it;
         $out[$offer]['listing_payload'] = $listings[$offer] ?? [];

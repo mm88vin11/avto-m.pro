@@ -1032,6 +1032,46 @@ function avito_source_attribute(array $product, string ...$labels): ?string {
   return count($candidates) === 1 ? reset($candidates) : null;
 }
 
+/** Match API values against category options, preserving the spelling used by Avito. */
+function avito_schema_option(string $value, array $allowed): ?string {
+  if (isset($allowed[$value])) return $value;
+  $key = static fn($text) => mb_strtolower(trim(preg_replace('~\s+~u', ' ', $text) ?? ''));
+  $matches = [];
+  foreach ($allowed as $option => $_) if ($key((string)$option) === $key($value)) $matches[] = (string)$option;
+  return count($matches) === 1 ? $matches[0] : null;
+}
+
+function avito_schema_checkbox_value(array $p, array $category, array $field, array $options, $preset): array {
+  $tag = $field['tag'];
+  $label = $field['label'] ?? $tag;
+  $mapping = $category['field_map'][$tag] ?? '';
+  $manual = $mapping !== '' ? avito_attr_code($p, $mapping) : avito_attr($p, [$label]);
+  $allowed = array_fill_keys($options, true);
+  $parse = static function (array $raw) use ($allowed): array {
+    $values = [];
+    foreach ($raw as $entry) {
+      $parts = avito_schema_option($entry, $allowed) !== null ? [$entry] : preg_split('~\s*[;,]\s*~u', $entry);
+      foreach ($parts ?: [] as $part) {
+        $value = avito_schema_option($part, $allowed);
+        if ($value === null) return [];
+        $values[$value] = $value;
+      }
+    }
+    return array_values(array_intersect(array_map('strval', array_keys($allowed)), $values));
+  };
+  if ($preset || $manual !== null || $mapping !== '') return $parse(mp_fact_values($preset ?: $manual));
+
+  $keys = array_map('avito_attr_key', [$tag, $label]);
+  $sets = [];
+  foreach (avito_product_sources($p) as $facts) foreach ($facts['attributes'] ?? [] as $name => $raw) {
+    if (!in_array(avito_attr_key($name), $keys, true)) continue;
+    $values = $parse(mp_fact_values($raw));
+    if (!$values) return [];
+    $sets[json_encode($values)] = $values;
+  }
+  return count($sets) === 1 ? reset($sets) : [];
+}
+
 function avito_marking_value(array $p, string $label): ?string {
   $validate = static function ($value): ?string {
     $value = is_scalar($value) ? trim((string)$value) : '';
@@ -1069,6 +1109,7 @@ function avito_schema_apply(array $p, array $cat, array $fields, array $ad, arra
   $ad = array_intersect_key($ad, $xmlTags + $coreTags);
   $classification = avito_schema_classification_tags($fields);
   $documentTags = avito_schema_document_tags($fields);
+  $presets = $ad;
 
   // Resolve dependency chains until the payload stabilizes, then report problems once.
   $diagnostics = false;
@@ -1078,12 +1119,18 @@ function avito_schema_apply(array $p, array $cat, array $fields, array $ad, arra
     foreach ($fields as $f) {
       $tag=(string)($f['tag']??'');$label=(string)($f['label']??$tag);$rule=avito_schema_active_rule($f,$ad);
       if (!$rule) {
-        if (($documentTags[$tag] ?? '') === 'NoDocuments') {
-          $options = isset($xmlTags[$tag]) ? avito_schema_checkbox_options($f, $ad) : null;
-          $option = $confirmed && $options ? avito_document_confirmation_value($options) : null;
-          if ($option === null) unset($ad[$tag]);
-          else $ad[$tag] = [$option];
-        } elseif (avito_schema_scalar_rule($f)) unset($ad[$tag]);
+        if (isset($xmlTags[$tag]) && array_column((array)($f['children'] ?? []), 'tag') === ['Option']) {
+          $options = avito_schema_checkbox_options($f, $ad);
+          $values = [];
+          if ($options && ($documentTags[$tag] ?? '') === 'NoDocuments') {
+            $option = $confirmed ? avito_document_confirmation_value($options) : null;
+            if ($option !== null) $values = [$option];
+          } elseif ($options) {
+            $values = avito_schema_checkbox_value($p, $cat, $f, $options, $presets[$tag] ?? null);
+          }
+          if ($values) $ad[$tag] = $values;
+          else unset($ad[$tag]);
+        } elseif (avito_schema_scalar_rule($f) || ($documentTags[$tag] ?? '') === 'NoDocuments') unset($ad[$tag]);
         continue;
       }
       $key=$f['_label_key']??avito_attr_key($label);$mapping=$cat['field_map'][$tag]??'';
@@ -1127,6 +1174,7 @@ function avito_schema_apply(array $p, array $cat, array $fields, array $ad, arra
           }
           continue;
         }
+        if ($allowed && !isset($classification[$tag]) && !isset($documentTags[$tag])) $v = avito_schema_option($v, $allowed) ?? $v;
         $type=$rule['data_type']??'string';$range=$rule['values_range']??[];$n=$type==='string'?mb_strlen($v):(float)$v;
         $error=($allowed && !isset($allowed[$v])) || ($type==='integer'&&!preg_match('~^-?\d+$~D',$v)) || (in_array($type,['float','number','decimal'],true)&&!is_numeric($v)) || (isset($range['min'])&&$n<$range['min']) || (isset($range['max'])&&$n>$range['max']);
         if ($error) {
@@ -1148,18 +1196,6 @@ function avito_schema_apply(array $p, array $cat, array $fields, array $ad, arra
   }
   // A scalar field whose XML rule is inactive must not survive from the default payload.
   foreach ($fields as $field) if (avito_schema_scalar_rule($field) && !avito_schema_active_rule($field, $ad)) unset($ad[$field['tag']]);
-  foreach ($fields as $field) {
-    $tag = (string)($field['tag'] ?? '');
-    if (isset($ad[$tag]) || !isset($xmlTags[$tag]) || ($documentTags[$tag] ?? '') === 'NoDocuments') continue;
-    $options = avito_schema_checkbox_options($field, $ad);
-    if (!$options) continue;
-    $mapping = $cat['field_map'][$tag] ?? '';
-    $label = (string)($field['label'] ?? $tag);
-    $raw = $mapping !== '' ? avito_attr_code($p, $mapping) : (avito_attr($p, [$label]) ?? avito_source_attribute($p, $label));
-    if ($raw === null || $raw === '') continue;
-    $values = in_array($raw, $options, true) ? [$raw] : preg_split('~\s*[;,]\s*~u', (string)$raw);
-    if ($values && !array_diff($values, $options)) $ad[$tag] = array_values(array_unique($values));
-  }
   $problems = array_merge($problems, avito_schema_nested_problems($fields, $ad));
   return ['ad' => $ad, 'warnings' => array_values(array_unique($warnings)), 'problems' => array_values(array_unique($problems))];
 }
