@@ -21,6 +21,11 @@ function product_attention_reasons(array $product): array {
 }
 
 function product_attention_list(): array {
+  require_once __DIR__.'/list-cache.php';
+  return admin_list_cache('attention', '', 'product_attention_build');
+}
+
+function product_attention_build(): array {
   $dismissed = [];
   foreach (q_all("SELECT key, value FROM settings WHERE key GLOB 'product_attention.*'") as $row) {
     $dismissed[(int)substr($row['key'],18)] = (array)json_decode($row['value'],true);

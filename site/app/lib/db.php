@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 26;
+const DB_SCHEMA_VERSION = 27;
 
 function db() {
   static $pdo = null;
@@ -282,6 +282,27 @@ SQL);
     market TEXT NOT NULL, external_id TEXT NOT NULL, payload TEXT NOT NULL, fetched_at TEXT NOT NULL,
     PRIMARY KEY (market, external_id)
   )');
+  if ($from < 27) {
+    // A random generation survives restores and changes atomically with imports and manual edits.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS catalog_generation (id INTEGER PRIMARY KEY, token TEXT NOT NULL);
+      INSERT OR IGNORE INTO catalog_generation VALUES (1,hex(randomblob(16)));
+      CREATE INDEX IF NOT EXISTS versions_import_date ON versions(entity,entity_id,note,created_at)");
+    $tables = ['products','product_attrs','attributes','brands','categories','product_links','marketplaces',
+      'product_photos','photos','photo_fingerprints','makes','models','compat','settings',
+      'mp_product_ids','mp_product_content','mp_product_payloads','avito_items'];
+    foreach ($tables as $table) {
+      $update = 'UPDATE';
+      if ($table === 'products') {
+        // Public view counters are not inputs to either list. Popularity is sorted live by SQL.
+        $cols = array_diff(array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name'), ['views']);
+        $update .= ' OF ' . implode(',', $cols);
+      }
+      foreach (['insert'=>'INSERT','change'=>$update,'remove'=>'DELETE'] as $suffix=>$event) {
+        $pdo->exec("CREATE TRIGGER IF NOT EXISTS catalog_{$table}_{$suffix} AFTER $event ON $table
+          BEGIN UPDATE catalog_generation SET token=hex(randomblob(16)) WHERE id=1; END");
+      }
+    }
+  }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();
 }

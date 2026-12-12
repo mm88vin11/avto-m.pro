@@ -439,3 +439,30 @@ avito_check_test(!avito_dated_cars('Не подходит для: Hyundai Tucson
   !avito_dated_cars('Hyundai Tucson 2010-2012') &&
   count(avito_dated_cars('Подходят для: Volkswagen Passat B5 sedan 2000-2005'))===1,'Fitment inference is ambiguous.');
 echo "OK: XML core fields, WB document verification, vehicle fitment and exclusions\n";
+
+require_once APP_DIR.'/admin/list-cache.php';
+require_once APP_DIR.'/admin/product-attention.php';
+avito_catalog(null,true);
+$first = admin_avito_list();
+$warm = admin_avito_list();
+avito_check_test(count($first) === count($warm) && $first[$sample]['st'] === $warm[$sample]['st'], 'Warm status mismatch');
+$generation = fn() => q_val('SELECT token FROM catalog_generation WHERE id=1');
+$initial = $generation();
+q('UPDATE products SET views=views+1 WHERE id=?',[$sample]);
+avito_check_test($initial === $generation(), 'Pageviews caused cache invalidation');
+db()->beginTransaction();
+q('UPDATE products SET sku=? WHERE id=?',['QA-CHANGED',$sample]);
+avito_check_test($initial !== $generation(), 'SKU change missed');
+db()->rollBack();
+avito_check_test($initial === $generation(), 'Rolled back import invalidated list');
+q('UPDATE avito_items SET price_fixed=8123, title=? WHERE product_id=?',['QA title',$sample]);
+avito_check_test($initial !== $generation(), 'Manual price change missed');
+avito_catalog_reset();
+$updated = admin_avito_list()[$sample];
+avito_check_test((int)$updated['item']['price_fixed'] === 8123 && $updated['item']['title'] === 'QA title', 'Stale admin listing');
+$initial = $generation();
+setting_save('product_attention.'.$sample,['sku'=>1]);
+avito_check_test($initial !== $generation(), 'Dismissed issue did not invalidate list');
+$allowed = array_fill_keys(array_merge(range(1,100),['Large Brand','LARGE BRAND','Other Brand']),true);
+avito_check_test(avito_schema_option('large brand',$allowed) === null && avito_schema_option('other brand',$allowed) === 'Other Brand','Dictionary lookup changed');
+echo "OK: admin list cache, price, title, SKU, settings, rollback, view counters and dictionary lookup\n";

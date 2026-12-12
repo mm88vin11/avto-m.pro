@@ -297,7 +297,8 @@ if ($sub === 'list-edit' && a_require_post()) {
 }
 /* ================= список ================= */
 if ($sub === '') {
-  $fragment = ($_SERVER['HTTP_X_PRODUCT_ROWS'] ?? '') === '1';
+  $scrollPage = ($_SERVER['HTTP_X_PRODUCT_PAGE'] ?? '') === '1';
+  $fragment = $scrollPage || ($_SERVER['HTTP_X_PRODUCT_ROWS'] ?? '') === '1';
   $filterUpdate = ($_SERVER['HTTP_X_PRODUCT_FILTER'] ?? '') === '1';
   $indexOnly = ($_SERVER['HTTP_X_PRODUCT_INDEX'] ?? '') === '1';
   $editorBatch = ($_SERVER['HTTP_X_PRODUCT_EDITORS'] ?? '') === '1';
@@ -368,9 +369,14 @@ if ($sub === '') {
   $wbFromUrl = "CASE WHEN instr($wbUrl,'/catalog/')>0 THEN CASE WHEN instr($wbPath,'/')>0 THEN substr($wbPath,1,instr($wbPath,'/')-1) ELSE $wbPath END END";
   $wbSaved = "(SELECT external_id FROM mp_product_ids WHERE market='wb' AND product_id=p.id AND retired=0)";
   $wbId = "CASE WHEN $wbSaved IS NOT NULL AND $wbUrl<>'' AND coalesce($wbFromUrl,'')<>$wbSaved THEN NULL ELSE coalesce($wbSaved,$wbFromUrl) END";
-  $orders = "(SELECT CAST(j.value AS INTEGER) FROM settings sales, json_each(sales.value) j WHERE sales.key='wb_sales_by_listing' AND j.key=$wbId LIMIT 1)";
+  // Materialize the WB map once instead of scanning every order for every product.
+  if ($sort === 'popular') {
+    $productFrom .= " LEFT JOIN (SELECT j.key AS nm, CAST(j.value AS INTEGER) AS orders
+      FROM settings sales, json_each(sales.value) j WHERE sales.key='wb_sales_by_listing' GROUP BY j.key)
+      wb_sales ON wb_sales.nm=$wbId";
+  }
   $order = match ($sort) {
-    'popular' => "coalesce($orders,0) DESC, p.views DESC, p.sort,p.id",
+    'popular' => "coalesce(wb_sales.orders,0) DESC, p.views DESC, p.sort,p.id",
     'qty_desc' => "$qty IS NULL,$qty DESC,p.sort,p.id",
     'qty_asc' => "$qty IS NULL,$qty ASC,p.sort,p.id",
     'views' => 'p.views DESC,p.sort,p.id',
@@ -395,7 +401,7 @@ if ($sub === '') {
   $cats = names_alpha(categories_all(false)); // в фильтрах и списках — по алфавиту
   $plinks = array_column($rows,null,'id');
   product_links_load($plinks);
-  $editorProducts=$indexOnly ? [] : ($editorBatch || $fragment || $page>1 ? $rows : array_slice($rows,0,5));
+  $editorProducts=$indexOnly || $scrollPage ? [] : ($editorBatch || $fragment || $page>1 ? $rows : array_slice($rows,0,5));
   $snapshots = $editorProducts ? (setting_raw('mp_display_prices') ?: []) : [];
   $discounts = $editorProducts ? mp_discount_rules() : [];
   $defaultDiscount = mp_discount_default();

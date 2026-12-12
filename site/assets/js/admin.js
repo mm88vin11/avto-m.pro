@@ -898,7 +898,8 @@ function bindProductList(signal) {
     }
   }
   trackEditors(list.children);
-  async function load() {
+  let remaining;
+  async function load(onePage=false) {
     const link=next();
     if (!link || loading) return;
     loading=true;
@@ -906,12 +907,14 @@ function bindProductList(signal) {
     showProgress();
     try {
       const temp=document.createElement('template');
-      temp.innerHTML=await fetchMarkup(link.href,'X-Product-Index');
+      temp.innerHTML=await fetchMarkup(link.href,onePage?'X-Product-Page':'X-Product-Index');
       const index=temp.content.querySelector('[data-product-rows]');
       const state=temp.content.querySelector('[data-product-continuation]');
       if (!index || !state || Number(state.dataset.total)!==total) throw Error();
       const rows=Array.from(index.children).filter(row=>!loadedIds.has(row.dataset.id));
-      if (rows.length+loadedIds.size!==total) throw Error();
+      const more=onePage && state.querySelector('[data-product-next]');
+      if (onePage && (!rows.length || rows.length!==index.children.length)) throw Error();
+      if (more ? rows.length+loadedIds.size>=total : rows.length+loadedIds.size!==total) throw Error();
       for (let i=0;i<rows.length;i+=120) {
         const portion=rows.slice(i,i+120);
         const chunk=document.createDocumentFragment();
@@ -928,7 +931,11 @@ function bindProductList(signal) {
           await new Promise(resolve=>setTimeout(resolve,0));
         }
       }
-      link.remove();
+      if (more) {
+        link.href=more.href;
+        if (selectAll.checked) queueMicrotask(()=>load());
+        else remaining?.observe(list.lastElementChild);
+      } else link.remove();
     } catch {
       status.textContent='Список изменился или загрузка прервалась. Продолжите загрузку либо обновите страницу.';
       link.textContent='Продолжить загрузку';
@@ -940,12 +947,12 @@ function bindProductList(signal) {
     load();
   });
   if (!continuation.querySelector('[data-product-first]') && next()) {
-    if (restore) load();
+    if (/^product-row-\d+$/.test(restore)) load();
     else if ('IntersectionObserver' in window) {
-      const remaining = new IntersectionObserver(entries => {
+      remaining = new IntersectionObserver(entries => {
         if (!entries.some(entry => entry.isIntersecting)) return;
         remaining.disconnect();
-        load();
+        load(true);
       }, {rootMargin:'240px 0px'});
       remaining.observe(list.lastElementChild);
       signal.addEventListener('abort', () => remaining.disconnect(), {once:true});

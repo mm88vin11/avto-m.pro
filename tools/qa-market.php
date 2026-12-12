@@ -61,6 +61,19 @@ foreach($catalog as $row){
   $fields=product_public_specs($p);
   check(count($docs)===1 && $fields['trade-tnved'][1]==='8708990000' && $fields['trade-okpd2'][1]==='29.32.30.000','public mismatch: '.$p['sku']);
 }
+require_once APP_DIR.'/admin/list-cache.php';
+admin_avito_list();
+$listed = admin_avito_list();
+check(count($listed)===3000, 'admin list count');
+foreach ($catalog as $id=>$entry) {
+  $listRow = $listed[$id];
+  check($listRow['st']===avito_status($entry) && $listRow['price']==$entry['price'] &&
+    $listRow['ad']['Title']===$entry['ad']['Title'] && $listRow['oem_info']===$entry['oem_info'] &&
+    $listRow['ad']['TNVED']===$entry['ad']['TNVED'] && $listRow['ad']['OKPD2']===$entry['ad']['OKPD2'],
+    'cached list mismatch: '.$id);
+}
+unset($listed);
+echo "OK: 3000 cached statuses, prices, titles, OEM and classification codes match full catalogue\n";
 $wbLast=mp_product_payloads($sites['WB-1000'],'wb')['wb']['card']['data'];
 check($wbLast['extraField']['fixture']===1000,'last raw Wildberries field lost');
 $ymLast=mp_product_sources([$sites['YM-1000']])[$sites['YM-1000']]['ymarket'];

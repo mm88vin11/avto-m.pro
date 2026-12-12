@@ -363,7 +363,9 @@ function avito_title(array $p, array $item): string {
 
 /** Сравниваем подписи полей без различий в регистрах, пробелах и дефисах. */
 function avito_attr_key(string $name): string {
-  return preg_replace('~[^a-z0-9а-я]~u', '', str_replace('ё', 'е', mb_strtolower($name)));
+  static $keys = [];
+  if (count($keys) > 8192) $keys = [];
+  return $keys[$name] ??= preg_replace('~[^a-z0-9а-я]~u', '', str_replace('ё', 'е', mb_strtolower($name)));
 }
 function avito_attr(array $p, array $names) {
   static $byName = null;
@@ -968,6 +970,12 @@ function avito_schema_nested_problems(array $fields, array $ad): array {
 }
 
 function avito_schema_number_tags(array $fields): array {
+  static $previous = null, $result = [];
+  if ($fields === $previous) return $result;
+  $previous = $fields;
+  return $result = avito_schema_number_tags_build($fields);
+}
+function avito_schema_number_tags_build(array $fields): array {
   $numbers=[];$originals=[];
   foreach($fields as $f) {
     if(!avito_schema_scalar_rule($f))continue;
@@ -993,6 +1001,12 @@ function avito_schema_attr_aliases(string $tag): array {
   };
 }
 function avito_schema_classification_tags(array $fields): array {
+  static $previous = null, $result = [];
+  if ($fields === $previous) return $result;
+  $previous = $fields;
+  return $result = avito_schema_classification_tags_build($fields);
+}
+function avito_schema_classification_tags_build(array $fields): array {
   $tags = [];
   foreach ($fields as $field) {
     if (!avito_schema_scalar_rule($field)) continue;
@@ -1006,6 +1020,12 @@ function avito_schema_classification_tags(array $fields): array {
 }
 
 function avito_schema_document_tags(array $fields): array {
+  static $previous = null, $result = [];
+  if ($fields === $previous) return $result;
+  $previous = $fields;
+  return $result = avito_schema_document_tags_build($fields);
+}
+function avito_schema_document_tags_build(array $fields): array {
   $out = [];
   foreach ($fields as $field) {
     $tag = (string)($field['tag'] ?? '');
@@ -1032,13 +1052,9 @@ function avito_schema_document_tags(array $fields): array {
   return $out;
 }
 
-function avito_source_attribute(array $product, string ...$labels): ?string {
+function avito_indexed_attribute(array $index, string ...$labels): ?string {
   $candidates = [];
-  $keys = array_filter(array_map('avito_attr_key', $labels));
-  foreach (avito_product_sources($product) as $facts) foreach ($facts['attributes'] ?? [] as $name => $values) {
-    if (!in_array(avito_attr_key($name), $keys, true)) continue;
-    foreach ($values as $value) $candidates[$value] = (string)$value;
-  }
+  foreach (array_filter(array_map('avito_attr_key', $labels)) as $key) $candidates += $index[$key] ?? [];
   return count($candidates) === 1 ? reset($candidates) : null;
 }
 
@@ -1047,6 +1063,21 @@ function avito_schema_option(string $value, array $allowed): ?string {
   if (isset($allowed[$value])) return $value;
   $key = static fn($text) => mb_strtolower(trim(preg_replace('~\s+~u', ' ', $text) ?? ''));
   $needle=$key($value);
+  if (count($allowed) > 64) {
+    // Normalize each large dictionary once. Ambiguous spellings must still be rejected.
+    static $indexes = [];
+    $bucket = count($allowed).'|'.array_key_first($allowed).'|'.array_key_last($allowed);
+    if (($indexes[$bucket]['allowed'] ?? null) !== $allowed) {
+      $map = [];
+      foreach ($allowed as $option => $_) {
+        $normalized = $key((string)$option);
+        $map[$normalized] = array_key_exists($normalized, $map) ? null : (string)$option;
+      }
+      if (count($indexes) >= 12) array_shift($indexes);
+      $indexes[$bucket] = ['allowed'=>$allowed,'map'=>$map];
+    }
+    return $indexes[$bucket]['map'][$needle] ?? null;
+  }
   $matches = [];
   foreach ($allowed as $option => $_) if ($key((string)$option) === $needle) $matches[] = (string)$option;
   return count($matches) === 1 ? $matches[0] : null;
@@ -1121,6 +1152,11 @@ function avito_schema_apply(array $p, array $cat, array $fields, array $ad, arra
   $classification = avito_schema_classification_tags($fields);
   $documentTags = avito_schema_document_tags($fields);
   $presets = $ad;
+  $sourceAttributes = [];
+  foreach (avito_product_sources($p) as $facts) foreach ($facts['attributes'] ?? [] as $name => $values) {
+    $key = avito_attr_key($name);
+    foreach ($values as $value) $sourceAttributes[$key][$value] = (string)$value;
+  }
 
   // Resolve dependency chains until the payload stabilizes, then report problems once.
   $diagnostics = false;
@@ -1170,7 +1206,7 @@ function avito_schema_apply(array $p, array $cat, array $fields, array $ad, arra
       } elseif (!isset($ad[$tag])) {
         $value=$mapping!=='' ? avito_attr_code($p,$mapping) : avito_attr($p,array_merge([$label],avito_schema_attr_aliases($tag)));
         if (($value === null || $value === '') && $mapping === '') {
-          $value = avito_source_attribute($p, $label, $tag, (string)($rule['name_in_catalog'] ?? ''), ...avito_schema_attr_aliases($tag));
+          $value = avito_indexed_attribute($sourceAttributes, $label, $tag, (string)($rule['name_in_catalog'] ?? ''), ...avito_schema_attr_aliases($tag));
         }
         if (($value===null||$value==='') && isset($cat['field_fixed'][$tag])) $value=$cat['field_fixed'][$tag];
       }
@@ -1547,6 +1583,7 @@ function avito_view_context(array $s,array $leaves): string {
 }
 function avito_view_key(array $p,array $item,array $price,?array $rule,$codes,$docs): string {
   // Include all actual input fields (not just updated_at, because import and bulk edits can bypass it).
+  unset($p['views']);
   return hash('sha256',serialize([$p,$price,$rule,$codes,$docs,$item['ad_id'],$item['title'],$item['messages']??'',avito_has_previous_listing($item)]));
 }
 function avito_view_read(string $context): array {
@@ -1726,7 +1763,7 @@ function avito_oem_guard_count(array $catalog): int {
   $n = 0;
   foreach ($catalog as $row) {
     if (empty($row['item']['in_feed']) || !$row['problems']) continue;
-    if (in_array(avito_status($row)['k'], ['rejected', 'hidden', 'off'], true)) continue;
+    if (in_array($row['st']['k'] ?? avito_status($row)['k'], ['rejected', 'hidden', 'off'], true)) continue;
     $reason = $row['reason'];
     if ($reason === '' || str_contains(mb_strtolower($reason), 'не выбран раздел') || str_contains($reason, 'отдельный раздел')) $n++;
   }

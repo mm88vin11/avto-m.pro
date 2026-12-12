@@ -2,6 +2,7 @@
 /** Раздел «Авито»: объявления (цены, скидки, пробная партия, исключения, статусы), категории, настройки, история. */
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
+require_once __DIR__.'/list-cache.php';
 $sub = $a[1] ?? '';
 $s = avito_settings();
 $back = function (string $fallback = '/admin/avito') {
@@ -87,7 +88,7 @@ function av_row(array $row, array $cats, string $back): string {
       </section>
       <section class="av-inline-group" aria-label="Название объявления">
         <h3>Объявление</h3>
-        <label class="av-inline-field">Название на Авито · до 50 знаков<input name="title" maxlength="50" value="<?= h((string)$it['title']) ?>" placeholder="<?= h(avito_title($p, ['title' => null] + $it)) ?>"></label>
+        <label class="av-inline-field">Название на Авито · до 50 знаков<input name="title" maxlength="50" value="<?= h((string)$it['title']) ?>" placeholder="<?= h($row['default_title'] ?? avito_title($p, ['title' => null] + $it)) ?>"></label>
         <small class="av-inline-hint">Пустое поле — название из каталога.</small>
         <div class="av-row-links"><a class="a-btn a-btn-tone a-tone-sky a-btn-sm" href="/admin/avito/preview/<?= $id ?>">Предпросмотр</a><a class="a-btn a-btn-tone a-tone-sky a-btn-sm" href="/admin/products/<?= $id ?>">Карточка товара</a></div>
         <div class="av-save-row"><button class="a-btn a-btn-tone a-tone-mint a-btn-sm" type="submit" data-avito-save>Сохранить объявление</button><small class="av-row-msg" role="status" aria-live="polite" data-avito-msg></small></div>
@@ -366,7 +367,7 @@ if ($sub === 'codes') {
 if ($sub === 'audit') {
   @set_time_limit(120);
   @ini_set('memory_limit', '512M');
-  $catalog = avito_catalog(null, false, true);
+  $catalog = isset($_GET['download']) ? avito_catalog(null, false, true) : admin_avito_list();
   $cats = categories_all(false);
   $rules = avito_cat_rules();
   $classificationTags = $documentTags = [];
@@ -1031,7 +1032,7 @@ if ($sub === 'history') {
 if ($sub !== '') { http_response_code(404); a_head('Не найдено', '/avito'); echo '<div class="a-card"><h1>Раздел не найден</h1><p><a href="/admin/avito">К объявлениям Авито</a></p></div>'; a_foot(); return; }
 
 /* ================= объявления ================= */
-$cat = avito_catalog(null, false, true);
+$cat = admin_avito_list();
 $cats = categories_all(false);
 $f = [
   'q' => mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100),
@@ -1043,7 +1044,7 @@ $counts = ['ready' => 0, 'feed' => 0, 'active' => 0, 'review' => 0, 'wait' => 0,
 $rows = [];
 $qn = norm_code($f['q']); $ql = mb_strtolower($f['q']);
 foreach ($cat as $id => $row) {
-  $st = avito_status($row); $row['st'] = $st;
+  $st = $row['st'];
   if (!empty($row['item']['in_feed'])) $counts['feed']++;
   if (isset($counts[$st['k']]) && !in_array($st['k'],['problem','ready','schema'],true)) $counts[$st['k']]++;
   $row['ready_all'] = in_array($row['reason'], ['', 'Не выбрано для выгрузки'], true); // попадёт в файл в режиме «Весь каталог»
