@@ -92,14 +92,14 @@ function mp_wb_content($token) {
     $docs = mp_structured_documents($c);
     $facts = mp_product_facts($attrs, [], $docs);
     $documentsComplete = is_array($c['certificates'] ?? null) || is_array($c['documents'] ?? null);
-    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? '', $facts, $documentsComplete, true, ['card' => $c]];
+    yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? '', $facts, $documentsComplete, is_array($c['characteristics'] ?? null), ['card' => $c]];
   }
 }
 
 function mp_ozon_content(array $cfg, array &$errors): Generator {
   $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
   $headers = ['Client-Id: ' . $cfg['ozon_client_id'], 'Api-Key: ' . $cfg['ozon_api_key']];
-  $offers = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key'], true);
+  $offers = mp_ozon_fetch($cfg['ozon_client_id'], $cfg['ozon_api_key'], true, $errors);
   $missing = count(array_filter($offers, static fn($offer) => !array_key_exists('payload', $offer)));
   if ($missing) $errors[] = 'Ozon · сведения о ' . $missing . ' товарах отсутствовали в ответе метода /v3/product/info/list.';
   $details = mp_ozon_product_details($base, $headers, array_keys($offers), $errors);
@@ -195,7 +195,7 @@ function mp_ymarket_content(array $cfg, array &$errors): Generator {
     yield [$sku, $offer['description'] ?? '', $attrs, (array)($offer['pictures'] ?? []), $offer['name'] ?? $lead,
       $mapping['marketCategoryName'] ?? '', $link, $offer['vendor'] ?? '', mp_ymarket_offer_id($business, $sku),
       '', mp_product_facts($attrs, $codes, array_merge($docs, mp_structured_documents($offer), mp_structured_documents($card))),
-      is_array($offer['certificates'] ?? null), $complete && $row && $card && (empty($card['parameterValues']) || !empty($parameters[$category])), $payloads];
+      is_array($offer['certificates'] ?? null) && $complete && $card, $complete && $row && $card && (empty($card['parameterValues']) || !empty($parameters[$category])), $payloads];
   }
 }
 
@@ -252,8 +252,11 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
         $changes[] = 'created';
       }
       $draft=draft_get('product',$id);
-      $previousLink = $code === 'ozon' && $link !== '' ? q_val("SELECT payload FROM mp_product_payloads WHERE product_id=? AND market='ozon' AND external_id=? AND section='listing'", [$id, $externalId]) : null;
+      $previousLink = $code === 'ozon' ? q_val("SELECT payload FROM mp_product_payloads WHERE product_id=? AND market='ozon' AND external_id=? AND section='listing'", [$id, $externalId]) : null;
       $priorImported = $previousLink ? (json_decode($previousLink, true)['url'] ?? '') : '';
+      if ($priorImported !== '' && isset($payloads['listing']) && $link === '') {
+        $payloads['listing']['url'] = $priorImported;
+      }
       $previousOffer = $externalId !== '' ? q_val('SELECT offer_code FROM mp_product_ids WHERE market=? AND external_id=?', [$code, $externalId]) : null;
       if ($rename || ($previousOffer !== null && $previousOffer !== '' && $sku !== '' && $previousOffer !== $sku)) $changes[] = 'rename';
       if (mp_identity_save($id,$code,$externalId,$sku,$link,$restoreDeleted)) $changes[] = 'identity';

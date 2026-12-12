@@ -28,7 +28,9 @@
 
   /* ---------- Метрика (только после согласия) ---------- */
   var mid = body.getAttribute('data-metrika');
-  var consent = (d.cookie.match(/(?:^|; )avtom_consent=([^;]+)/) || [])[1];
+  function cookies() { try { return d.cookie; } catch (e) { return ''; } }
+  function saveCookie(value) { try { d.cookie = value; } catch (e) {} }
+  var consent = (cookies().match(/(?:^|; )avtom_consent=([^;]+)/) || [])[1];
   function metrika() {
     if (!mid || window.ym) return;
     (function (m, e, t, r, i, k, a) { m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); }; m[i].l = 1 * new Date(); k = e.createElement(t); a = e.getElementsByTagName(t)[0]; k.async = 1; k.src = r; a.parentNode.insertBefore(k, a); })(window, d, 'script', 'https://mc.yandex.ru/metrika/tag.js', 'ym');
@@ -42,7 +44,7 @@
      Смена — плавное перетекание через View Transitions (меняется только прозрачность), при «уменьшении движения» — сразу. */
   var themeMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   function themeAuto() { var h = new Date().getHours(); return (themeMq && themeMq.matches) || h >= 21 || h < 7 ? 'dark' : 'light'; }
-  function themeChoice() { var m = d.cookie.match(/(?:^|; )avtom_theme=(light|dark|auto)/); return m ? m[1] : 'auto'; }
+  function themeChoice() { var m = cookies().match(/(?:^|; )avtom_theme=(light|dark|auto)/); return m ? m[1] : 'auto'; }
   function themeApply(choice, animate) {
     var t = choice === 'auto' ? themeAuto() : choice;
     var go = function () {
@@ -55,7 +57,7 @@
     else go();
   }
   function themeSet(choice) {
-    d.cookie = 'avtom_theme=' + choice + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '');
+    saveCookie('avtom_theme=' + choice + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''));
     themeApply(choice, true);
   }
   themeApply(themeChoice(), false);
@@ -78,7 +80,7 @@
     }).join('');
   }
   window.avtomMp = mpHtml;
-  function setConsent(v) { d.cookie = 'avtom_consent=' + v + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''); consent = v; }
+  function setConsent(v) { saveCookie('avtom_consent=' + v + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '')); consent = v; }
   // плашка cookie встроена в нижнюю панель: появляется снизу, после выбора уезжает обратно под панель
   var cookieBox = $('#cookie'), cookieT;
   function cookieShow() { if (!cookieBox) return; clearTimeout(cookieT); cookieBox.classList.remove('is-out'); cookieBox.hidden = false; cookieBox.classList.add('is-in'); }
@@ -297,7 +299,19 @@
   d.addEventListener('click', function (e) { if (e.target.closest('[data-garage-clear]')) { store.set('avtom-car', null); renderGarage(); toast('Автомобиль забыт'); } });
 
   /* ---------- список запроса и сравнение ---------- */
-  var cart = store.get('avtom-cart', []), cmp = store.get('avtom-cmp', []);
+  function storedItems(key) {
+    var rows = store.get(key, []), items = [], seen = new Set();
+    if (!Array.isArray(rows)) return items;
+    rows.forEach(function (row) {
+      var value = row && typeof row === 'object' ? row.id : row;
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(+value) || +value < 1 || seen.has(+value)) return;
+      seen.add(+value);
+      var qty = Math.min(99, Math.max(1, Math.floor(Number(row.qty) || 1)));
+      items.push(key === 'avtom-cart' ? { id: +value, qty: qty } : +value);
+    });
+    return items;
+  }
+  var cart = storedItems('avtom-cart'), cmp = storedItems('avtom-cmp');
   function inCart(id) { return cart.some(function (x) { return x.id === id; }); }
   function counts(bump) {
     $$('[data-count="cart"]').forEach(function (b) { var n = cart.length; b.textContent = n; b.hidden = !n; if (bump === 'cart') { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump'); } });
@@ -309,7 +323,7 @@
   counts();
   window.avtomCounts = counts;
   window.avtomToast = toast;
-  window.addEventListener('storage', function () { cart = store.get('avtom-cart', []); cmp = store.get('avtom-cmp', []); counts(); });
+  window.addEventListener('storage', function () { cart = storedItems('avtom-cart'); cmp = storedItems('avtom-cmp'); counts(); });
   d.addEventListener('click', function (e) {
     var b = e.target.closest('[data-cart]');
     if (b) {

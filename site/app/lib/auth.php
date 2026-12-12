@@ -73,6 +73,7 @@ function admin_login_alert(array $u) {
   $ua = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200);
   $name = (string)$u['name']; $login = (string)$u['login']; $when = date('d.m.Y H:i');
   register_shutdown_function(function () use ($ua, $name, $login, $when) {
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
     try {
       $to = site('notify_emails'); if (!$to) return;

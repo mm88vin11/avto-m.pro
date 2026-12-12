@@ -403,3 +403,14 @@ $sourceProduct['_mp_sources']['ozon'] = mp_product_facts(['Axles' => 'Задня
 $choice = avito_schema_apply($sourceProduct, [], $choiceFields, [], ['original' => ''], [], [], false);
 avito_check_test(!isset($choice['ad']['Axles']) && $choice['problems'], 'Conflicting checkbox sets were silently combined.');
 echo "OK: multiple marketplace values, Avito option spelling, dependencies and conflict handling\n";
+
+$nested = mp_structured_documents(['certification' => ['documents' => ['items' => [[
+  'document_type' => 'declaration', 'document_number' => $generic['number'], 'valid_until' => '2001-01-01',
+]]]]]);
+$merged = mp_product_facts(['Номер декларации' => $generic['number']], [], $nested);
+avito_check_test(($merged['documents'][0]['expires'] ?? '') === '2001-01-01' &&
+  !avito_documents(['_mp_sources'=>['wb'=>$merged]]), 'A plain duplicate restored an expired document.');
+mp_save_product_payloads($good, 'ozon', '1234', ['certificates_partial'=>[['id'=>123]]]);
+mp_save_product_payloads($good, 'ozon', '1234', ['certificates'=>[]]);
+avito_check_test(!isset(mp_product_payloads($good, 'ozon')['ozon']['certificates_partial']), 'Old partial response remained after full import.');
+echo "OK: document expiry retained and superseded partial response cleared\n";

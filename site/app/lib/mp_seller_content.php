@@ -28,44 +28,59 @@ function mp_ozon_attributes(array $card, array $names): array {
 }
 
 function mp_ozon_certificates(string $base, array $headers, array &$payloads = [], array &$byProduct = []): array {
+  $failures = [];
   for ($page = 1; $page <= 100; $page++) {
     $result = mp_http('POST', $base . '/v1/product/certificate/list', $headers, ['page' => $page, 'page_size' => 1000])['result'] ?? [];
     if (!is_array($result['certificates'] ?? null)) throw new RuntimeException('Ozon не вернул список документов.');
     foreach ($result['certificates'] as $certificate) {
       $id = mp_external_id($certificate['certificate_id'] ?? '');
-      if ($id === '') continue;
-      $kind = match (strtolower((string)($certificate['type_code'] ?? ''))) {
-        'certificate_of_conformity' => 'Certificate',
-        'declaration' => 'Declaration',
-        default => '',
-      };
-      $record = mp_document_record((string)($certificate['certificate_number'] ?? ''), $kind, '', strtolower(trim((string)($certificate['status_code'] ?? ''))), (string)($certificate['expire_date'] ?? ''));
-      // Other document types are kept for review, even if a number looks like a declaration.
-      if ($record && !$kind) $record['kind'] = '';
-      $last = '';
-      for ($batch = 0; $batch < 100; $batch++) {
-        $body = ['certificate_id' => (int)$id, 'limit' => 1000];
-        if ($last !== '') $body['last_id'] = (int)$last;
-        $links = mp_http('POST', $base . '/v1/product/certificate/products/list', $headers, $body)['result']['items'] ?? null;
-        if (!is_array($links)) throw new RuntimeException('Ozon не вернул товарные привязки документов.');
-        foreach ($links as $link) {
-          $productId = mp_external_id($link['product_id'] ?? '');
-          if (!$productId) continue;
-          $payloads[$productId][] = ['certificate' => $certificate, 'binding' => $link];
-          if (!$record) continue;
-          $doc = $record;
-          $status = strtolower(trim((string)($link['product_status_code'] ?? '')));
-          if ($status !== 'approved') $doc['status'] = 'link:' . ($status ?: 'unknown');
-          $byProduct[$productId][] = $doc;
+      try {
+        if ($id === '') throw new RuntimeException('Документ Ozon без ID. Привязки неполные.');
+        $kind = match (strtolower((string)($certificate['type_code'] ?? ''))) {
+          'certificate_of_conformity' => 'Certificate',
+          'declaration' => 'Declaration',
+          default => '',
+        };
+        $record = mp_document_record((string)($certificate['certificate_number'] ?? ''), $kind, '', strtolower(trim((string)($certificate['status_code'] ?? ''))), (string)($certificate['expire_date'] ?? ''));
+        // Other document types are kept for review, even if a number looks like a declaration.
+        if ($record && !$kind) $record['kind'] = '';
+        $last = '';
+        $seenProducts = [];
+        $expected = (int)($certificate['products_count'] ?? 0);
+        for ($batch = 0; $batch < 100; $batch++) {
+          $body = ['certificate_id' => (int)$id, 'limit' => 1000];
+          if ($last !== '') $body['last_id'] = (int)$last;
+          $resultLinks = mp_http('POST', $base . '/v1/product/certificate/products/list', $headers, $body)['result'] ?? [];
+          $links = $resultLinks['items'] ?? null;
+          $expected = max($expected, (int)($resultLinks['count'] ?? 0));
+          if (!is_array($links)) throw new RuntimeException('Ozon не вернул товарные привязки документов.');
+          foreach ($links as $link) {
+            $productId = mp_external_id($link['product_id'] ?? '');
+            if (!$productId) throw new RuntimeException('В привязке нет ID товара.');
+            $seenProducts[$productId] = true;
+            $payloads[$productId][] = ['certificate' => $certificate, 'binding' => $link];
+            if (!$record) continue;
+            $doc = $record;
+            $status = strtolower(trim((string)($link['product_status_code'] ?? '')));
+            if ($status !== 'approved') $doc['status'] = 'link:' . ($status ?: 'unknown');
+            $byProduct[$productId][] = $doc;
+          }
+          if (count($links) < 1000 && count($seenProducts) >= $expected) break;
+          if (!$links) throw new RuntimeException('Документ Ozon №' . $id . ': получено привязок ' . count($seenProducts) . ' из ' . $expected . '.');
+          $next = mp_external_id(end($links)['product_id'] ?? '');
+          if ($next === '' || $next === $last || $batch === 99) throw new RuntimeException('Не удалось дочитать товары документа Ozon.');
+          $last = $next;
         }
-        if (count($links) < 1000) break;
-        $next = mp_external_id(end($links)['product_id'] ?? '');
-        if ($next === '' || $next === $last || $batch === 99) throw new RuntimeException('Не удалось дочитать товары документа Ozon.');
-        $last = $next;
+      } catch (RuntimeException $error) {
+        if ($error->getCode() === 429 || count($failures) >= 5) throw $error;
+        $failures[] = ($id !== '' ? 'ID ' . $id . ' · ' : '') . $error->getMessage();
       }
     }
     $pages = (int)($result['page_count'] ?? 0);
-    if ($pages ? $page >= $pages : count($result['certificates']) < 1000) return $byProduct;
+    if ($pages ? $page >= $pages : count($result['certificates']) < 1000) {
+      if ($failures) throw new RuntimeException(implode('; ', $failures));
+      return $byProduct;
+    }
   }
   throw new RuntimeException('Не удалось дочитать список документов Ozon.');
 }

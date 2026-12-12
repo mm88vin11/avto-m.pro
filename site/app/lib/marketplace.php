@@ -34,7 +34,7 @@ function mp_http($method, $url, array $headers, $body = null, $timeout = 40) {
     if ($raw === false) throw new RuntimeException('нет связи');
     $code = preg_match('~\s(\d{3})\s~', $http_response_header[0] ?? '', $m) ? (int)$m[1] : 0;
   }
-  $j = json_decode((string)$raw, true);
+  $j = json_decode((string)$raw, true, 512, JSON_BIGINT_AS_STRING);
   if ($code === 401 || $code === 403) throw new RuntimeException('ключ не подошёл или у него нет нужных прав (ответ ' . $code . ')');
   if ($code === 429) throw new RuntimeException('слишком много запросов — маркетплейс просит подождать',429);
   if ($code >= 400 || !is_array($j)) throw new RuntimeException('ответ ' . $code . ': ' . mb_substr(trim(strip_tags((string)($j['message'] ?? $raw))), 0, 200));
@@ -70,10 +70,10 @@ function mp_ozon_offers($base, $h, ?array &$productIds = null, ?array &$payloads
 }
 
 /** Ozon: все товары продавца → [артикул => ['url', 'stock']] */
-function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
+function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false, ?array &$errors = null) {
   static $cache=[];
   $cacheKey=hash('sha256',$clientId.':'.$apiKey.':'.(int)$includePayload);
-  if (isset($cache[$cacheKey])) return $cache[$cacheKey];
+  if (!$includePayload && isset($cache[$cacheKey])) return $cache[$cacheKey];
   $base = rtrim(cfg('ozon_api') ?: 'https://api-seller.ozon.ru', '/');
   $h = ['Client-Id: ' . $clientId, 'Api-Key: ' . $apiKey];
   $productIds = [];
@@ -81,9 +81,15 @@ function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
   $offers = mp_ozon_offers($base, $h, $productIds, $listings);
   $out = [];
   foreach (array_chunk(array_values(array_unique($offers)), 1000) as $chunk) {
-    $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
-    $items = $r['items'] ?? $r['result']['items'] ?? null;
-    if (!is_array($items)) throw new RuntimeException('Ozon не вернул сведения о товарах.');
+    try {
+      $r = mp_http('POST', $base . '/v3/product/info/list', $h, ['offer_id' => $chunk]);
+      $items = $r['items'] ?? $r['result']['items'] ?? null;
+      if (!is_array($items)) throw new RuntimeException('Ozon не вернул сведения о товарах.');
+    } catch (RuntimeException $error) {
+      if (!$includePayload || $errors === null) throw $error;
+      $errors[] = 'Ozon · сведения о партии из ' . count($chunk) . ' товаров: ' . $error->getMessage();
+      continue; // The catalogue IDs still allow independent attributes and certificate requests.
+    }
     $requested = array_fill_keys($chunk, true);
     foreach ($items as $it) {
       $offer = (string)($it['offer_id'] ?? '');
@@ -108,6 +114,7 @@ function mp_ozon_fetch($clientId, $apiKey, bool $includePayload = false) {
   if ($includePayload) foreach ($offers as $offer) {
     $out[$offer] ??= ['url' => '', 'stock' => null, 'external_id' => $productIds[$offer] ?? '', 'listing_payload' => $listings[$offer] ?? []];
   }
+  if ($includePayload) return $out;
   return $cache[$cacheKey]=$out;
 }
 
@@ -129,7 +136,8 @@ function mp_wb_cards($content, $h) {
     if (!is_array($cards)) throw new RuntimeException('Wildberries не вернул список карточек.');
     yield from $cards;
     $cur=$r['cursor'] ?? [];
-    if (count($cards)<100 || empty($cur['nmID'])) return;
+    if (count($cards)<100) return;
+    if (empty($cur['nmID']) || empty($cur['updatedAt'])) throw new RuntimeException('Wildberries не вернул курсор после полной страницы. Импорт неполный.');
     $next=['limit'=>100,'updatedAt'=>$cur['updatedAt'] ?? null,'nmID'=>$cur['nmID']];
     if ($cursor===$next) throw new RuntimeException('Wildberries повторил курсор страницы.');
     $cursor=$next;

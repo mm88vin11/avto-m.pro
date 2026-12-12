@@ -105,7 +105,7 @@ function mp_merge_named_values(array $attributes, array $new): array {
 
 function mp_structured_product_attributes(array $card): array {
   $out = [];
-  foreach ([$card, $card['classification'] ?? [], $card['compliance'] ?? [], $card['codes'] ?? []] as $section) {
+  foreach ([$card, $card['classification'] ?? [], $card['compliance'] ?? [], $card['certification'] ?? [], $card['codes'] ?? [], $card['commodityCodes'] ?? []] as $section) {
     if (!is_array($section)) continue;
     foreach ($section as $key => $value) {
       if (is_array($value) && isset($value['type'], $value['code'])) {
@@ -130,17 +130,17 @@ function mp_structured_documents(array $card): array {
     $items = is_array($value) && array_is_list($value) ? $value : [$value];
     foreach ($items as $item) {
       $row = is_array($item) ? $item : ['number' => $item];
-      $kind = match (avito_attr_key((string)($row['type'] ?? $row['type_code'] ?? $row['documentType'] ?? ''))) {
+      $kind = match (avito_attr_key((string)($row['type'] ?? $row['type_code'] ?? $row['documentType'] ?? $row['document_type'] ?? ''))) {
         'certificate', 'certificateofconformity', 'сертификат', 'сертификатсоответствия' => 'Certificate',
         'declaration', 'declarationofconformity', 'декларация', 'декларацияосоответствии' => 'Declaration',
         '' => $type,
         default => '',
       };
       $record = mp_document_record(
-        mp_fact_text($row['number'] ?? $row['certificate_number'] ?? $row['certificateNumber'] ?? $row['declarationNumber'] ?? ''),
-        $kind, mp_fact_text($row['url'] ?? $row['registryUrl'] ?? ''),
+        mp_fact_text($row['number'] ?? $row['certificate_number'] ?? $row['certificateNumber'] ?? $row['declarationNumber'] ?? $row['declaration_number'] ?? $row['documentNumber'] ?? $row['document_number'] ?? ''),
+        $kind, mp_fact_text($row['url'] ?? $row['registryUrl'] ?? $row['link_to_registry'] ?? ''),
         mp_fact_text($row['status'] ?? $row['status_code'] ?? $row['statusCode'] ?? ''),
-        mp_fact_text($row['expire_date'] ?? $row['expireDate'] ?? $row['validUntil'] ?? '')
+        mp_fact_text($row['expire_date'] ?? $row['expireDate'] ?? $row['validUntil'] ?? $row['expired_date'] ?? $row['valid_until'] ?? '')
       );
       if ($record) $documents[] = $record;
     }
@@ -182,6 +182,9 @@ function mp_save_product_payloads(int $id, string $market, string $externalId, a
     q('INSERT INTO mp_product_payloads (product_id,market,external_id,section,payload,fetched_at) VALUES (?,?,?,?,?,?)
       ON CONFLICT(product_id,market,section) DO UPDATE SET external_id=excluded.external_id,payload=excluded.payload,fetched_at=excluded.fetched_at',
       [$id, $market, $externalId, $section, $json, now()]);
+    if ($section === 'certificates') {
+      q("DELETE FROM mp_product_payloads WHERE product_id=? AND market=? AND external_id=? AND section='certificates_partial'", [$id, $market, $externalId]);
+    }
   }
 }
 
@@ -222,6 +225,10 @@ function mp_merge_documents(array $older, array $newer): array {
     $prior = $docs[$id] ?? [];
     // A card label cannot override the status read from the document API.
     if (!empty($prior['status']) && in_array($doc['status'] ?? '', ['', 'listed'], true)) continue;
+    // A bare duplicate in the description must not strip a known expiry or registry URL.
+    foreach (['expires', 'url'] as $field) {
+      if (empty($doc[$field]) && !empty($prior[$field])) $doc[$field] = $prior[$field];
+    }
     $docs[$id] = $doc;
   }
   return array_values($docs);

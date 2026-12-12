@@ -55,6 +55,10 @@ if (!admin_user()) {
   if ($isPost && $route === '/login' && csrf_ok()) {
     $err = admin_login((string)($_POST['login'] ?? ''), (string)($_POST['password'] ?? ''));
     if (!$err) { $to = (string)($_SESSION['after_login'] ?? '/admin'); unset($_SESSION['after_login']); redirect(strpos($to, '/admin') === 0 ? $to : '/admin'); }
+  } elseif ($isPost && $route === '/login') {
+    $err = empty($_COOKIE[session_name()])
+      ? 'Браузер не передал cookie входа. Разрешите cookie для этого сайта и обновите страницу.'
+      : 'Сессия входа истекла. Введите пароль ещё раз.';
   } elseif ($route !== '/login') { $_SESSION['after_login'] = $_SERVER['REQUEST_URI']; redirect('/admin/login'); }
   a_head('Вход');
   ?>
