@@ -55,6 +55,8 @@ function admin_avito_list(): array {
       $row['default_title'] = trim((string)$row['item']['title']) === ''
         ? $row['ad']['Title'] : avito_title($p, ['title'=>null] + $row['item']);
       $row['item'] = array_intersect_key($row['item'], $itemKeys);
+      $context = $row['document_context'];
+      $row['doc_state'] = $context === '' ? '' : (avito_documents_confirmed($id,$context) ? 'ok' : substr($context,0,24));
       unset($row['document_context'], $row['document_tags']);
       $rows[$id] = $row;
     }

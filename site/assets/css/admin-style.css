@@ -1383,3 +1383,44 @@ ul.tg-how { padding-left: 20px; }
 
 [data-avito-audit-results] { overflow-anchor: none; }
 [data-avito-audit-results][aria-busy] { cursor: progress; }
+
+/* Авито · выбор товаров и ход загрузки */
+.av-progress[hidden],#av-bulk [hidden]{display:none!important}
+.av-progress{position:fixed;inset:12px 12px auto;margin:auto;z-index:9999;width:min(500px,calc(100% - 24px));pointer-events:none;background:color-mix(in srgb,var(--card) 87%,transparent);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 36px #10294b24;padding:14px 18px;color:var(--ink)}
+.av-progress div{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}
+.av-progress span{color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.av-progress progress{display:block;width:100%;height:7px;margin:10px 0 0;accent-color:#2879ed}
+#av-bulk{align-items:center;gap:12px}
+#av-bulk .av-bulk-sel{align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
+#av-bulk .av-bulk-sel span{font-weight:700;font-variant-numeric:tabular-nums}
+#av-bulk .av-chk,.av-row .av-sel{cursor:pointer}
+#av-bulk input[type=checkbox],.av-row .av-sel input{width:20px;height:20px;flex:none;accent-color:#216edb}
+.av-selection{display:grid;gap:3px;min-width:0}
+.av-selection span,.av-catalog-send{font-size:13px;color:var(--muted)}
+.av-selection output{font-variant-numeric:tabular-nums;color:var(--ink)}
+.av-catalog-send{width:100%}
+.av-catalog-send summary,[data-doc-review] summary{cursor:pointer;width:fit-content}
+[data-doc-skus]{max-height:120px;overflow:auto;overflow-wrap:anywhere;padding:10px 0;font-size:13px}
+.av-row.is-selected{box-shadow:inset 0 0 0 2px #4086df;background:color-mix(in srgb,var(--card) 94%,#4086df)}
+#av-bulk .av-bulk-docs p{flex:none}
+@media(max-width:670px){
+  #av-bulk .av-bulk-sel{display:grid;grid-template-columns:1fr auto;gap:6px}
+  #av-bulk [data-clear-selection]{grid-column:2;grid-row:1}
+  #av-bulk .av-bulk-sel label:nth-child(2){grid-column:1/-1}
+  #av-bulk .av-bulk-actions{width:100%;display:grid;grid-template-columns:auto 1fr}
+  #av-bulk .av-bulk-actions button{font-size:13px;padding-inline:9px}
+  .av-selection span{font-size:12px}
+}
+@media(min-width:850px){
+  #av-bulk{grid-template-columns:minmax(0,1fr) auto}
+  #av-bulk .av-bulk-sel,#av-bulk .av-catalog-send{grid-column:1/-1}
+  #av-bulk [data-clear-selection]{margin-left:auto}
+}
+#av-bulk .av-bulk-docs{grid-row:1}
+#av-bulk .av-bulk-docs summary{font-weight:600}
+#av-bulk .av-dialog-head h2{font-size:clamp(17px,3vw,21px)}
+.av-selection-dock:not([hidden]){display:flex;position:fixed;z-index:75;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--card);color:var(--ink);align-items:center;justify-content:center;gap:10px;padding:8px 12px;border:1px solid var(--line);box-shadow:0 5px 28px #12284930;border-radius:16px;width:max-content;max-width:calc(100% - 16px);font-size:14px}
+@media(max-width:500px){
+  .av-selection-dock:not([hidden]){padding:6px 9px;gap:6px;font-size:12px}
+  .av-selection-dock .a-btn{font-size:12px;padding-inline:9px}
+}

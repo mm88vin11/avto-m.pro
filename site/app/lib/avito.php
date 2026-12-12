@@ -749,14 +749,29 @@ function avito_documents_confirmed(int $id, string $context): bool {
   return $context !== '' && !empty($record['confirmed']) && ($record['context'] ?? '') === $context;
 }
 
-function avito_save_documents_confirmation(array $ids, int $owner, bool $confirmed, ?string $expectedContext = null): int {
-  $rows = avito_catalog($ids, true);
+function avito_save_documents_confirmation(array $ids, int $owner, bool $confirmed, string|array|null $expectedContext = null): int {
+  // Recheck the actual document inputs without rendering titles, photos and XML for the batch.
+  avito_catalog_reset();
+  @ini_set('memory_limit','512M');
+  $rows = products_all(true, true, $ids, false);
   if (!$ids || count($rows) !== count($ids)) throw new DomainException('Часть выбранных товаров не найдена. Обновите список.');
+  $rules = avito_cat_rules();
+  $leaves = avito_leaves();
+  $sources = mp_product_sources($ids);
+  $progress = $GLOBALS['avito_progress'] ?? null;
   $changes = [];
-  foreach ($rows as $id => $row) {
-    $context = $row['document_context'];
-    if ($confirmed && $context === '') throw new DomainException('В схеме Авито для товара «' . $row['p']['sku'] . '» отсутствует поле подтверждения. Проверьте раздел и схему.');
-    if ($confirmed && $expectedContext !== null && !hash_equals($context, $expectedContext)) {
+  foreach ($rows as $id => $p) {
+    if ($progress && count($changes)%16===0) $progress('Проверяем документы', count($changes), count($rows));
+    $p['_mp_sources'] = $sources[$id] ?? [];
+    $cat = $rules[(int)$p['category_id']] ?? [];
+    $leaf = $leaves[$cat['leaf'] ?? ''] ?? null;
+    $fields = $leaf ? avito_schema_fields((string)$leaf['slug']) : [];
+    $codes = avito_codes($p);
+    $context = $fields ? avito_documents_context($p,$cat,$fields,avito_documents($p),[$codes['values'],$codes['conflicts']]) : '';
+    if ($confirmed && $context === '') throw new DomainException('Схема Авито для товара «' . $p['sku'] . '» не содержит поля подтверждения. Проверьте раздел и схему.');
+    $batch = is_array($expectedContext);
+    $expected = $batch ? ($expectedContext[$id] ?? null) : $expectedContext;
+    if ($confirmed && $expectedContext !== null && (!is_string($expected) || !hash_equals($batch ? substr($context,0,24) : $context, $expected))) {
       throw new DomainException('Данные товара изменились. Сверьте коды и документы и подтвердите ещё раз.');
     }
     $changes[$id] = $confirmed ? ['confirmed' => true, 'context' => $context, 'owner' => $owner, 'at' => now()] : null;
@@ -1640,6 +1655,8 @@ function avito_catalog(?array $only = null, bool $refresh = false, bool $viewCac
   if ($only !== null && isset($GLOBALS['avito_memo']['catalog'])) return array_intersect_key($GLOBALS['avito_memo']['catalog'], array_flip($only));
   $s = avito_settings();
   @ini_set('memory_limit', '512M');
+  $progress = $GLOBALS['avito_progress'] ?? null;
+  if ($progress) $progress('Читаем карточки и цены');
   $products = products_all(true, $refresh, $only);
   if (!$products) return [];
   @ini_set('memory_limit', '512M'); // 3000+ карточек с характеристиками и фото
@@ -1657,7 +1674,10 @@ function avito_catalog(?array $only = null, bool $refresh = false, bool $viewCac
   $out = [];
   $sources = mp_product_sources(array_keys($products));
   $fingerprints=function_exists('gallery_fingerprints_for_products')?gallery_fingerprints_for_products($products):null;
+  $processed=0;
   foreach ($products as $id => $p) {
+    if ($progress && $processed%16===0) $progress('Проверяем карточки', $processed, count($products));
+    $processed++;
     $p['_mp_sources'] = $sources[$id] ?? [];
     if($fingerprints!==null) $p['_avito_gallery']=product_gallery_unique($p['photos'],$fingerprints);
     $p['published'] = isset($published[$id]) ? 1 : 0; // скрытая категория = скрытый товар
@@ -1676,6 +1696,7 @@ function avito_catalog(?array $only = null, bool $refresh = false, bool $viewCac
     $out[$id] = ['p' => $p, 'item' => $item, 'price' => $price, 'reason' => $reason, 'base_reason'=>$baseReason, 'ad' => $built['ad'], 'problems' => $built['problems'], 'warnings' => $built['warnings'],
       'oem_info' => $built['oem_info'], 'schema_missing' => $built['schema_missing'], 'document_context' => $built['document_context'], 'document_tags' => $built['document_tags'], 'in_feed' => $reason === '' && !$built['problems']];
   }
+  if ($progress) $progress('Карточки проверены', $processed, count($products));
   if ($cacheEnabled && ($miss || count($old)!==count($next))) avito_view_write($context,$next);
   if ($only === null) avito_check_duplicates($out);
   if ($only !== null) return $out;
@@ -1944,7 +1965,11 @@ function avito_feed_build(): array {
     $upd = db()->prepare('UPDATE avito_items SET in_feed=1, feed_hash=?, feed_price=?, feed_at=CASE WHEN feed_hash IS ? THEN feed_at ELSE ? END, removed_at=NULL WHERE product_id=?');
     $off = db()->prepare('UPDATE avito_items SET in_feed=0, removed_at=? WHERE product_id=? AND in_feed=1');
     db()->beginTransaction();
+    $progress=$GLOBALS['avito_progress'] ?? null;
+    $processed=0;
     foreach ($cat as $id => $row) {
+      if ($progress && $processed%16===0) $progress('Формируем XML', $processed, count($cat));
+      $processed++;
       if ($row['in_feed']) {
         avito_xml_ad($w, $row['ad']);
         $confirmation = array_intersect_key($row['ad'], array_fill_keys($row['document_tags'], true));

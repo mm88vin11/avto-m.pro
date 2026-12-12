@@ -55,7 +55,7 @@ function av_row(array $row, array $cats, string $back): string {
     <div class="av-main">
       <a class="av-name" href="/admin/avito/preview/<?= $id ?>" title="<?= h($p['name']) ?>"><?= h($title) ?></a>
       <p class="av-meta"><span class="av-sku"><?= h($p['sku']) ?></span><span><?= h($cats[$p['category_id']]['name'] ?? 'Без категории') ?></span><?php if (!empty($row['oem_info']['original'])): ?><span>OEM: <?= h($row['oem_info']['original']) ?></span><?php endif; ?></p>
-      <p class="av-tags" data-avito-tags><?php if (!empty($it['in_feed'])): ?><span class="av-tag">В последнем XML</span><?php endif; ?><?php if ((int)$it['excluded']): ?><span class="av-tag av-tag-off">Не выгружать</span><?php endif; ?><?php if ($it['discount'] !== null): ?><span class="av-tag av-tag-own">Своя скидка</span><?php endif; ?><?php if ($it['price_fixed']): ?><span class="av-tag av-tag-own">Своя цена</span><?php endif; ?></p>
+      <p class="av-tags" data-avito-tags><?php if (($row['doc_state'] ?? '') === 'ok'): ?><span class="av-tag">Подтверждение сохранено</span><?php endif; ?><?php if (!empty($it['in_feed'])): ?><span class="av-tag">В последнем XML</span><?php endif; ?><?php if ((int)$it['excluded']): ?><span class="av-tag av-tag-off">Не выгружать</span><?php endif; ?><?php if ($it['discount'] !== null): ?><span class="av-tag av-tag-own">Своя скидка</span><?php endif; ?><?php if ($it['price_fixed']): ?><span class="av-tag av-tag-own">Своя цена</span><?php endif; ?></p>
     </div>
     <div class="av-st" data-avito-st>
       <p class="av-st-top"><span class="a-pill a-pill-<?= h($st['pill']) ?>"><?= h($st['label']) ?></span><?php if ($it['avito_url']): ?> <a href="<?= h($it['avito_url']) ?>" target="_blank" rel="noopener">На Авито <?= a_icon('external') ?></a><?php endif; ?></p>
@@ -102,9 +102,15 @@ function av_row(array $row, array $cats, string $back): string {
 /* ================= действия ================= */
 if ($sub === 'act') {
   if (!a_require_post()) redirect('/admin/avito');
-  $act = !empty($_POST['publish_selected']) ? 'publish' : (string)($_POST['act'] ?? '');
+  $act = (!empty($_POST['publish_selected']) || !empty($_POST['publish_catalog'])) ? 'publish' : (string)($_POST['act'] ?? '');
   $msg = ''; $kind = 'ok';
   try {
+    if (in_array($act, ['bulk','publish'],true) && isset($_POST['selection'])) {
+      $raw = (string)$_POST['selection'];
+      if ($raw !== '' && !preg_match('~^[1-9][0-9]*(?:,[1-9][0-9]*)*+$~D',$raw)) throw new DomainException('Некорректный список товаров.');
+      if ($raw !== '' || !isset($_POST['ids'])) $_POST['ids'] = $raw === '' ? [] : explode(',', $raw);
+      $_POST['scope'] = !empty($_POST['publish_catalog']) ? 'all' : 'selected';
+    }
     switch ($act) {
       case 'row': {
         $id = (int)($_POST['id'] ?? 0);
@@ -120,8 +126,8 @@ if ($sub === 'act') {
         $msg = 'Сохранено.';
         avito_touch();
         if ($ajax) {
-          $cat = avito_catalog(null, false, true);
-          json_out(['ok' => true, 'msg' => $msg, 'html' => av_row($cat[$id], categories_all(false), (string)preg_replace('~#.*$~', '', $back()))]);
+          $cat = admin_avito_list();
+          json_out(['ok' => true, 'msg' => $msg, 'ready' => !$cat[$id]['problems'] && $cat[$id]['base_reason']==='', 'html' => av_row($cat[$id], categories_all(false), (string)preg_replace('~#.*$~', '', $back()))]);
         }
         break;
       }
@@ -135,8 +141,13 @@ if ($sub === 'act') {
           if (!is_owner() || ($_POST['scope'] ?? '') !== 'selected' || ($_POST['document_attestation'] ?? '') !== '1') {
             throw new DomainException('Владелец должен отметить конкретные товары и подтвердить, что остальные документы не требуются.');
           }
-          $n = avito_save_documents_confirmation($ids, (int)admin_user()['id'], true);
-          $msg = 'Подтверждение сохранено для товаров: ' . $n . '.';
+          $expected = json_decode((string)($_POST['doc_snapshot'] ?? ''),true);
+          if (!is_array($expected) || !$expected || array_diff(array_keys($expected), $ids)) {
+            throw new DomainException('Обновите список и выберите товары для подтверждения.');
+          }
+          $n = avito_save_documents_confirmation(array_keys($expected), (int)admin_user()['id'], true, $expected);
+          $_SESSION['av_restore'] = implode(',', $ids);
+          $msg = 'Подтверждение сохранено для '.$n.' из '.count($ids).' выбранных. Чтобы обновить объявления сейчас, отправьте их на Авито.';
           break;
         }
         if (!$ids) throw new DomainException('Отметьте товары галочками или выберите «Все по фильтру».');
@@ -167,9 +178,10 @@ if ($sub === 'act') {
           if (!$ids) throw new DomainException('Отметьте товары или выберите все по фильтру.');
           // Отправить всё сейчас ≠ автоматически добавлять будущие товары.
           $plan=avito_select_publish($ids,false);
-          $msg='Готовых выбрано: '.count($plan['add']).'. Не готовы: '.count($plan['skip']).'. ';
+          $msg='Выбрано '.count($ids).'. Готовы к выгрузке '.count($plan['add']).'. Пропущено '.count($plan['skip']).'. ';
         }
         avito_catalog_reset(); $f=avito_feed_build();
+        ($GLOBALS['avito_progress'])('Запрашиваем загрузку у Авито');
         $result=avito_send_notice($f); setting_save('avito_send_result',$result+['at'=>now(),'count'=>$f['count']]);
         $msg.='В файле: '.$f['count'].'. '.$result['message']; $kind=$result['state']==='accepted'?'ok':'warn';
         break;
@@ -1032,7 +1044,15 @@ if ($sub === 'history') {
 if ($sub !== '') { http_response_code(404); a_head('Не найдено', '/avito'); echo '<div class="a-card"><h1>Раздел не найден</h1><p><a href="/admin/avito">К объявлениям Авито</a></p></div>'; a_foot(); return; }
 
 /* ================= объявления ================= */
+a_head('Авито', '/avito');
+if (empty($_SERVER['HTTP_X_AVITO_FILTER'])) {
+  header('X-Accel-Buffering: no');
+  echo '<script src="'.asset('js/avito-progress.js').'" data-initial></script>';
+  if (ob_get_level()) ob_flush();
+  flush();
+}
 $cat = admin_avito_list();
+($GLOBALS['avito_progress'])('Загружено карточек', count($cat), count($cat));
 $cats = categories_all(false);
 $f = [
   'q' => mb_substr(trim((string)($_GET['q'] ?? '')), 0, 100),
@@ -1094,7 +1114,6 @@ $steps = av_steps($s);
 $stepsDone = count(array_filter($steps, fn($x) => $x[1]));
 $check = avito_check_snapshot();
 $waitTitle = $wait ? 'Авито разрешает загрузку раз в час. Можно через ' . ceil($wait / 60) . ' мин.' : '';
-a_head('Авито', '/avito');
 ?>
 <div class="a-page-head"><div><h1>Авито</h1><p class="a-muted">Публикация товаров и статусы объявлений</p></div><div class="a-head-btns">
 <form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="sync"><input type="hidden" name="back" value="<?= h($selfHref) ?>"><button class="a-btn a-btn-soft" type="submit"<?= avito_configured()?'':' disabled' ?>>Обновить статусы</button></form></div></div>
@@ -1110,7 +1129,7 @@ a_head('Авито', '/avito');
 <div class="av-btns">
 <?php if(is_owner()&&($s['mode']!=='all'||!$s['enabled']||!$source||$source['state']!=='verified'||empty($source['enabled']))):?><form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="auto_enable"><button class="a-btn a-btn-primary" data-confirm="Включить или подтвердить автоматическую публикацию всех готовых товаров, включая будущие? Это может изменить расписание всего профиля Авито. Размещение может быть платным."><?= $s['mode']==='all'&&$s['enabled'] ? 'Подтвердить расписание Авито' : 'Включить автопубликацию' ?></button></form><?php else:?><a class="a-btn a-btn-soft" href="/admin/avito/settings#av-upload">Настроить автопубликацию</a><?php endif;?>
 <?php if($send&&in_array($send['state'],['failed','waiting'],true)&&avito_configured()&&!$wait):?><form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="upload"><input type="hidden" name="back" value="<?= h($selfHref) ?>"><button class="a-btn a-btn-soft" data-confirm="Повторить обработку всего файла и других источников профиля? Авито может списать плату за размещение.">Повторить после ошибки</button></form><?php endif;?>
-</div><p class="a-muted">Выберите товары ниже и нажмите «Отправить на Авито». Статус публикации появится после обработки на площадке.</p></section>
+</div><p class="a-muted">Для опубликованных товаров выберите «Обновить на Авито». Сайт сохранит ID объявлений. Статус публикации появится после обработки на площадке.</p></section>
 <?php if(!empty($sync['live_error'])):?><div class="a-flash a-flash-warn">Текущие статусы Core API недоступны: <?= h($sync['live_error']) ?>. Данные отчётов могут отставать от кабинета.</div><?php endif;?>
 
 <?php if ($check && empty($check['token']) && $check['error']): ?><div class="a-flash a-flash-err" role="alert"><?= a_icon('alert') ?><span><?= h($check['error']) ?> <a href="/admin/avito/settings#av-keys">Проверить снова</a></span></div><?php endif; ?>
@@ -1144,36 +1163,46 @@ a_head('Авито', '/avito');
 <p class="av-filter-feedback a-muted" role="status" data-avito-filter-feedback></p>
 <form id="av-bulk" class="a-card av-bulk" method="post" action="/admin/avito/act" data-avito-bulk>
   <?= csrf_field() ?><input type="hidden" name="act" value="bulk"><input type="hidden" name="back" value="<?= h($selfHref) ?>">
-  <input type="hidden" name="filter_ids" value="<?= h(implode(',', array_keys($rows))) ?>">
-  <div class="av-bulk-sel"><strong class="av-bulk-label">Выбор товаров</strong>
-    <label class="av-chk"><input type="checkbox" data-avito-all> Отметить все на странице</label>
-    <label class="av-chk"><input type="radio" name="scope" value="selected" checked> Отмеченные: <output data-avito-count aria-live="polite">0</output></label>
-    <label class="av-chk"><input type="radio" name="scope" value="filter"> Все по текущему фильтру: <span data-avito-filter-count><?= $total ?></span></label>
-    <label class="av-chk"><input type="radio" name="scope" value="all"> Весь каталог</label>
+  <input type="hidden" name="scope" value="selected">
+  <input type="hidden" name="selection" value="<?= h($_SESSION['av_restore'] ?? '') ?>"><?php unset($_SESSION['av_restore']); ?>
+  <input type="hidden" name="doc_snapshot" disabled>
+  <script type="application/json" data-avito-index><?= json_encode(array_map(static fn($r) => [
+    $r['p']['sku'], $r['doc_state'], !$r['problems'] && $r['base_reason']==='', $r['st']['k']==='active'
+  ], $rows), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?></script>
+  <div class="av-bulk-sel">
+    <label class="av-chk"><input type="checkbox" data-avito-all> На странице <span data-page-size><?= count($pageRows) ?></span></label>
+    <label class="av-chk"><input type="checkbox" data-select-filter> Выбрать все по фильтру <span data-avito-filter-count><?= $total ?></span></label>
+    <button class="a-btn a-btn-ghost a-btn-sm" type="button" data-clear-selection>Снять выбор</button>
   </div>
+  <div class="av-selection" aria-live="polite"><strong>Выбрано <output data-avito-count>0</output></strong><span data-avito-scope-hint>Отметьте товары для отправки или изменения.</span></div>
   <div class="av-bulk-actions">
-    <button class="a-btn a-btn-primary" type="submit" name="publish_selected" value="1" formnovalidate>Отправить на Авито</button>
     <button class="a-btn a-btn-soft" type="button" data-avito-bulk-open hidden>Действия</button>
+    <button class="a-btn a-btn-primary" type="submit" name="publish_selected" value="1" formnovalidate>Отправить на Авито</button>
   </div>
   <dialog class="av-dialog" data-avito-bulk-dialog aria-labelledby="av-bulk-title">
     <header class="av-dialog-head">
-      <h2 id="av-bulk-title">Действия с выбранными товарами</h2>
+      <h2 id="av-bulk-title">Действия · выбрано <span data-dialog-count></span></h2>
       <button type="button" class="a-btn a-btn-soft a-btn-sm" data-avito-bulk-close autofocus>Закрыть</button>
     </header>
     <div class="av-bulk-options">
     <section class="av-bulk-panel"><h3>Цена и скидка</h3><div class="av-bulk-price"><div class="av-bulk-disc"><label for="av-bulk-discount" class="a-lbl">Скидка, %</label><div class="discount-step"><input id="av-bulk-discount" name="discount" type="number" min="0" max="90" step="any" inputmode="decimal" data-percent-step><div class="discount-step-buttons"><button type="button" data-discount-step="-1" aria-label="Уменьшить скидку">−</button><button type="button" data-discount-step="1" aria-label="Увеличить скидку">+</button></div></div></div><button class="a-btn a-btn-tone a-tone-mint" type="submit" name="op" value="discount">Задать скидку</button></div>
     <div class="av-bulk-reset"><button class="a-btn a-btn-soft" type="submit" name="op" value="discount_reset" formnovalidate>Сбросить скидку</button><button class="a-btn a-btn-soft" type="submit" name="op" value="price_reset" formnovalidate>Сбросить свою цену и название</button></div></section>
-    <section class="av-bulk-panel"><h3>Снятие с публикации</h3><p>Исключить товары из следующих загрузок. Авито может снять объявления.</p><button class="a-btn a-btn-tone a-tone-danger" type="submit" name="op" value="exclude" formnovalidate>Исключить из выгрузки</button></section>
+    <section class="av-bulk-panel"><h3>Снятие с публикации</h3><p>Исключить товары из следующих загрузок. Авито может снять объявления.</p><button class="a-btn a-btn-tone a-tone-danger" type="submit" name="op" value="exclude" formnovalidate>Исключить из выгрузки</button><button class="a-btn a-btn-soft" type="submit" name="op" value="include" formnovalidate>Вернуть в выгрузку</button></section>
     <?php if (is_owner()): ?>
     <section class="av-bulk-panel av-bulk-docs"><h3>Разрешительные документы</h3>
-      <p>Проверьте документы и маркировку отдельно для каждого отмеченного товара.</p>
-      <label class="av-chk"><input type="checkbox" name="document_attestation" value="1"> Подтверждаю, что для отмеченных товаров остальные разрешительные документы не требуются. Несу ответственность за достоверность данных.</label>
+      <p data-doc-summary></p>
+      <details data-doc-review><summary>Проверить артикулы для подтверждения</summary><div data-doc-skus></div></details>
+      <label class="av-chk"><input type="checkbox" name="document_attestation" value="1"> Подтверждаю, что для товаров из списка выше все обязательные документы указаны, а остальные не требуются. Несу ответственность за достоверность данных.</label>
       <button class="a-btn a-btn-soft" type="submit" name="op" value="document_confirm" formnovalidate>Сохранить подтверждение</button>
     </section>
+    <?php else: ?><p class="av-bulk-docs a-muted">Подтверждение документов доступно владельцу сайта.</p>
     <?php endif; ?>
     </div>
   </dialog>
-  <p class="av-bulk-hint a-muted" data-avito-scope-hint>Изменения применяются к отмеченным товарам или текущему фильтру. Выборочная отправка сохраняет остальные объявления.</p>
+  <details class="av-catalog-send"><summary>Отправка всего каталога</summary>
+    <p>Фильтры и отметки не учитываются. В файл войдут все готовые товары, кроме исключённых.</p>
+    <button class="a-btn a-btn-soft" name="publish_catalog" value="1" formnovalidate>Отправить весь каталог</button>
+  </details>
 </form>
 
 <div data-avito-results data-rounding="<?= (int)$s['rounding'] ?>">

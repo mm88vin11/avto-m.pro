@@ -3,6 +3,10 @@
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 require __DIR__ . '/ui.php';
 
+if (($seg[1] ?? '') === 'avito') {
+  require_once __DIR__.'/avito-progress.php';
+  if ($seg === ['admin','avito','progress'] && $method === 'GET') av_progress_read();
+}
 session_start_admin();
 $a = array_slice($seg, 1);
 $route = '/' . implode('/', $a);
@@ -85,7 +89,7 @@ switch ($r0) {
   case '': case 'login': require __DIR__ . '/dashboard.php'; break;
   case 'notifications': require __DIR__.'/notifications.php'; break;
   case 'products': require __DIR__ . '/products.php'; break;
-  case 'avito': require __DIR__ . '/avito.php'; break;
+  case 'avito': av_progress_begin(); require __DIR__ . '/avito.php'; break;
   case 'upload': require __DIR__ . '/upload.php'; break;
   case 'images': require __DIR__ . '/images.php'; break;
   case 'categories': case 'brands': case 'cars': case 'attributes': require __DIR__ . '/refs.php'; break;

@@ -33,6 +33,7 @@ function a_head($title, $active = '') {
 <html lang="ru" data-base="<?= h(BASE) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title><?= h($title) ?> · Админка AVTO-M</title>
 <meta name="robots" content="noindex, nofollow"><link rel="manifest" href="/assets/admin.webmanifest"><link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script><script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
+<?php if ($u && $title !== 'Авито'): ?><script src="<?= asset('js/avito-progress.js') ?>" defer></script><?php endif; ?>
 <?php require APP_DIR . '/views/_icons.php'; ?>
 <?php if ($u && ($nt = setting_raw('admin_notice'))) { q('DELETE FROM settings WHERE key = ?', ['admin_notice']); flash((string)$nt); } ?>
 <?php if ($u): ?>
@@ -238,9 +239,9 @@ function a_section_tours() {
     ],
     '/avito' => [
       ['css:.a-main h1', 'Авито', 'Объявления на Авито: какие товары уходят, по какой цене и что ответил Авито.'],
-      ['css:.av-stats', 'Сводка', 'Нажмите на плитку — список покажет только такие объявления: опубликованные, на проверке, отклонённые.'],
+      ['css:.av-statuses', 'Сводка', 'Нажмите на плитку — список покажет только такие объявления: опубликованные, на проверке, отклонённые.'],
       ['css:.av-filters', 'Поиск и фильтры', 'Артикул, номер, название, статус и категория.'],
-      ['css:.av-bulk', 'Групповые действия', 'Отметьте товары галочками или выберите «Все по фильтру» — и задайте скидку, выгрузите выбранные товары или снимите их с выгрузки.'],
+      ['css:.av-bulk', 'Групповые действия', 'Выберите страницу или все результаты фильтра. Отметки сохраняются при переходе между страницами. Смена фильтра снимает выбор. В «Действиях» можно изменить скидку и подтвердить документы.'],
       ['css:.av-price', 'Цена товара', 'Цена Wildberries, скидка для Авито и итог. Пустая скидка — действует скидка категории или общая.'],
       ['css:.av-tabs', 'Вкладки', 'Категории — разделы Авито. Настройки — ключи, расписание, общая скидка. История — загрузки и ошибки.'],
     ],

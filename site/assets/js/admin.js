@@ -429,6 +429,7 @@
             var title = li.querySelector('.av-name'), newTitle = fresh.querySelector('.av-name');
             if (title && newTitle) title.textContent = newTitle.textContent;
             li.setAttribute('data-base', fresh.getAttribute('data-base'));
+            li.dispatchEvent(new CustomEvent('avito-saved',{bubbles:true,detail:j.ready}));
             var wb = form.querySelector('[data-avito-wb]'), newWb = fresh.querySelector('[data-avito-wb]'); if(wb && newWb) wb.textContent = newWb.textContent;
             var newDisc = fresh.querySelector('input[name=discount]'); if(newDisc) { form.elements.discount.placeholder = newDisc.placeholder; form.elements.discount.title = newDisc.title; }
             if (!form._again && !form._changedWhileBusy) { var o = form.querySelector('[data-avito-total]'), n = fresh.querySelector('[data-avito-total]'); if (o && n) o.textContent = n.textContent; }
@@ -477,59 +478,146 @@
         openBulk.addEventListener('click', () => {
           const left = window.scrollX, top = window.scrollY;
           bulkDialog.showModal();
+          bulkDialog.scrollTop=0;
           closeBulk.focus({ preventScroll: true });
           if (window.scrollX !== left || window.scrollY !== top) window.scrollTo({ left, top, behavior: 'instant' });
         });
         closeBulk.addEventListener('click', () => bulkDialog.close());
         bulkDialog.addEventListener('close', () => openBulk.focus({ preventScroll: true }));
       }
-      var boxes = function () { return $$('input[name="ids[]"][form="av-bulk"]'); };
-      var scopeSync = function () {
-        var scope = bulk.querySelector('input[name="scope"]:checked');
-        var full = scope && scope.value === 'all';
-        $$('button[name="op"], #av-bulk-discount, [data-avito-op-discount] button, .av-bulk-disc [data-discount-step]', bulk).forEach(function(b){b.disabled=!!full;});
-        const docButton = $('button[value="document_confirm"]', bulk);
-        if (docButton) docButton.disabled = scope?.value !== 'selected';
-        hint.textContent = full ? 'Весь каталог — только отправка. Для изменения цен или снятия выберите отмеченные товары либо текущий фильтр.' : 'Изменения применяются к отмеченным товарам или текущему фильтру. Выборочная отправка сохраняет остальные объявления.';
-      };
-      var sync = function (fromBoxes) {
-        var list = boxes(), n = list.filter(function (b) { return b.checked; }).length;
-        count.textContent = n;
-        all.checked = n > 0 && n === list.length; all.indeterminate = n > 0 && n < list.length;
-        if (fromBoxes) bulk.querySelector('input[name="scope"][value="selected"]').checked = true;
-        scopeSync();
-      };
-      all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); sync(true); });
-      d.addEventListener('change', function (e) { if (e.target.matches && e.target.matches('input[name="ids[]"][form="av-bulk"]')) sync(true); });
-      bulk.addEventListener('change', function(e){if(e.target.name==='scope')scopeSync();});
-      bulk.addEventListener('keydown', function(e){if(e.key==='Enter' && e.target.name==='discount'){e.preventDefault();var b=bulk.querySelector('button[name="op"][value="discount"]');if(!b.disabled)bulk.requestSubmit(b);}});
-      bulk.addEventListener('submit', function (e) {
-        if (rows?.getAttribute('aria-busy') === 'true') { e.preventDefault(); return; }
-        if(rows && $$('[data-avito-row]',rows).some(function(f){return f._dirty||f._busy;})) { e.preventDefault(); toast('Сначала сохраните изменённые объявления.'); return; }
-        var scope = bulk.querySelector('input[name="scope"]:checked');
-        var n = scope && scope.value === 'filter' ? bulk.elements.filter_ids.value.split(',').filter(Boolean).length : boxes().filter(function(b){return b.checked;}).length;
-        var publishing = e.submitter && e.submitter.name === 'publish_selected';
-        var op = e.submitter && e.submitter.name === 'op' ? e.submitter.value : '';
-        if (!publishing && !op) { e.preventDefault(); toast('Выберите действие.'); return; }
-        if ((!scope || scope.value !== 'all') && !n) { e.preventDefault(); toast('Отметьте товары или выберите «Все по фильтру»'); return; }
-        if (publishing) {
-          var target = scope && scope.value === 'all' ? 'весь каталог' : n + ' товаров';
-          if (!confirm('Отправить ' + target + ' на Авито? Остальные позиции сохранятся. Внеплановый запуск обрабатывает весь файл и может повлечь расходы.')) e.preventDefault();
-          return;
+      const boxes = () => $$('input[name="ids[]"][form="av-bulk"]');
+      const selectFilter = $('[data-select-filter]',bulk);
+      const clearSelection = $('[data-clear-selection]',bulk);
+      const publish = $('[name="publish_selected"]',bulk);
+      const docCheck = bulk.elements.document_attestation;
+      const docButton = $('button[value="document_confirm"]',bulk);
+      const field = bulk.elements.selection;
+      let index = JSON.parse($('[data-avito-index]',bulk).textContent);
+      const selected = new Set(field.value.split(',').filter(id=>index[id]));
+      const keyOf = url => JSON.stringify(['st','cat','q'].map(key=>url.searchParams.get(key)||''));
+      let selectionKey = keyOf(new URL(location.href));
+      const dock=d.createElement('div');
+      dock.className='av-selection-dock';
+      dock.hidden=true;
+      dock.innerHTML='<strong></strong><button type="button" class="a-btn a-btn-soft">Действия</button><button type="button" class="a-btn a-btn-primary"></button>';
+      d.body.append(dock);
+      const dockButtons=$$('button',dock);
+      dockButtons[0].onclick=()=>openBulk.click();
+      dockButtons[1].onclick=()=>publish.click();
+      let below=false;
+      if ('IntersectionObserver' in window) new IntersectionObserver(([entry])=>{
+        below=entry.boundingClientRect.bottom<0;
+        dock.hidden=!below || !selected.size;
+      }).observe(bulk);
+      function sync() {
+        const list=boxes();
+        let visible=0, ready=0, active=0, confirmed=0;
+        const snapshot={};
+        for (const id of selected) {
+          const item=index[id];
+          if (!item) { selected.delete(id); continue; }
+          if (item[2]) ready++;
+          if (item[3]) active++;
+          if (item[1]==='ok') confirmed++;
+          else if (item[1]) snapshot[id]=item[1];
         }
-        if (scope && scope.value === 'all') { e.preventDefault(); toast('Для изменения цен или снятия выберите отмеченные товары или все по фильтру'); return; }
-        if (op === 'document_confirm') {
-          if (scope?.value !== 'selected') { e.preventDefault(); toast('Отметьте конкретные товары.'); return; }
-          if (!bulk.elements.document_attestation.checked) { e.preventDefault(); toast('Подтвердите сведения о документах.'); return; }
-          if (!confirm('Сохранить подтверждение для отмеченных товаров (' + n + ')?')) e.preventDefault();
-          return;
+        for (const box of list) {
+          box.checked=selected.has(box.value);
+          box.closest('.av-row').classList.toggle('is-selected',box.checked);
+          if (box.checked) visible++;
         }
-        if (op === 'discount' && bulk.elements.discount.value === '') { e.preventDefault(); bulk.elements.discount.focus(); toast('Укажите скидку'); return; }
-        if (op === 'exclude') { if (!confirm('Исключить ' + n + ' товаров из выгрузки? Авито может снять их с публикации.')) e.preventDefault(); return; }
-        if (scope && scope.value === 'filter' && !confirm('Применить изменение к ' + n + ' товарам по фильтру?')) e.preventDefault();
+        const n=selected.size, total=Object.keys(index).length;
+        field.value=Array.from(selected).join(',');
+        all.checked=visible>0 && visible===list.length;
+        all.indeterminate=visible>0 && visible<list.length;
+        all.disabled=!list.length;
+        selectFilter.checked=n>0 && n===total;
+        selectFilter.indeterminate=n>0 && n<total;
+        selectFilter.disabled=!total;
+        count.textContent=n;
+        $('[data-page-size]',bulk).textContent=list.length;
+        $('[data-avito-filter-count]',bulk).textContent=total;
+        $('[data-dialog-count]',bulk).textContent=n;
+        openBulk.disabled=clearSelection.disabled=publish.disabled=!n;
+        publish.textContent=n && active===n ? 'Обновить на Авито' : 'Отправить на Авито';
+        dock.hidden=!n || !below;
+        $('strong',dock).textContent='Выбрано '+n;
+        dockButtons[1].textContent=n && active===n?'Обновить':'Отправить';
+        hint.textContent=n ? 'На странице '+visible+' · Готовы '+ready+' · Нужна проверка '+(n-ready) : 'Отметьте товары на странице или во всех результатах фильтра.';
+        if (!docCheck) return;
+        const pending=Object.keys(snapshot);
+        const unsupported=n-confirmed-pending.length;
+        bulk.elements.doc_snapshot.value=JSON.stringify(snapshot);
+        docCheck.checked=false;
+        docCheck.disabled=docButton.disabled=!pending.length;
+        $('[data-doc-review]',bulk).hidden=!pending.length;
+        $('[data-doc-summary]',bulk).textContent='Можно подтвердить '+pending.length+' из '+n+'. Уже подтверждено '+confirmed+'. '+
+          (unsupported?'В схеме Авито нет поля подтверждения у '+unsupported+'. ':'')+
+          'Подтверждение не заменяет обязательные документы. Сохранение не запускает отправку.';
+        docButton.textContent='Подтвердить для '+pending.length;
+      }
+      openBulk.addEventListener('click',()=>{
+        if (!docCheck) return;
+        docCheck.checked=false;
+        $('[data-doc-review]',bulk).open=false;
+        $('[data-doc-skus]',bulk).textContent=Object.keys(JSON.parse(bulk.elements.doc_snapshot.value)).map(id=>index[id][0]||'№ '+id).join(' · ');
       });
-      sync(false);
-
+      rows.addEventListener('avito-saved',event=>{
+        const id=event.target.dataset.id;
+        if (index[id]) { index[id][2]=event.detail; sync(); }
+      });
+      all.addEventListener('change',()=>{
+        for (const box of boxes()) all.checked ? selected.add(box.value) : selected.delete(box.value);
+        sync();
+      });
+      selectFilter.addEventListener('change',()=>{
+        selected.clear();
+        if (selectFilter.checked) for(const id of Object.keys(index)) selected.add(id);
+        sync();
+      });
+      clearSelection.addEventListener('click',()=>{selected.clear();sync();});
+      d.addEventListener('change',e=>{
+        if (!e.target.matches('input[name="ids[]"][form="av-bulk"]')) return;
+        e.target.checked ? selected.add(e.target.value) : selected.delete(e.target.value);
+        sync();
+      });
+      bulk.addEventListener('keydown',e=>{
+        if(e.key==='Enter' && e.target.name==='discount'){e.preventDefault();bulk.requestSubmit($('button[value="discount"]',bulk));}
+      });
+      bulk.addEventListener('submit',e=>{
+        const catalog=e.submitter?.name==='publish_catalog';
+        const publishing=catalog || e.submitter?.name==='publish_selected';
+        const op=e.submitter?.name==='op' ? e.submitter.value : '';
+        const n=selected.size;
+        const stop=msg=>{e.preventDefault(); if(msg) toast(msg);};
+        if (rows.getAttribute('aria-busy')==='true' || bulk.dataset.sending) return stop('Дождитесь завершения операции.');
+        if ($$('[data-avito-row]',rows).some(f=>f._dirty||f._busy)) return stop('Сначала сохраните изменения.');
+        if (!catalog && !n) return stop('Выберите товары.');
+        let question;
+        if (publishing) {
+          const ready=Array.from(selected).filter(id=>index[id][2]).length;
+          if(!catalog && !ready) return stop('Нет готовых объявлений. Откройте причины в карточках или проверьте документы в «Действиях».');
+          question=(catalog?'Отправить весь каталог без учёта фильтров?':'Отправить готовые объявления ('+ready+' из '+n+')?')+
+            ' Готовые объявления обновятся с прежними ID. Авито обработает весь XML. Возможны расходы.';
+        } else if (op==='document_confirm') {
+          if (!docCheck?.checked) {
+            docCheck?.setCustomValidity('Подтвердите сведения о документах.');
+            docCheck?.reportValidity();
+            docCheck?.setCustomValidity('');
+            return stop();
+          }
+          question='Сохранить подтверждение о документах для '+Object.keys(JSON.parse(bulk.elements.doc_snapshot.value)).length+' товаров?';
+        } else if (op==='exclude') question='Исключить из выгрузки '+n+' товаров? Авито может снять их с публикации.';
+        else if (op==='discount' && bulk.elements.discount.value==='') {bulk.elements.discount.focus();return stop('Укажите скидку');}
+        else if (op) question=e.submitter.textContent.trim()+' для выбранных товаров ('+n+')?';
+        else return stop('Выберите действие.');
+        if (!confirm(question)) return stop();
+        bulk.elements.doc_snapshot.disabled=op!=='document_confirm';
+        bulk.dataset.sending='1';
+        bulkDialog.close();
+      });
+      window.addEventListener('pageshow',()=>{delete bulk.dataset.sending;sync();});
+      sync();
       const filters = $('[data-avito-filters]');
       if (filters && rows && window.fetch && window.AbortController) {
         const feedback = $('[data-avito-filter-feedback]');
@@ -549,6 +637,7 @@
         function filter(url, historyMode, delay = 0) {
           clearTimeout(timer);
           request?.abort();
+          window.avProgress?.stop();
           if (hasDraft()) {
             rows.removeAttribute('aria-busy');
             feedback.textContent = 'Сохраните изменения в объявлении, затем повторите поиск.';
@@ -559,9 +648,10 @@
           request = current;
           rows.setAttribute('aria-busy', 'true');
           feedback.textContent = 'Обновляем список…';
+          window.avProgress?.start('Обновляем список объявлений');
           timer = setTimeout(async () => {
             try {
-              const response = await fetch(url, { signal: current.signal, credentials: 'same-origin' });
+              const response = await fetch(url, { signal: current.signal, credentials: 'same-origin', headers:{'X-Avito-Filter':'1'} });
               if (response.redirected) { location.assign(response.url); return; }
               if (!response.ok) throw new Error();
               const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -582,19 +672,24 @@
                 if (replacement.hasAttribute('aria-current')) status.setAttribute('aria-current', 'true');
                 else status.removeAttribute('aria-current');
               }
-              bulk.elements.filter_ids.value = $('#av-bulk [name="filter_ids"]', doc).value;
+              index = JSON.parse($('[data-avito-index]',doc).textContent);
+              const reset = selected.size && selectionKey!==keyOf(url);
+              if (reset) selected.clear();
+              selectionKey=keyOf(url);
               bulk.elements.back.value = $('#av-bulk [name="back"]', doc).value;
-              $('[data-avito-filter-count]', bulk).textContent = $('[data-avito-filter-count]', doc).textContent;
-              sync(true);
+              sync();
               updateFields(url);
               if (historyMode === 'push' && url.href !== location.href) history.pushState(null, '', url);
               if (historyMode === 'replace') history.replaceState(null, '', url);
               if (oldPager) (rows.querySelector('.av-pages [aria-current]') || filters.elements.q).focus({ preventScroll: true });
-              feedback.textContent = rows.querySelector('.av-count').textContent.trim().split(' · ')[0];
+              feedback.textContent = rows.querySelector('.av-count').textContent.trim().split(' · ')[0] + (reset ? ' · Фильтр изменён, выбор снят' : '');
             } catch (error) {
-              if (!current.signal.aborted) feedback.textContent = 'Не удалось обновить список. Нажмите «Найти», чтобы повторить.';
+              if (!current.signal.aborted) {
+                updateFields(new URL(location.href));
+                feedback.textContent = 'Не удалось обновить список. Показаны прежние результаты.';
+              }
             } finally {
-              if (request === current) rows.removeAttribute('aria-busy');
+              if (request === current) { rows.removeAttribute('aria-busy'); window.avProgress?.stop(); }
             }
           }, delay);
         }

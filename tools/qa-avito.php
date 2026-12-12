@@ -502,3 +502,20 @@ q('INSERT OR REPLACE INTO photo_fingerprints(photo_id,signature,retry_at) VALUES
 q('UPDATE photos SET file=? WHERE id=?',['replacement',$photoId]);
 avito_check_test(!gallery_fingerprints([$photoId]), 'Stale signature after photo replacement');
 echo "OK: Ozon fallback and identity, compatibility sections, photo deduplication and invalidation\n";
+
+$published = $create('QA-REPUBLISH', true, 'Тест обновления упора', 'UNIQUE-REPUBLISH');
+setting_save('avito_field_schemas',[$leaf['slug']=>['at'=>now(),'fields'=>[$field('Title','Название'), $field('Price','Цена'), $field('NoDocuments','Документы не нужны')]]]);
+q("UPDATE avito_items SET avito_status='active', avito_id=890123, in_feed=1 WHERE product_id=?",[$published]);
+$publishedRow=avito_catalog([$published],true)[$published];
+$snapshot=[$published=>substr($publishedRow['document_context'],0,24)];
+avito_check_test(avito_save_documents_confirmation([$published],1,true,$snapshot)===1,'Published selection could not confirm documents');
+try {
+  avito_save_documents_confirmation([$published],1,true,[$published=>'stale']);
+  throw new RuntimeException('Stale documents accepted');
+} catch (DomainException $expectedError) {}
+$publishedRow=avito_catalog([$published],true)[$published];
+$stableId=$publishedRow['ad']['Id'];
+q('UPDATE avito_items SET price_fixed=1960 WHERE product_id=?',[$published]);
+$edited=avito_catalog([$published],true)[$published];
+avito_check_test($edited['ad']['Id']===$stableId && (int)$edited['ad']['Price']===1960 && (int)$edited['item']['avito_id']===890123,'Listing identity changed on update');
+echo "OK: published document confirmation, stale selection rejected, price updated under existing listing ID\n";
