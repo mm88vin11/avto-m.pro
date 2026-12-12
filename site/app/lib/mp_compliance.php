@@ -305,14 +305,38 @@ function mp_save_product_facts(int $id, string $market, string $externalId, arra
   return ($previous['payload'] ?? null) !== $payload || ($previous['external_id'] ?? null) !== $externalId;
 }
 
+// Ozon Seller v4 returns numeric attribute IDs even when the category dictionary is unavailable.
+// Read only explicit values, never dictionary_value_id, defaults, other products or unlabelled text.
+function mp_ozon_classifications(array $attributes): array {
+  $codes = [];
+  foreach ($attributes as $field) {
+    $kind = [22232=>'TNVED',23541=>'OKPD2'][(int)($field['id'] ?? $field['attribute_id'] ?? 0)] ?? null;
+    if (!$kind) continue;
+    foreach (mp_fact_values($field['values'] ?? []) as $raw) {
+      $value = avito_code_value($kind, $raw);
+      if ($value !== '' && $value !== 'Не требуется') $codes[$kind][] = $value;
+    }
+  }
+  return $codes;
+}
+
 function mp_product_sources(?array $ids = null): array {
   if ($ids === []) return [];
   $where = $ids === null ? '' : ' WHERE c.product_id IN (' . implode(',', array_map('intval', $ids)) . ')';
   $out = [];
-  foreach (q_all('SELECT c.*, i.offer_code, EXISTS(SELECT 1 FROM mp_product_payloads r WHERE r.product_id=c.product_id AND r.market=c.market AND r.external_id=c.external_id) AS payload_sections
+  $saved = "CASE WHEN c.market='ozon' AND NOT coalesce(json_extract(c.payload,'$.attributes_complete'),0)
+    THEN (SELECT json_extract(a.payload,'$.attributes') FROM mp_product_payloads a
+      WHERE a.product_id=c.product_id AND a.market=c.market AND a.section='attributes'
+      AND a.external_id=c.external_id AND CAST(json_extract(a.payload,'$.id') AS TEXT)=c.external_id) END";
+  foreach (q_all('SELECT c.*, i.offer_code, '.$saved.' AS saved_attrs, EXISTS(SELECT 1 FROM mp_product_payloads r WHERE r.product_id=c.product_id AND r.market=c.market AND r.external_id=c.external_id) AS payload_sections
     FROM mp_product_content c JOIN mp_product_ids i
     ON i.product_id=c.product_id AND i.market=c.market AND i.external_id=c.external_id AND i.retired=0' . $where . ' ORDER BY c.market') as $row) {
     $facts = json_decode($row['payload'], true);
+    if (is_array($facts) && !empty($row['saved_attrs'])) {
+      foreach (mp_ozon_classifications(json_decode($row['saved_attrs'],true) ?: []) as $kind=>$values) {
+        if (empty($facts['codes'][$kind])) $facts['codes'][$kind] = array_values(array_unique($values));
+      }
+    }
     if (is_array($facts)) $out[(int)$row['product_id']][$row['market']] = $facts + ['fetched_at' => $row['fetched_at'], 'payload_sections' => (int)$row['payload_sections'], 'offer_code' => $row['offer_code']];
   }
   return $out;

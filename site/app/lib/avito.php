@@ -1315,10 +1315,36 @@ function avito_dated_cars(string $description): array {
   $result=[];
   $text=html_entity_decode(strip_tags(preg_replace('~<br\s*/?>|</p>~iu',"\n",$description)),ENT_QUOTES|ENT_HTML5,'UTF-8');
   $text=preg_replace('~[\h]+~u',' ',$text);
+  $section = '';
+  $excluded = false;
   foreach (preg_split('~\R|;~u',$text) as $line) {
-    if (preg_match('~(?:не подходят?|не подходит|кроме|исключая|несовместим)~iu',$line)) continue;
-    $line=preg_replace('~^.*?\b(?:подходят для|подходит для|применяемость|совместимость)\s*:\s*~iu','',trim($line));
-    if (!preg_match('~^[-•* ]*([\pL\d-]+) +([^,;:]{1,65}?)\s*[-–—( ]+((?:19|20)\d\d)\s*[-–—]\s*((?:19|20)\d\d)(?!\d)~u',$line,$m)) continue;
+    $line = trim($line);
+    if ($line === '') continue;
+    if (preg_match('~(?:не\s+подход|кроме|исключая|исключение|несовместим|не\s+совместим|не\s+применя)~iu',$line)) {
+      $section = '';
+      $excluded = true;
+      continue;
+    }
+    if (preg_match('~^.*?\b(?:подходят для|подходит для|применяемость|совместимость)\s*:\s*~iu',$line,$intro)) {
+      $section = '';
+      $excluded = false;
+      $line = substr($line,strlen($intro[0]));
+    }
+    if ($excluded || $line === '') continue;
+    // Seller lists often have a separate bilingual make heading, e.g. "AUDI — АУДИ:".
+    if (preg_match('~^([A-Za-z0-9-]+)(?:[ –—/-]+[А-Яа-яЁё-]+)?\s*:?$~uD',$line,$header)
+        && isset($index[avito_norm($header[1])])) {
+      $section = $header[1];
+      continue;
+    }
+    $line = preg_replace('~^[-•* ]+~u','',$line);
+    $first = avito_norm((string)strtok($line,' '));
+    if (isset($index[$first])) $section = '';
+    elseif ($section !== '') $line = $section.' '.$line;
+    if (!preg_match('~^([\pL\d-]+) +([^,;:]{1,65}?)\s*[-–—( ]+((?:19|20)\d\d)\s*[-–—]\s*((?:19|20)\d\d)(?!\d)~u',$line,$m)) {
+      if (!preg_match('~(?:19|20)\d\d~',$line)) $section = '';
+      continue;
+    }
     $models=$index[avito_norm($m[1])] ?? [];
     $from=(int)$m[3];$to=(int)$m[4];
     if (!$models || $to<$from) continue;
@@ -1393,7 +1419,15 @@ function avito_cars(array $p, bool $allGens = false): array {
   return $out;
 }
 
-function avito_photo_url(array $ph): string { return site_url('/avito/photo/' . (int)$ph['id'] . '.jpg'); }
+function avito_photo_version(array $ph): string {
+  return substr(hash('sha256', $ph['ext']."\0".$ph['file']), 0, 16);
+}
+function avito_photo_url(array $ph): string {
+  return site_url('/avito/photo/' . (int)$ph['id'] . '.jpg?v='.avito_photo_version($ph));
+}
+function avito_photo_cache_path(array $ph): string {
+  return cfg('data_dir').'/avito-photos/'.(int)$ph['id'].'-'.avito_photo_version($ph).'.jpg';
+}
 
 function avito_report_required_codes(array $item): array {
   $notes = json_decode((string)($item['messages'] ?? '[]'), true) ?: [];
@@ -2338,11 +2372,11 @@ function avito_status(array $row): array {
 
 function avito_photo_dir(): string { $d = cfg('data_dir') . '/avito-photos'; if (!is_dir($d)) @mkdir($d, 0750, true); return $d; }
 /** Готовит JPEG для фото (из WebP сайта или по ссылке маркетплейса), возвращает путь к файлу */
-function avito_photo_file(int $id): ?string {
-  $file = avito_photo_dir() . '/' . $id . '.jpg';
-  if (is_file($file) && filesize($file) > 0) return $file;
+function avito_photo_file(int $id, ?string $version = null): ?string {
   $ph = q_one('SELECT * FROM photos WHERE id=? AND EXISTS (SELECT 1 FROM product_photos WHERE photo_id=photos.id)', [$id]);
-  if (!$ph) return null;
+  if (!$ph || ($version !== null && $version !== avito_photo_version($ph))) return null;
+  $file = avito_photo_cache_path($ph);
+  if (is_file($file) && filesize($file) > 0) return $file;
   if ($ph['ext'] === 'cdn') {
     if (!mp_photo_url_ok($ph['file'])) return null;
     $ch = curl_init($ph['file']);
@@ -2364,21 +2398,25 @@ function avito_photo_file(int $id): ?string {
   $out = imagecreatetruecolor($nw, $nh);
   imagefill($out, 0, 0, imagecolorallocate($out, 255, 255, 255)); // прозрачный фон → белый
   imagecopyresampled($out, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
-  $tmp = $file . '.tmp';
-  imagejpeg($out, $tmp, 88);
-  imagedestroy($im); imagedestroy($out);
-  rename($tmp, $file);
-  return $file;
+  $tmp = tempnam(avito_photo_dir(), 'jpeg-');
+  if (!$tmp) return null;
+  try {
+    if (!imagejpeg($out, $tmp, 88) || !filesize($tmp) || !rename($tmp, $file)) return null;
+    return $file;
+  } finally {
+    if (is_file($tmp)) @unlink($tmp);
+  }
 }
 /** Заранее готовит JPEG для объявлений в файле (по времени), чтобы Авито получил фото сразу */
 function avito_photos_prewarm(int $seconds = 40): int {
   $t = microtime(true); $n = 0;
-  $ids = array_column(q_all('SELECT pp.photo_id FROM avito_items ai JOIN product_photos pp ON pp.product_id=ai.product_id WHERE ai.in_feed=1 AND pp.sort < 10 ORDER BY ai.product_id, pp.sort'), 'photo_id');
-  $dir = avito_photo_dir();
-  foreach ($ids as $id) {
+  $photos = q_all('SELECT DISTINCT ph.id, ph.file, ph.ext FROM avito_items ai
+    JOIN product_photos pp ON pp.product_id=ai.product_id JOIN photos ph ON ph.id=pp.photo_id
+    WHERE ai.in_feed=1 AND pp.sort < 10 ORDER BY ph.id');
+  foreach ($photos as $ph) {
     if (microtime(true) - $t > $seconds) break;
-    if (is_file($dir . '/' . (int)$id . '.jpg')) continue;
-    if (avito_photo_file((int)$id)) $n++;
+    if (is_file(avito_photo_cache_path($ph))) continue;
+    if (avito_photo_file((int)$ph['id'])) $n++;
   }
   return $n;
 }
@@ -2402,7 +2440,7 @@ function avito_route(array $seg): void {
     exit;
   }
   if (($seg[1] ?? '') === 'photo' && preg_match('~^(\d{1,10})\.jpg$~', $seg[2] ?? '', $m)) {
-    $file = avito_photo_file((int)$m[1]);
+    $file = avito_photo_file((int)$m[1], isset($_GET['v']) ? (string)$_GET['v'] : null);
     if (!$file) not_found();
     header('Content-Type: image/jpeg');
     header('Cache-Control: public, max-age=2592000, immutable');

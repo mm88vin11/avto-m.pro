@@ -159,7 +159,7 @@ function mp_ymarket_pages(array $cfg,string $endpoint,string $items): Generator 
   $headers=['Api-Key: '.$cfg['ymarket_token']];
   $token='';$seen=[];
   for ($page=0;$page<200;$page++) {
-    $query=['limit'=>200]+($token===''?[]:['pageToken'=>$token]);
+    $query=['limit'=>($endpoint==='offer-mappings' ? 100 : 200)]+($token===''?[]:['pageToken'=>$token]);
     $data=mp_http('POST',$url.'?'.http_build_query($query),$headers,new stdClass);
     $list=$data['result'][$items] ?? null;
     if (!is_array($list)) throw new RuntimeException('Яндекс Маркет не вернул '.$items.'.');

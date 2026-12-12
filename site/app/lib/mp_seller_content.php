@@ -9,7 +9,7 @@ function mp_ozon_attributes(array $card, array $names): array {
   foreach ($groups as $group) foreach ($group as $field) {
     $id = (int)($field['id'] ?? $field['attribute_id'] ?? 0);
     if (!$id) continue;
-    $name = $names[$id] ?? 'Ozon · характеристика №' . $id;
+    $name = $names[$id] ?? [85=>'Бренд',4191=>'Описание',7324=>'Оригинальный номер OEM',4389=>'Страна производства'][$id] ?? 'Ozon · характеристика №' . $id;
     $attrs[$name] = array_values(array_unique(array_merge($attrs[$name] ?? [], mp_fact_values($field['values'] ?? []))));
   }
   foreach ($card['attributes_with_defaults'] ?? [] as $field) {
@@ -61,6 +61,7 @@ function mp_ozon_certificates(string $base, array $headers, array &$payloads = [
             $payloads[$productId][] = ['certificate' => $certificate, 'binding' => $link];
             if (!$record) continue;
             $doc = $record;
+            if (!empty($certificate['issue_date'])) $doc['starts'] = mp_fact_text($certificate['issue_date']);
             $status = strtolower(trim((string)($link['product_status_code'] ?? '')));
             if ($status !== 'approved') $doc['status'] = 'link:' . ($status ?: 'unknown');
             $byProduct[$productId][] = $doc;
@@ -107,6 +108,7 @@ function mp_ozon_product_details(string $base, array $headers, array $offerIds, 
           $request = ['description_category_id' => $category, 'type_id' => $type, 'language' => 'RU'];
           $fields = mp_http('POST', $base . '/v1/description-category/attribute', $headers, $request)['result'] ?? [];
           $names[$key] = array_column($fields, 'name', 'id');
+          if (!$names[$key]) throw new RuntimeException('Пустой справочник характеристик. Использованы известные ID полей.');
         } catch (RuntimeException $error) {
           $names[$key] = [];
           $errors[] = 'Ozon · справочник ' . $key . ': ' . $error->getMessage();

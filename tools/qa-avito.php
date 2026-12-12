@@ -466,3 +466,39 @@ avito_check_test($initial !== $generation(), 'Dismissed issue did not invalidate
 $allowed = array_fill_keys(array_merge(range(1,100),['Large Brand','LARGE BRAND','Other Brand']),true);
 avito_check_test(avito_schema_option('large brand',$allowed) === null && avito_schema_option('other brand',$allowed) === 'Other Brand','Dictionary lookup changed');
 echo "OK: admin list cache, price, title, SKU, settings, rollback, view counters and dictionary lookup\n";
+
+$ozFields = [
+  ['id'=>22232,'values'=>[['dictionary_value_id'=>123,'value'=>'4016995709 - Изделия из резины']]],
+  ['id'=>23541,'values'=>[['value'=>'29.32.30.210 — Подвески']]],
+  ['id'=>123,'values'=>[['value'=>'0000000000']]],
+];
+$expectedCodes = ['TNVED'=>['4016995709'],'OKPD2'=>['29.32.30.210']];
+avito_check_test(mp_ozon_classifications($ozFields)===$expectedCodes, 'Ozon numeric attributes');
+avito_check_test(!mp_ozon_classifications([['id'=>22232,'values'=>[['dictionary_value_id'=>1234567890]]]]),'Ozon dictionary ID used as a code');
+$oid = $create('QA-OZ-NUMERIC',false,'Втулка подвески','TEST-31231');
+mp_identity_save($oid,'ozon','7777777777','QA-OZ-NUMERIC','');
+mp_save_product_facts($oid,'ozon','7777777777',mp_product_facts([]),false,false);
+foreach (['8888888888','7777777777'] as $external) {
+  mp_save_product_payloads($oid,'ozon','7777777777',['attributes'=>['id'=>$external,'attributes'=>$ozFields]]);
+  $source=mp_product_sources([$oid])[$oid]['ozon'];
+  avito_check_test(($source['codes']===$expectedCodes)===($external==='7777777777'),'Cached Ozon codes crossed an identity boundary');
+}
+mp_save_product_facts($oid,'ozon','7777777777',mp_product_facts([]),true,true);
+avito_check_test(!mp_product_sources([$oid])[$oid]['ozon']['codes']['TNVED'],'Complete removal resurrected an old code');
+$sectionCars = avito_dated_cars("Подходит для:\nAUDI — АУДИ:\nA2 2000–2005\nA2 2000–2005\nНе подходит для:\nHyundai Tucson (JM) SUV 2004-2010");
+avito_check_test(count($sectionCars)===1 && $sectionCars[0]['Model']==='A2','Bilingual make, repeated rows or excluded section');
+$gallery = [
+ ['id'=>101,'ext'=>'cdn','file'=>'https://basket-01.wbbasket.ru/vol1/part1/1001/images/big/1.webp'],
+ ['id'=>102,'ext'=>'cdn','file'=>'https://basket-02.wbbasket.ru/vol1/part1/1001/images/c516x688/1.jpg'],
+ ['id'=>103,'ext'=>'cdn','file'=>'https://basket-02.wbbasket.ru/vol1/part1/1001/images/big/2.webp'],
+ ['id'=>104,'ext'=>'cdn','file'=>'https://basket-02.wbbasket.ru/vol1/part1/1001/images/big/3.webp'],
+];
+$red = '0100'.str_repeat('ff0000',256);
+$blue = '0100'.str_repeat('0000ff',256);
+avito_check_test(array_column(product_gallery_unique($gallery,[101=>$red,103=>$red,104=>$blue]),'id')===[101,104],'CDN duplicate, identical pixels or distinct angle');
+$old=$gallery[0];$new=$gallery[3];$new['id']=$old['id'];
+avito_check_test(avito_photo_url($old)!==avito_photo_url($new) && avito_photo_cache_path($old)!==avito_photo_cache_path($new),'Stale JPEG cache key');
+q('INSERT OR REPLACE INTO photo_fingerprints(photo_id,signature,retry_at) VALUES (?,?,0)',[$photoId,$red]);
+q('UPDATE photos SET file=? WHERE id=?',['replacement',$photoId]);
+avito_check_test(!gallery_fingerprints([$photoId]), 'Stale signature after photo replacement');
+echo "OK: Ozon fallback and identity, compatibility sections, photo deduplication and invalidation\n";

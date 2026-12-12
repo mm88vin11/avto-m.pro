@@ -130,7 +130,7 @@ function mp_ozon_content(array $cfg, array &$errors): Generator {
     }
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($info));
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($card));
-    $facts = mp_product_facts($attrs, [], array_merge(mp_structured_documents($info), mp_structured_documents($card), $documents[$id] ?? []));
+    $facts = mp_product_facts($attrs, mp_ozon_classifications($card['attributes'] ?? []), array_merge(mp_structured_documents($info), mp_structured_documents($card), $documents[$id] ?? []));
     $payloads = ['listing' => ['url' => $offer['url'], 'item' => $offer['listing_payload'] ?? []]];
     if (array_key_exists('payload', $offer)) $payloads['offer'] = $info;
     if ($card) $payloads['attributes'] = $card;
@@ -372,6 +372,9 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
     if ($cfg['wb_token']) $loaders['WB']=fn()=>mp_wb_content($cfg['wb_token']);
     if ($cfg['ozon_client_id'] && $cfg['ozon_api_key']) $loaders['Ozon']=function () use ($cfg, &$report) { return mp_ozon_content($cfg, $report['errors']); };
     if ($cfg['ymarket_token'] && $cfg['ymarket_business_id']) $loaders['Яндекс Маркет']=function () use ($cfg, &$report) { return mp_ymarket_content($cfg, $report['errors']); };
+    if (($only==='' || $only==='ymarket') && (!empty($cfg['ymarket_token']) xor !empty($cfg['ymarket_business_id']))) {
+      $report['errors'][]='Яндекс Маркет · для импорта нужны и токен, и числовой ID кабинета.';
+    }
     if (!$loaders) $report['errors'][]='Заполните ключи в разделе «Маркетплейсы».';
     foreach ($loaders as $source=>$load) {
       $code = ['WB'=>'wb','Ozon'=>'ozon','Яндекс Маркет'=>'ymarket'][$source];
@@ -389,6 +392,9 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
         $offers = [];
         $externalIds = [];
         $stats['received']=count($cards);
+        if (!$cards && $complete && count($report['errors'])===$errorsBeforeLoad) {
+          $report['errors'][]=$source.' · API вернул 0 товаров. Проверьте кабинет и доступ к ассортименту.';
+        }
         foreach ($cards as [$offer,,,,,,,,$externalId]) {
           $offer = mb_strtolower(trim((string)$offer));
           if ($offer !== '') $offers[$offer][$externalId] = true;

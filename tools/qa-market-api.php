@@ -56,16 +56,18 @@ $result = match ($path) {
   '/v2/businesses/33/offer-cards', '/v2/businesses/33/offer-mappings' => (function() use($path,$tn,$ok,$certificate) {
     $offset=(int)($_GET['pageToken']??0);
     $cards=str_ends_with($path,'offer-cards');
+    $size=(int)($_GET['limit']??0);
+    if ($size<1 || $size>($cards?200:100)) throw new RuntimeException('Invalid Market page size');
     $limit=$cards?1000:999;
     $out=[];
-    for($i=$offset+1;$i<=min($offset+200,$limit);$i++){
+    for($i=$offset+1;$i<=min($offset+$size,$limit);$i++){
       $category=['marketCategoryId'=>40,'marketSku'=>300000+$i,'marketSkuName'=>'Газовый упор'];
       $out[]=$cards?['offerId'=>'YM-'.$i,'mapping'=>$category,'parameterValues'=>[['parameterId'=>55,'value'=>$ok]],
         'classification'=>['tnved'=>$tn],'documents'=>[['type'=>'certificate','number'=>$certificate,'status'=>'approved']]]
         : ['offer'=>['offerId'=>'YM-'.$i,'name'=>'Газовый упор','certificates'=>[$certificate],
             'commodityCodes'=>[['type'=>'CUSTOMS_COMMODITY_CODE','code'=>$tn]]], 'mapping'=>$category];
     }
-    return ['result'=>[($cards?'offerCards':'offerMappings')=>$out,'paging'=>$offset+200<$limit?['nextPageToken'=>(string)($offset+200)]:[]]];
+    return ['result'=>[($cards?'offerCards':'offerMappings')=>$out,'paging'=>$offset+$size<$limit?['nextPageToken'=>(string)($offset+$size)]:[]]];
   })(),
   '/v2/category/40/parameters' => ['result'=>['parameters'=>[['id'=>55,'name'=>'Код ОКПД 2']]]],
   default => [],

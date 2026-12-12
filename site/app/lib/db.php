@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 27;
+const DB_SCHEMA_VERSION = 28;
 
 function db() {
   static $pdo = null;
@@ -302,6 +302,11 @@ SQL);
           BEGIN UPDATE catalog_generation SET token=hex(randomblob(16)) WHERE id=1; END");
       }
     }
+  }
+  if ($from < 28) {
+    $pdo->exec('CREATE TRIGGER IF NOT EXISTS clear_changed_photo_signature AFTER UPDATE OF file,ext ON photos
+      WHEN OLD.file IS NOT NEW.file OR OLD.ext IS NOT NEW.ext
+      BEGIN DELETE FROM photo_fingerprints WHERE photo_id=NEW.id; END');
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

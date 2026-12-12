@@ -17,7 +17,7 @@ function gallery_scan_pending(int $limit, array $products=[], int $seconds=30): 
       GROUP BY ph.id ORDER BY MAX(pp.product_id) DESC, ph.id LIMIT $limit",[time()]);
     $save=static function ($row,$signature,$retry): void {
       q('INSERT OR REPLACE INTO photo_fingerprints(photo_id,signature,retry_at)
-        SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM photos WHERE id=?)',[$row['id'],$signature ?? '',$retry,$row['id']]);
+        SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM photos WHERE id=? AND file=? AND ext=?)',[$row['id'],$signature ?? '',$retry,$row['id'],$row['file'],$row['ext']]);
     };
     $counts=['processed'=>0,'ready'=>0,'retry'=>0];
     foreach (array_chunk($queue,10) as $batch) {
@@ -33,7 +33,7 @@ function gallery_scan_pending(int $limit, array $products=[], int $seconds=30): 
           if ($signature) $counts['ready']++; else $counts['retry']++;
           continue;
         }
-        $cached=cfg('data_dir').'/avito-photos/'.$id.'.jpg';
+        $cached=avito_photo_cache_path($row);
         if(is_file($cached)&&filesize($cached)>0&&filesize($cached)<6000000) {
           $signature=gallery_image_signature((string)file_get_contents($cached));
           if($signature){$save($row,$signature,0);$counts['ready']++;continue;}
