@@ -119,6 +119,29 @@ function mp_structured_product_attributes(array $card): array {
   return $out;
 }
 
+function mp_wb_documents(array $card): array {
+  $items = $card['documents']['items'] ?? null;
+  if (!is_array($items)) return mp_structured_documents($card);
+  unset($card['documents']);
+  $docs=mp_structured_documents($card);
+  foreach ($items as $item) {
+    $type=(string)($item['type'] ?? '');
+    if (!ctype_digit($type)) {
+      $docs=array_merge($docs,mp_structured_documents(['documents'=>[$item]]));
+      continue;
+    }
+    $kind=['1'=>'Certificate','2'=>'Declaration'][$type] ?? '';
+    if (!$kind) continue;
+    $verdict=$item['verdict'] ?? [];
+    $passed=($verdict['verified'] ?? true) === true && ($verdict['status'] ?? 1) === 1
+      && (isset($verdict['verified']) || isset($verdict['status']));
+    $doc=mp_document_record(mp_fact_text($item['number'] ?? ''),$kind,'',$passed?'approved':'wb:unverified',
+      !empty($item['isEndless']) ? '' : mp_fact_text($item['endDate'] ?? ''));
+    if ($doc) $docs[]=$doc+['starts'=>mp_fact_text($item['startDate'] ?? '')];
+  }
+  return $docs;
+}
+
 function mp_structured_documents(array $card): array {
   $documents = [];
   foreach (['compliance','certification'] as $container) {
@@ -226,7 +249,7 @@ function mp_merge_documents(array $older, array $newer): array {
     // A card label cannot override the status read from the document API.
     if (!empty($prior['status']) && in_array($doc['status'] ?? '', ['', 'listed'], true)) continue;
     // A bare duplicate in the description must not strip a known expiry or registry URL.
-    foreach (['expires', 'url'] as $field) {
+    foreach (['starts', 'expires', 'url'] as $field) {
       if (empty($doc[$field]) && !empty($prior[$field])) $doc[$field] = $prior[$field];
     }
     $docs[$id] = $doc;

@@ -89,7 +89,7 @@ function a_market_product_sources(array $sources, int $productId): void {
   $labels = ['wb' => 'Wildberries', 'ozon' => 'Ozon', 'ymarket' => 'Яндекс Маркет'];
   $docLabels = ['Certificate' => 'Сертификат', 'Declaration' => 'Декларация'];
   $statuses = ['approved' => 'одобрен', 'listed' => 'указан в кабинете', 'awaiting_verification' => 'ожидает проверки',
-    'verification' => 'на проверке', 'declined' => 'отклонён'];
+    'verification' => 'на проверке', 'declined' => 'отклонён', 'wb:unverified'=>'WB не подтвердил документ'];
   ?>
   <section class="a-step">
     <h3>Данные из кабинетов продавца</h3>
@@ -97,6 +97,9 @@ function a_market_product_sources(array $sources, int $productId): void {
       <details class="a-details">
         <summary><?= h($labels[$market] ?? $market) ?> · <?= h($facts['fetched_at']) ?></summary>
         <?php if (!empty($facts['offer_code'])): ?><p class="a-hint">Артикул на площадке <b><?= h($facts['offer_code']) ?></b></p><?php endif; ?>
+        <?php if (!empty($facts['wb_exclude_documents'])): ?>
+          <p class="a-hint">В WB продавец указал, что документы не требуются. Для Авито подтвердите это отдельно после проверки товара.</p>
+        <?php endif; ?>
         <?php if (($facts['attributes_complete'] ?? true) === false || ($facts['documents_complete'] ?? true) === false): ?>
           <p class="a-hint">Площадка вернула неполный ответ. Данные, полученные ранее, сохранены.</p>
         <?php endif; ?>

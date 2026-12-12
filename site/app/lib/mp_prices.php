@@ -11,26 +11,56 @@ function mp_price_pair($current, $old, $kind) {
 function mp_wb_prices($token, &$errors) {
   $result = []; $ids = [];
   $base = cfg('wb_prices_api') ?: 'https://discounts-prices-api.wildberries.ru';
-  for ($offset=0; $offset<50000; $offset+=1000) {
-    $data = mp_http('GET', $base . '/api/v2/list/goods/filter?limit=1000&offset=' . $offset, ['Authorization: '.$token]);
-    $items = $data['data']['listGoods'] ?? [];
+  $headers = ['Authorization: '.$token];
+  $url = rtrim($base,'/').'/api/v2/list/goods/filter';
+  $consume = static function (array $data, ?array $requested = null) use (&$result, &$ids): int {
+    $items = $data['data']['listGoods'] ?? null;
+    if (!empty($data['error']) || !is_array($items)) throw new RuntimeException('WB не вернул список цен.');
     foreach ($items as $item) {
       $nm=mp_external_id($item['nmID'] ?? '');
-      if ($nm==='' || ($item['currencyIsoCode4217'] ?? 'RUB') !== 'RUB') continue;
+      if ($nm==='' || ($requested !== null && !isset($requested[$nm])) || ($item['currencyIsoCode4217'] ?? 'RUB') !== 'RUB') continue;
       $ids[$nm]=true;
-      $sku=$nm;
       foreach ($item['sizes'] ?? [] as $size) {
-        $p = mp_price_pair($size['discountedPrice'] ?? $size['price'] ?? 0, $size['price'] ?? 0, 'seller');
-        if (!$p) continue;
-        if ($p['old'] !== null) $p['kind']='promotion';
-        $previous=$result[$sku] ?? null;
-        if (!$previous || [$p['kind']!=='promotion',$p['current']] < [$previous['kind']!=='promotion',$previous['current']]) {
-          $result[$sku]=$p+['listing_id'=>$nm];
+        $amount=$size['discountedPrice'] ?? null;
+        if (!is_numeric($amount) || $amount<=0) {
+          if (!empty($item['discount'])) continue;
+          $amount=$size['price'] ?? 0;
         }
+        if (!is_numeric($amount)) continue;
+        $pair=mp_price_pair($amount,$size['price'] ?? 0,'seller');
+        if (!$pair) continue;
+        if ($pair['old']!==null) $pair['kind']='promotion';
+        if (!isset($result[$nm]) || $pair['current']<$result[$nm]['current']) $result[$nm]=$pair+['listing_id'=>$nm];
       }
     }
-    if (count($items)<1000) break;
+    return count($items);
+  };
+  $expected = [];
+  foreach (q_all("SELECT external_id FROM mp_product_ids WHERE market='wb' AND retired=0 AND product_id IS NOT NULL") as $row) {
+    if ($nm=mp_external_id($row['external_id'])) $expected[$nm]=true;
   }
+  for ($offset=0; $offset<50000; $offset+=1000) {
+    if ($offset) usleep(610000);
+    try {
+      if ($consume(mp_http('GET',$url.'?limit=1000&offset='.$offset,$headers))<1000) break;
+    } catch (RuntimeException $e) {
+      $errors[]='WB · список цен: '.$e->getMessage();
+      if (!$expected) return $result;
+      break;
+    }
+  }
+  // Cards may appear in Content before they reach the paginated price listing.
+  foreach (array_chunk(array_keys(array_diff_key($expected,$result)),1000) as $chunk) {
+    usleep(610000);
+    try {
+      $data=mp_http('POST',$url,$headers,['nmList'=>array_map('intval',$chunk)]);
+      $consume($data,array_fill_keys($chunk,true));
+    } catch (RuntimeException $e) {
+      $errors[]='WB · запрос цен по nmID: '.$e->getMessage();
+      if ($e->getCode()===429) break;
+    }
+  }
+  $ids += $expected;
   // Витрина возвращает цены в копейках. Часть карточек может отсутствовать в этом регионе.
   $hosts = cfg('wb_public_price_api') ? [cfg('wb_public_price_api')] : [
     'https://card.wb.ru/cards/v4/detail',
@@ -52,7 +82,7 @@ function mp_wb_prices($token, &$errors) {
         break;
       } catch (Throwable $e) { /* Another storefront URL can still answer. */ }
     }
-    if ($items === null && $publicEndpoint === null) break;
+    if ($items === null) break;
     foreach ($items ?? [] as $item) {
       $sku=mp_external_id($item['id'] ?? '');
       if ($sku==='' || !isset($ids[$sku])) continue;
@@ -63,13 +93,13 @@ function mp_wb_prices($token, &$errors) {
       foreach ($item['sizes'] ?? [] as $size) {
         $price = $size['price'] ?? [];
         $p = mp_price_pair(($price['product'] ?? 0)/100,($price['basic'] ?? 0)/100,'display');
-        if ($p && $p['old'] !== null && (!$best || $p['current']<$best['current'])) $best=$p;
+        if ($p && (!$best || $p['current']<$best['current'])) $best=$p;
       }
       if ($best) $result[$sku]=$best+['listing_id'=>$sku];
     }
   }
-  $display = count(array_filter($result,fn($p)=>$p['kind']==='display'));
-  if ($display<count($ids)) $errors[]='WB: цена витрины подтверждена для '.$display.' из '.count($ids).' карточек. Для остальных используется действующая скидка продавца, если API её вернул.';
+  $missing=array_diff_key($expected,$result);
+  if ($missing) $errors[]='WB не вернул цену для '.count($missing).' карточек после повторной проверки по nmID. Примеры: '.implode(', ',array_slice(array_keys($missing),0,10)).'.';
   if ($publicCards>=2 && count($storeIds)===1 && reset($storeIds)===$publicCards) {
     setting_save('wb_discovered_shop','https://www.wildberries.ru/seller/'.array_key_first($storeIds));
   }
@@ -162,7 +192,7 @@ function mp_price_archive(array $previous, string $code): array {
   $archive=$previous['archive'] ?? [];
   foreach ($previous['items'] ?? [] as $pair) {
     if (!mp_buyer_price($pair) && !mp_promotion_price($pair) &&
-        !($code==='ymarket' && ($pair['kind'] ?? '')==='seller')) continue;
+        !(in_array($code,['ymarket','wb'],true) && ($pair['kind'] ?? '')==='seller')) continue;
     if (!empty($pair['listing_id'])) $archive['listings'][(string)$pair['listing_id']]=$pair;
     if (!empty($pair['external_id'])) $archive['external'][(string)$pair['external_id']]=$pair;
   }
@@ -182,9 +212,9 @@ function mp_refresh_prices($cfg,&$errors) {
       try {
         if ($code==='wb' && $cfg['wb_token']) $prices=mp_wb_prices($cfg['wb_token'],$errors);
         elseif ($code==='ozon' && $cfg['ozon_client_id'] && $cfg['ozon_api_key']) $prices=mp_ozon_prices($cfg,$errors);
-        elseif ($code==='ymarket' && !empty($cfg['ymarket_token']) && !empty($cfg['ymarket_business_id'])) $prices=mp_ymarket_prices($cfg);
+        elseif (in_array($code,['ymarket','wb'],true) && !empty($cfg['ymarket_token']) && !empty($cfg['ymarket_business_id'])) $prices=mp_ymarket_prices($cfg);
         else continue;
-        if (!$prices && !empty($saved[$code]['items'])) { $errors[]=strtoupper($code).' · API вернул пустой список цен'; continue; }
+        if (!$prices && $code!=='wb' && !empty($saved[$code]['items'])) { $errors[]=strtoupper($code).' · API вернул пустой список цен'; continue; }
         $listings=[]; $externalIds=[];
         foreach ($prices as $sku=>$price) {
           if (!empty($price['listing_id'])) {
@@ -202,7 +232,7 @@ function mp_refresh_prices($cfg,&$errors) {
           'ozon'=>(string)$cfg['ozon_client_id'],
           'ymarket'=>mp_ymarket_scope($cfg),
         };
-        $archive=mp_price_archive($old,$code);
+        $archive=isset($old['scope']) && $old['scope']!==$scope ? [] : mp_price_archive($old,$code);
         $legacy=$code==='ymarket' ? ($old['legacy_items'] ?? (empty($old['scope']) ? ($old['items'] ?? []) : [])) : [];
         $saved[$code]=['at'=>time(),'scope'=>$scope,'items'=>$prices,'listing_skus'=>$listings,'external_skus'=>$externalIds,'archive'=>$archive,'legacy_items'=>$legacy];
       } catch (Throwable $e) { $errors[]=strtoupper($code).' · цены: '.$e->getMessage(); }

@@ -10,7 +10,9 @@ $showEditorLink = $editorShortcut !== '' && admin_user_quiet();
 if (!preview_mode()) { try { q('UPDATE products SET views = views + 1 WHERE id = ?', [$p['id']]); } catch (Throwable $e) {} }
 
 $title = $p['seo_title'] ?: $p['name'] . ' — артикул ' . $p['sku'] . ' | AVTO-M';
-$desc = $p['seo_desc'] ?: md_plain($p['name'] . '. ' . ($p['short'] ?: '') . ' Совместимость: ' . compat_short($p, 4) . '.', 165);
+$fitText = trim(compat_short($p, 4));
+$desc = $p['seo_desc'] ?: md_plain($p['name'] . ' · ' . $p['sku'] . '. ' .
+  ($fitText !== '' ? 'Совместимость: ' . $fitText . '. ' : '') . ($p['short'] ?: 'Проверка применимости по VIN в AVTO-M.'), 165);
 meta('title', $title);
 meta('desc', $desc);
 meta('canonical', $url);

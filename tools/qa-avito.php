@@ -414,3 +414,28 @@ mp_save_product_payloads($good, 'ozon', '1234', ['certificates_partial'=>[['id'=
 mp_save_product_payloads($good, 'ozon', '1234', ['certificates'=>[]]);
 avito_check_test(!isset(mp_product_payloads($good, 'ozon')['ozon']['certificates_partial']), 'Old partial response remained after full import.');
 echo "OK: document expiry retained and superseded partial response cleared\n";
+
+$core=['Title'=>'Газовый упор Hyundai Tucson','Description'=>'Описание детали','Images'=>['https://avto-m.example/p.jpg']];
+$ambiguous=array_map(static fn($tag)=>['tag'=>$tag,'content'=>[['field_type'=>'input'],['field_type'=>'input']]],array_keys($core));
+$resolved=avito_schema_apply($sourceProduct, [], $ambiguous, $core, ['original'=>''], [], [], false);
+avito_check_test($resolved['ad']===$core,'Overlapping schema rules erased the core listing.');
+$writer=new XMLWriter();
+$writer->openMemory();
+avito_xml_ad($writer,$resolved['ad']);
+$written=simplexml_load_string($writer->outputMemory());
+avito_check_test((string)$written->Title===$core['Title'] && (string)$written->Description===$core['Description'] &&
+  (string)$written->Images->Image['url']===$core['Images'][0],'Incomplete XML after applying schema.');
+$wbDoc=['type'=>2,'number'=>'ЕАЭС RU Д-TEST.AA01.00977','verdict'=>['verified'=>true,'status'=>1],'endDate'=>'2099-01-01'];
+foreach (['approved','expired','rejected','future'] as $state) {
+  $entry=$wbDoc;
+  if ($state==='expired') $entry['endDate']='2001-01-01';
+  if ($state==='rejected') $entry['verdict']['verified']=false;
+  if ($state==='future') $entry['startDate']='2098-01-01';
+  $docs=mp_wb_documents(['documents'=>['items'=>[$entry]]]);
+  $validated=avito_documents(['_mp_sources'=>['wb'=>['documents'=>$docs]]]);
+  avito_check_test(isset($validated['Declaration'])===($state==='approved'),'Wrong document state: '.$state);
+}
+avito_check_test(!avito_dated_cars('Не подходит для: Hyundai Tucson SUV 2004-2010') &&
+  !avito_dated_cars('Hyundai Tucson 2010-2012') &&
+  count(avito_dated_cars('Подходят для: Volkswagen Passat B5 sedan 2000-2005'))===1,'Fitment inference is ambiguous.');
+echo "OK: XML core fields, WB document verification, vehicle fitment and exclusions\n";

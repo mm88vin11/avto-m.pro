@@ -89,9 +89,11 @@ function mp_wb_content($token) {
     $description = (string)($c['description'] ?? '');
     $attrs = mp_merge_named_values($attrs, mp_labelled_product_fields($description));
     $attrs = mp_merge_named_values($attrs, mp_structured_product_attributes($c));
-    $docs = mp_structured_documents($c);
+    $docs = mp_wb_documents($c);
     $facts = mp_product_facts($attrs, [], $docs);
-    $documentsComplete = is_array($c['certificates'] ?? null) || is_array($c['documents'] ?? null);
+    $documentsComplete = is_array($c['certificates'] ?? null) || is_array($c['documents']['items'] ?? null)
+      || (is_array($c['documents'] ?? null) && array_is_list($c['documents'])) || ($c['documents']['excludeDocuments'] ?? false) === true;
+    if (isset($c['documents']['excludeDocuments'])) $facts['wb_exclude_documents'] = $c['documents']['excludeDocuments'] === true;
     yield [$c['vendorCode'] ?? '', $c['description'] ?? '', $attrs, $photos, $c['title'] ?? '', $c['subjectName'] ?? '', !empty($c['nmID']) ? 'https://www.wildberries.ru/catalog/' . (int)$c['nmID'] . '/detail.aspx' : '', $c['brand'] ?? '', mp_external_id($c['nmID'] ?? ''),$auto[$c['subjectID'] ?? 0] ?? '', $facts, $documentsComplete, is_array($c['characteristics'] ?? null), ['card' => $c]];
   }
 }

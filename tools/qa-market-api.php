@@ -21,6 +21,10 @@ $declaration = 'ЕАЭС RU Д-TEST.AA01.29152';
 $ids = range(1, 1000);
 $which = static fn($sku) => (int)substr((string)$sku, 3);
 $result = match ($path) {
+  '/api/v2/list/goods/filter' => ['data'=>['listGoods'=>array_map(static fn($nm)=>[
+    'nmID'=>$nm,'currencyIsoCode4217'=>'RUB','sizes'=>[['price'=>1234,'discountedPrice'=>1234]],
+  ],$request['nmList'] ?? range(100001,100999))]],
+  '/display' => ['products'=>[]],
   '/content/v2/object/parent/all' => ['data'=>[]],
   '/content/v2/get/cards/list' => (function () use ($request, $certificate, $tn, $ok) {
     $offset = max(0, (int)($request['settings']['cursor']['nmID'] ?? 100000) - 100000);

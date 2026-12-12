@@ -81,6 +81,7 @@ function av_row(array $row, array $cats, string $back): string {
             <div class="discount-step"><input id="avd-<?= $id ?>" name="discount" type="number" min="0" max="90" step="any" inputmode="decimal" value="<?= $it['discount'] !== null ? h(av_pct($it['discount'])) : '' ?>" placeholder="<?= h(av_pct($pr['inherited_discount'])) ?>" title="Пустое поле — скидка <?= h($pr['inherited_from']) ?>" data-percent-step><div class="discount-step-buttons"><button type="button" data-discount-step="-1" aria-label="Уменьшить скидку">−</button><button type="button" data-discount-step="1" aria-label="Увеличить скидку">+</button></div></div></div>
           <div class="av-pc av-pc-total"><span>Цена на Авито</span><output data-avito-total><?= $pr['price'] !== null ? h(av_rub($pr['price'])) : '—' ?></output></div>
         </div>
+        <p class="a-hint">WB · <?= h($pr['wb_basis']) ?><?php if ($pr['wb'] === null): ?>. Проверьте номер WB и <a href="/admin/products/mp">результат обновления цен</a>.<?php endif; ?></p>
         <label class="av-inline-field">Своя цена, ₽<input name="price_fixed" inputmode="numeric" value="<?= $it['price_fixed'] ? (int)$it['price_fixed'] : '' ?>" placeholder="Автоматически от WB"></label>
         <small class="av-inline-hint">Пустая скидка — <?= h($pr['inherited_from']) ?>. Своя цена имеет приоритет.</small>
       </section>
@@ -365,7 +366,7 @@ if ($sub === 'codes') {
 if ($sub === 'audit') {
   @set_time_limit(120);
   @ini_set('memory_limit', '512M');
-  $catalog = avito_catalog(null, false, !isset($_GET['download']));
+  $catalog = avito_catalog(null, false, true);
   $cats = categories_all(false);
   $rules = avito_cat_rules();
   $classificationTags = $documentTags = [];
@@ -422,7 +423,7 @@ if ($sub === 'audit') {
     $out=fopen('php://output','w'); fwrite($out,"\xEF\xBB\xBF");
     fputcsv($out,['ID товара','Артикул','Категория','На сайте','ID объявления','В предыдущем XML','В текущем расчёте','Причина отбора','Заголовок','OEM','Источник OEM','Найденные номера','Бренд','Страна','ТН ВЭД','ОКПД 2','Цена','Наличие','Вес, кг','Длина, см','Ширина, см','Высота, см','Фото','Совместимые авто','Описание','Ошибки','Предупреждения','Статус Авито','Источник описания','Удалено фрагментов','Исходное описание','Состояние','Вид объявления','Раздел Авито','Уточнение раздела','Способ связи','Адрес','Доставка','Оригинальность','НДС','Оплата размещения','Номер оригинала из карточки','Номер сертификата','Номер декларации','Все поля XML (JSON)','Wildberries · данные API (JSON)','Ozon · данные API (JSON)','Яндекс Маркет · данные API (JSON)',
       'Коды на карточке сайта (JSON)','Разрешительные документы на сайте (JSON)','Есть в сохранённом XML',
-      'Сохранённый XML · коды и документы (JSON)','Дата сохранённого XML','Последние сообщения Авито (JSON)','Дата статуса Авито'],';', '"','');
+      'Сохранённый XML · коды и документы (JSON)','Дата сохранённого XML','Последние сообщения Авито (JSON)','Дата статуса Авито','Номер WB','Базовая цена WB','Источник цены WB'],';', '"','');
     $safe = fn($v) => preg_match('~^[\s\x{FEFF}]*[=+@\-]|^[\t\r\n]~u',(string)$v) ? "'".(string)$v : (string)$v;
     foreach ($rows as $id=>$row) {
       $p=$row['p'];$ad=$row['ad'];$o=$row['oem_info'];
@@ -433,14 +434,15 @@ if ($sub === 'audit') {
       foreach (['wb', 'ozon', 'ymarket'] as $market) {
         $facts = $sources[$market] ?? [];
         $v[] = $facts ? $json(array_intersect_key($facts, array_flip(['codes','documents','attributes_complete',
-          'documents_complete','fetched_at','offer_code','payload_sections']))) : '';
+          'documents_complete','wb_exclude_documents','fetched_at','offer_code','payload_sections']))) : '';
       }
       $visibleCodes = array_intersect_key(product_public_specs($p), array_flip(['trade-tnved', 'trade-okpd2', 'trade-ean']));
       $saved = $savedXml[$ad['Id']] ?? null;
       array_push($v, $p['published'] ? $json($visibleCodes) : '',
         $p['published'] ? $json(product_public_documents($p)) : '',
         $savedXml === null ? 'XML недоступен' : ($saved === null ? 'Нет' : 'Да'), $saved === null ? '' : $json($saved),
-        $savedXml === null ? '' : $savedAt, $row['item']['messages'] ?? '', $row['item']['status_at'] ?? '');
+        $savedXml === null ? '' : $savedAt, $row['item']['messages'] ?? '', $row['item']['status_at'] ?? '',
+        mp_wb_product_nm($p), $row['price']['wb'] ?? '', $row['price']['wb_basis'] ?? '');
       fputcsv($out,array_map($safe,$v),';','"','');
     }
     fclose($out);exit;

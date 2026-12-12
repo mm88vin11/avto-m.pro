@@ -81,6 +81,7 @@ if (a_require_post()) {
     }
     $new['links'] = ($_POST['links'] ?? '') === 'all' ? 'all' : 'empty';
     unset($new['price']);
+    if (isset($_POST['wb_regular_present'])) $new['wb_regular'] = !empty($_POST['wb_regular']) ? '1' : '0';
     $new['promotion'] = !empty($_POST['promotion']) ? '1' : '0';
     $new['stock'] = !empty($_POST['stock']) ? '1' : '0';
     $new['auto'] = !empty($_POST['auto']) ? '1' : '0';
@@ -111,10 +112,26 @@ a_head('Маркетплейсы', '/products');
 <?php if ($priceStatus): ?>
 <section class="a-card">
   <h2>Проверка цен площадок</h2>
+  <?php
+    $wbMissing=[];
+    $wbSnapshot=setting_raw('mp_display_prices')['wb'] ?? [];
+    foreach ($publishedProducts as $entry) {
+      $nm=mp_wb_product_nm($entry);
+      if ($nm!=='' && empty($wbSnapshot['items'][$wbSnapshot['listing_skus'][$nm] ?? $nm]['current'])) $wbMissing[]=$entry;
+    }
+  ?>
+  <?php if ($wbMissing): ?>
+    <details class="a-details"><summary>WB не вернул свежую цену · <?= count($wbMissing) ?></summary>
+      <p class="a-hint">Проверьте привязку по номеру WB. На сайте может использоваться предыдущая или ручная цена. При следующем обновлении сайт снова запросит недостающие цены.</p>
+      <ul class="import-results"><?php foreach ($wbMissing as $entry): ?>
+        <li><a href="/admin/products/<?= (int)$entry['id'] ?>"><?= h($entry['sku']) ?></a> · WB <?= h(mp_wb_product_nm($entry)) ?></li>
+      <?php endforeach; ?></ul>
+    </details>
+  <?php endif; ?>
   <?php foreach ($priceStatus as $code=>$st): ?>
-    <p><b><?= h(marketplaces_all()[$code]['name'] ?? $code) ?></b> · <?= $st['buyer'] ?> цен покупателя, <?= $st['promotion'] ?> цен со скидкой продавца из <?= $st['count'] ?> полученных. Обновлено <?= h(date('d.m H:i',$st['at'])) ?>.</p>
+    <p><b><?= h(marketplaces_all()[$code]['name'] ?? $code) ?></b> · <?= $st['buyer'] ?> цен покупателя, <?= $st['promotion'] ?> цен со скидкой продавца, <?= $st['count']-$st['buyer']-$st['promotion'] ?> обычных цен из <?= $st['count'] ?> полученных. Обновлено <?= h(date('d.m H:i',$st['at'])) ?>.</p>
   <?php endforeach; ?>
-  <p class="a-hint">В первую очередь используется цена покупателя. Для остальных позиций можно включить цены с действующей скидкой продавца по API. Цены с картой также можно подтвердить вручную или загрузить из таблицы.</p>
+  <p class="a-hint">В первую очередь используется цена покупателя. Для остальных позиций можно включить цены продавца WB, в том числе без скидки, и акционные цены Ozon. Цены с картой также можно подтвердить вручную или загрузить из таблицы.</p>
 </section>
 <?php endif; ?>
 
@@ -207,7 +224,9 @@ a_head('Маркетплейсы', '/products');
     <h2>Что подгружать</h2>
     <?= a_field('links', 'Ссылки на карточки', $cfg['links'], ['type' => 'select', 'options' => ['empty' => 'Только там, где ссылки нет', 'all' => 'Обновлять все ссылки']]) ?>
     <p class="a-hint">Товары, фото, ссылки и последние полученные цены хранятся на сайте. Очистка или смена ключа их не удаляет. Новый ответ обновляет данные сопоставленных карточек. Источник цены и дополнительная скидка настраиваются в списке товаров.</p>
-    <?= a_check('promotion', 'Использовать обычную цену со скидкой', ($cfg['promotion'] ?? '1') === '1', 'Если цены покупателя нет, использовать подтверждённую скидку продавца Ozon или WB.') ?>
+    <input type="hidden" name="wb_regular_present" value="1">
+    <?= a_check('wb_regular', 'Использовать обычную цену WB без скидки', ($cfg['wb_regular'] ?? '1') === '1', 'Если витрина недоступна, брать обычную цену из API продавца WB. Это влияет на расчёт цены сайта и Авито.') ?>
+    <?= a_check('promotion', 'Использовать цены со скидкой продавца', ($cfg['promotion'] ?? '1') === '1', 'Если цены покупателя нет, использовать подтверждённую скидку продавца Ozon или WB.') ?>
     <?= a_check('stock', 'Наличие с маркетплейсов', $cfg['stock'] === '1', 'Есть остаток на складе маркетплейса — «В наличии», нет — «Под заказ».') ?>
     <?= a_check('auto', 'Обновлять каждый день автоматически', $cfg['auto'] === '1', 'Работает вместе с ежедневной резервной копией (планировщик на хостинге, docs/DEPLOY.md).') ?>
     <div class="a-btns">

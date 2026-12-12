@@ -51,7 +51,7 @@ function mp_buyer_price(array $pair): ?float {
   $amount = (float)($pair['current'] ?? 0);
   $kind = $pair['kind'] ?? '';
   if ($amount <= 0) return null;
-  if (in_array($kind, ['card','verified'], true) || ($kind === 'display' && (float)($pair['old'] ?? 0) > $amount)) return $amount;
+  if (in_array($kind, ['card','verified'], true) || ($kind === 'display' && (empty($pair['old']) || (float)$pair['old'] > $amount))) return $amount;
   return null;
 }
 
@@ -88,8 +88,8 @@ function mp_price_snapshot_pair(array $snap, array $product, string $code): arra
     // New snapshots are indexed by nmID. Old snapshots contain a listing-to-seller-code index.
     $index=$snap['listing_skus'][$nm] ?? $nm;
     $pair=$snap['items'][$index] ?? [];
-    if ((string)($pair['listing_id'] ?? '')!==$nm) return $previous;
-    return mp_buyer_price($pair) || mp_promotion_price($pair) || !$previous ? $pair : $previous;
+    if ((string)($pair['listing_id'] ?? '')!==$nm) return $previous ? $previous+['archived'=>true] : [];
+    return ($pair['current'] ?? 0)>0 ? $pair : $previous;
   }
   $listing = mp_price_listing_id($code,(string)($product['links'][$code] ?? $product[$code.'_url'] ?? ''));
   $externalId = (string)($product['market_ids'][$code] ?? '');
@@ -121,22 +121,23 @@ function mp_price_snapshot_pair(array $snap, array $product, string $code): arra
 }
 
 function mp_calculation_inputs(array $snapshots, array $product, array $manual, $rule = null): array {
-  static $allowPromotion;
-  $allowPromotion ??= (setting_raw('mp_api')['promotion'] ?? '1') === '1';
+  $options = setting_raw('mp_api') ?: [];
+  $allowPromotion = ($options['promotion'] ?? '1') === '1';
+  $allowSeller = ($options['wb_regular'] ?? '1') === '1';
   $prices = [];
   $basis = [];
   $automatic = [];
   foreach (mp_price_markets() as $code => $_) {
     $pair = mp_price_snapshot_pair($snapshots[$code] ?? [],$product,$code);
     $automatic[$code] = mp_buyer_price($pair) ?? ($allowPromotion ? mp_promotion_price($pair) : null);
-    if ($code==='ymarket' && ($pair['kind'] ?? '')==='seller' && (float)($pair['current'] ?? 0)>0) $automatic[$code]=(float)$pair['current'];
+    if (($code==='ymarket' || ($code==='wb' && $allowSeller)) && ($pair['kind'] ?? '')==='seller' && (float)($pair['current'] ?? 0)>0) $automatic[$code]=(float)$pair['current'];
     $confirmed = mp_buyer_price($manual[$code] ?? []);
     $prices[$code] = $confirmed ?? $automatic[$code];
     $basis[$code] = $confirmed !== null ? 'Из таблицы или вручную'
       : ($automatic[$code] === null ? 'Цена покупателя не получена'
-      : match ($pair['kind']) {
-        'card'=>'Цена с картой площадки', 'promotion'=>'Скидка продавца по API', 'seller'=>'Цена продавца по API', default=>'Витрина · скидка площадки',
-      });
+      : (!empty($pair['archived']) ? 'Последняя сохранённая цена, новая не получена' : match ($pair['kind']) {
+        'card'=>'Цена с картой площадки', 'promotion'=>'Скидка продавца по API', 'seller'=>'Цена продавца по API', default=>'Цена на витрине',
+      }));
   }
   $eligible = $rule['markets'] ?? array_keys(mp_price_markets());
   $selected = array_intersect_key($prices, array_flip($eligible));

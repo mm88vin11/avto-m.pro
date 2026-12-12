@@ -26,6 +26,7 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <meta name="theme-color" content="#0a1f4d">
 <meta name="format-detection" content="telephone=no">
 <link rel="icon" href="<?= h(site_icon('ico')) ?>" sizes="48x48">
+<link rel="icon" type="image/png" sizes="16x16" href="<?= h(site_icon(16)) ?>">
 <link rel="icon" type="image/png" sizes="32x32" href="<?= h(site_icon(32)) ?>">
 <link rel="icon" type="image/png" sizes="192x192" href="<?= h(site_icon(192)) ?>">
 <link rel="apple-touch-icon" href="<?= h(site_icon(180)) ?>">
@@ -38,11 +39,17 @@ $sections = [['/', 'Главная'], ['/catalog', 'Продукция'], ['/pod
 <?php if ($canon): ?><meta property="og:url" content="<?= h(site_url($canon)) ?>">
 <?php endif; ?>
 <meta property="og:image" content="<?= h($og) ?>">
-<?php if (!isset($M['og_image']) || !str_starts_with($M['og_image'],'https://') || str_starts_with($M['og_image'],rtrim(cfg('site_url'),'/').'/')): ?>
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
+<?php
+$ogPath = parse_url($og, PHP_URL_PATH);
+$ogSize = str_starts_with($og, rtrim(cfg('site_url'),'/').'/') && $ogPath
+  ? @getimagesize(WEB_DIR . substr($ogPath, strlen(BASE))) : false;
+if ($ogSize): ?>
+<meta property="og:image:width" content="<?= (int)$ogSize[0] ?>">
+<meta property="og:image:height" content="<?= (int)$ogSize[1] ?>">
+<meta property="og:image:type" content="<?= h($ogSize['mime']) ?>">
 <?php endif; ?>
-<meta property="og:image:alt" content="AVTO-M — автозапчасти с подбором по автомобилю">
+<meta property="og:image:alt" content="<?= h($M['og_title'] ?? $title) ?>">
+<meta name="twitter:image:alt" content="<?= h($M['og_title'] ?? $title) ?>">
 <meta name="twitter:image" content="<?= h($og) ?>">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="<?= h($M['og_title'] ?? $title) ?>">
