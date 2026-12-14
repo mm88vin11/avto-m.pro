@@ -9,7 +9,7 @@ if (defined('AVTOM_BOOTED')) return;
 define('AVTOM_BOOTED', 1);
 define('APP_DIR', dirname(__DIR__));
 define('WEB_DIR', dirname(APP_DIR));
-define('APP_VERSION', '2.9.20');
+define('APP_VERSION', '2.10.0');
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
@@ -68,6 +68,7 @@ if (!is_dir(cfg('data_dir'))) @mkdir(cfg('data_dir'), 0750, true);
 ini_set('error_log', cfg('data_dir') . '/error.log');
 
 require __DIR__ . '/helpers.php';
+require __DIR__ . '/accounts.php';
 require __DIR__ . '/db.php';
 require __DIR__ . '/content.php';
 require __DIR__ . '/catalog.php';

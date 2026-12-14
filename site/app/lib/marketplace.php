@@ -12,7 +12,7 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 require_once __DIR__ . '/mp_prices.php';
 
 function mp_api_settings() {
-  return array_replace(['ozon_client_id' => '', 'ozon_api_key' => '', 'wb_token' => '', 'ymarket_token' => '', 'ymarket_business_id' => '', 'links' => 'empty', 'stock' => '0', 'auto' => '0'], setting_raw('mp_api') ?: []);
+  return array_replace(['create_other'=>true,'ozon_client_id' => '', 'ozon_api_key' => '', 'wb_token' => '', 'ymarket_token' => '', 'ymarket_business_id' => '', 'links' => 'empty', 'stock' => '0', 'auto' => '0'], setting_raw('mp_api') ?: []);
 }
 
 /** Запрос к API. Возвращает массив из JSON или бросает исключение с понятным текстом */

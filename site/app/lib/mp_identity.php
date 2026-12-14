@@ -101,6 +101,9 @@ function mp_wb_resolve_product(string $externalId, string $offer, string $link):
 
 /** Resolve within a marketplace first. The seller code can bootstrap a candidate with a free slot. */
 function mp_resolve_product(string $code, string $externalId, string $offer, string $link): array {
+  if ($externalId!=='' && ($owner=q_val('SELECT shop_id FROM mp_product_ids WHERE market=? AND external_id=?',[$code,$externalId]))!==null && (int)$owner!==shop_id('mp')) {
+    throw new DomainException('Этот ID уже привязан к другому магазину. Проверьте ключи продавца.');
+  }
   if ($code==='wb') return mp_wb_resolve_product($externalId,$offer,$link);
   $result = ['id'=>0, 'deleted'=>false];
   $identity = $externalId !== '' ? q_one('SELECT product_id,retired,listing_key FROM mp_product_ids WHERE market=? AND external_id=?', [$code,$externalId]) : null;
@@ -141,7 +144,7 @@ function mp_identity_save(int $id, string $code, string $externalId, string $off
   if ($code==='wb' && $offer==='') $offer=(string)q_val('SELECT offer_code FROM mp_product_ids WHERE market=? AND external_id=?',[$code,$externalId]);
   $key = mp_link_key($code,$link);
   $relinked = $key !== '' && mp_link_key($code,mp_product_link($id,$code)) === $key;
-  return q("INSERT INTO mp_product_ids(market,external_id,product_id,offer_code,listing_key) VALUES(?,?,?,?,?)
+  return q("INSERT INTO mp_product_ids(market,external_id,product_id,offer_code,listing_key,shop_id) VALUES(?,?,?,?,?,?)
     ON CONFLICT(market,external_id) DO UPDATE SET
       product_id=excluded.product_id,offer_code=excluded.offer_code,retired=0,
       listing_key=CASE WHEN excluded.listing_key<>'' THEN excluded.listing_key ELSE mp_product_ids.listing_key END
@@ -149,7 +152,7 @@ function mp_identity_save(int $id, string $code, string $externalId, string $off
       OR (retired=1 AND ? AND mp_product_ids.listing_key=excluded.listing_key))
       AND (mp_product_ids.product_id IS NULL OR mp_product_ids.offer_code<>excluded.offer_code
         OR (excluded.listing_key<>'' AND mp_product_ids.listing_key<>excluded.listing_key))",
-    [$code,$externalId,$id,$offer,$key,$restore ? 1 : 0,$relinked ? 1 : 0])->rowCount() > 0;
+    [$code,$externalId,$id,$offer,$key,shop_id('mp'),$restore ? 1 : 0,$relinked ? 1 : 0])->rowCount() > 0;
 }
 
 /** Only GS1 codes with a valid check digit can corroborate an offer rename. */
@@ -179,7 +182,7 @@ function mp_ymarket_renames(string $business, array $cards): array {
   $byKey = [];
   foreach (q_all("SELECT i.external_id,i.product_id,i.listing_key,c.payload FROM mp_product_ids i
     JOIN mp_product_content c ON c.product_id=i.product_id AND c.market=i.market AND c.external_id=i.external_id
-    WHERE i.market='ymarket' AND i.external_id LIKE ? AND i.retired=0 AND i.listing_key<>''", [$business . ':%']) as $row) {
+    WHERE i.market='ymarket' AND i.external_id LIKE ? AND i.retired=0 AND i.listing_key<>'' AND i.shop_id=?", [$business . ':%',shop_id('mp')]) as $row) {
     $byKey[$row['listing_key']][] = $row;
   }
   $renames = [];
@@ -204,8 +207,8 @@ function mp_apply_ymarket_rename(array $old, string $next, string $offer): void 
     WHERE market='ymarket' AND external_id=? AND product_id=? AND listing_key=? AND retired=0",
     [$old['external_id'], $old['product_id'], $old['listing_key']]);
   if ($updated->rowCount() !== 1) throw new DomainException('Привязка Яндекс Маркета изменилась во время импорта.');
-  q("INSERT INTO mp_product_ids (market,external_id,product_id,offer_code,listing_key) VALUES ('ymarket',?,?,?,?)",
-    [$next, $old['product_id'], $offer, $old['listing_key']]);
+  q("INSERT INTO mp_product_ids (market,external_id,product_id,offer_code,listing_key,shop_id) VALUES ('ymarket',?,?,?,?,?)",
+    [$next, $old['product_id'], $offer, $old['listing_key'],shop_id('mp')]);
   q("UPDATE mp_product_content SET external_id=? WHERE product_id=? AND market='ymarket' AND external_id=?", [$next, $old['product_id'], $old['external_id']]);
   q("UPDATE mp_product_payloads SET external_id=? WHERE product_id=? AND market='ymarket' AND external_id=?", [$next, $old['product_id'], $old['external_id']]);
 }

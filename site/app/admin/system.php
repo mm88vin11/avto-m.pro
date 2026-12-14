@@ -34,11 +34,17 @@ if ($sec === 'settings') {
     $new['metrika_id'] = preg_replace('~\D~', '', $new['metrika_id']);
     $new['bodies'] = array_values(array_filter(array_map('trim', preg_split("~\r?\n|,~", (string)($_POST['bodies'] ?? ''))), 'strlen'));
     $errs = [];
+    if ($new['gtm_id']!=='' && !preg_match('~^GTM-[A-Z0-9]{4,16}$~D',$new['gtm_id'])) $errs[]='Проверьте идентификатор Google Tag Manager.';
     if (!phone_norm($new['phone'])) $errs[] = 'Проверьте телефон.';
     foreach (preg_split('~[,;\s]+~', $new['notify_emails'], -1, PREG_SPLIT_NO_EMPTY) as $em) if (!filter_var($em, FILTER_VALIDATE_EMAIL)) $errs[] = 'Проверьте адрес ' . h($em) . '.';
     if ($new['email'] && !filter_var($new['email'], FILTER_VALIDATE_EMAIL)) $errs[] = 'Проверьте почту на сайте.';
     if ($errs) { flash(implode(' ', $errs), 'err'); }
-    else { setting_save('site', $new); version_add('site', 'site', $new, 'publish', 'Настройки сохранены'); flash('Настройки сохранены и уже на сайте.'); }
+    else {
+      setting_save('site', $new);
+      setting_save('analytics_configured',true);
+      version_add('site', 'site', $new, 'publish', 'Настройки сохранены');
+      flash('Настройки сохранены и уже на сайте.');
+    }
     redirect('/admin/settings');
   }
   a_head('Настройки', '/settings');

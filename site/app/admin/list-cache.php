@@ -39,7 +39,7 @@ function admin_avito_list(): array {
   // Allocate stable IDs before taking the generation of a newly imported batch.
   $missing = array_column(q_all('SELECT p.id FROM products p LEFT JOIN avito_items a ON a.product_id=p.id WHERE a.product_id IS NULL'), 'id');
   if ($missing) avito_items($missing);
-  return admin_list_cache('avito', $context, static function () {
+  return admin_list_cache('avito'.(shop_id('avito')?:''), $context, static function () {
     $productKeys = array_flip(['id','sku','name','oem','category_id','published']);
     $itemKeys = array_flip(['in_feed','excluded','avito_url','title','price_fixed','discount','feed_at','test','avito_id']);
     $tags = $rows = [];

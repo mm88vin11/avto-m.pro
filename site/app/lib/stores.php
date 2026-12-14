@@ -47,8 +47,10 @@ function product_links_load(array &$list) {
   try {
     foreach (q_all("SELECT pl.product_id, pl.url, m.code FROM product_links pl JOIN marketplaces m ON m.id = pl.mp_id WHERE pl.product_id IN ($ids)") as $r)
       $list[$r['product_id']]['links'][$r['code']] = $r['url'];
-    foreach (q_all("SELECT product_id,market,external_id FROM mp_product_ids WHERE retired=0 AND product_id IN ($ids)") as $r)
+    foreach (q_all("SELECT product_id,market,external_id,shop_id FROM mp_product_ids WHERE retired=0 AND product_id IN ($ids)") as $r) {
       $list[$r['product_id']]['market_ids'][$r['market']] = $r['external_id'];
+      if ($r['shop_id']) $list[$r['product_id']]['market_shops'][$r['market']] = (int)$r['shop_id'];
+    }
   } catch (Throwable $e) {
     foreach ($list as &$p) foreach (['wb', 'ozon', 'avito'] as $k) if (!empty($p[$k . '_url'])) $p['links'][$k] = $p[$k . '_url'];
     unset($p);

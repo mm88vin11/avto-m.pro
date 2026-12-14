@@ -136,9 +136,12 @@ function mp_ozon_content(array $cfg, array &$errors): Generator {
     if ($card) $payloads['attributes'] = $card;
     if ($documentsComplete) $payloads['certificates'] = $documentPayloads[$id] ?? [];
     elseif (!empty($documentPayloads[$id])) $payloads['certificates_partial'] = $documentPayloads[$id];
-    yield [(string)$sku, $description, $attrs, (array)($card['images'] ?? $info['images'] ?? []),
-      (string)($card['name'] ?? $info['name'] ?? ''), '', $offer['url'],
-      (string)($facts['attributes']['Бренд'][0] ?? ''), $id, '', $facts, $documentsComplete, array_key_exists('payload', $offer) && !empty($detailsRow['complete']), $payloads];
+    $images=array_merge((array)($card['primary_image']??[]),(array)($info['primary_image']??[]),
+      (array)($card['images']??[]),(array)($info['images']??[]));
+    $title=trim((string)($card['name']??'')) ?: ($info['name']??'');
+    yield [(string)$sku, $description, $attrs, $images,
+      (string)$title, (string)($card['category_name']??$info['category_name']??''), $offer['url'],
+      (string)($facts['attributes']['Бренд'][0] ?? $info['brand'] ?? ''), $id, '', $facts, $documentsComplete, array_key_exists('payload', $offer) && !empty($detailsRow['complete']), $payloads];
   }
 }
 
@@ -417,7 +420,7 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
             $deleted = $matched['deleted'] || (!$id && q_val('SELECT 1 FROM mp_excluded_skus WHERE sku=?',[$sku]));
             if ($deleted && !$restoreDeleted) { $stats['deleted_skipped']++; continue; }
             if (!$id && $externalId === '') throw new DomainException('API не вернул ID карточки. Товар не создан.');
-            if (!$id && $code!=='wb') {
+            if (!$id && $code!=='wb' && empty($cfg['create_other'])) {
               mp_save_pending_card($code, $externalId, $sku, $card[13] ?? []);
               $report['unlinked_'.$code][]=['sku'=>$sku,'name'=>$title,'url'=>$link,'external_id'=>$externalId];
               continue;
@@ -463,4 +466,38 @@ function mp_import_content(bool $restoreDeleted = false, string $only = '') {
     if (function_exists('avito_touch')) avito_touch();
     return $report;
   } finally { fclose($lock); }
+}
+
+
+// Run stores sequentially. Web cron and CLI share the same schedule and lock.
+function mp_run_shops(bool $requestedOnly=false): string {
+  $guard=fopen(cfg('data_dir').'/mp-scheduler.lock','c');
+  if (!$guard || !flock($guard,LOCK_EX|LOCK_NB)) return 'busy';
+  try {
+    return shop_run('mp',static function() use ($requestedOnly) {
+      $requested=setting_raw('mp_content_requested');
+      if (!$requested && ($requestedOnly || setting_raw('mp_content_auto')===false)) return '';
+      $cfg=mp_api_settings();
+      if (!$requested && !$cfg['wb_token'] && !$cfg['ozon_api_key'] && !$cfg['ymarket_token']) return '';
+      $last=setting_raw('mp_content_last');
+      $delay=($last['status']??'')==='partial'?21600:86400;
+      if (!$requested && isset($last['catalog_import']) && strtotime($last['at'])>time()-$delay) {
+        $lastPrices=setting_raw('mp_prices_last_run');
+        if (time()-max((int)($lastPrices['at']??0),strtotime($last['at']))<3600) return '';
+        $lock=fopen(cfg('data_dir').'/mp-content.lock','c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) return 'busy';
+        try {
+          $errors=[];
+          mp_refresh_prices($cfg,$errors);
+          setting_save('mp_prices_last_run',['at'=>time(),'errors'=>$errors]);
+        } finally { fclose($lock); }
+        return 'prices';
+      }
+      $report=mp_import_content(!empty($requested['restore_deleted']), ($requested['source']??'')==='ymarket'?'ymarket':'');
+      if ($requested && $report['status']!=='busy') {
+        q('DELETE FROM settings WHERE key=? AND value=?',[shop_key('mp_content_requested'),json_encode($requested)]);
+      }
+      return $report['status']??'';
+    });
+  } finally { fclose($guard); }
 }

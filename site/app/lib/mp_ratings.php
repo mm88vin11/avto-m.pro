@@ -27,8 +27,9 @@ function product_market_rating(array $product): ?array {
   foreach (['wb' => 'Wildberries', 'ozon' => 'Ozon'] as $code => $name) {
     $id = mp_price_listing_id($code, (string)($links[$code] ?? ''));
     if ($id === '') continue;
-    $snapshots[$code] ??= setting_raw('mp_ratings.' . $code) ?: [];
-    $snapshot = $snapshots[$code];
+    $owner=$product['market_shops'][$code]??0;
+    $key=($owner?"shop.$owner.":'').'mp_ratings.'.$code;
+    $snapshot=$snapshots[$key]??=setting_global($key) ?: [];
     if (($snapshot['at'] ?? 0) < time() - 14 * 86400) continue;
     $item = $snapshot['items'][$id] ?? null;
     if ($item) $scores[$name] = $item;
@@ -91,8 +92,10 @@ function mp_rating_wb(array $config): array {
 
 function mp_rating_wb_storefront(): array {
   $urls = q_all("SELECT DISTINCT pl.url FROM product_links pl JOIN marketplaces m ON m.id=pl.mp_id
-    JOIN products p ON p.id=pl.product_id WHERE m.code='wb' AND p.published=1
-    UNION SELECT DISTINCT wb_url FROM products WHERE published=1 AND wb_url<>''");
+    JOIN products p ON p.id=pl.product_id LEFT JOIN mp_product_ids i ON i.product_id=p.id AND i.market='wb' AND i.retired=0
+    WHERE m.code='wb' AND p.published=1 AND coalesce(i.shop_id,0)=?
+    UNION SELECT DISTINCT p.wb_url FROM products p LEFT JOIN mp_product_ids i ON i.product_id=p.id AND i.market='wb' AND i.retired=0
+    WHERE p.published=1 AND p.wb_url<>'' AND coalesce(i.shop_id,0)=?",[shop_id('mp'),shop_id('mp')]);
   $ids = array_unique(array_filter(array_map(fn($row) => mp_price_listing_id('wb', $row['url']), $urls)));
   if (!$ids) return [];
   $endpoints = [

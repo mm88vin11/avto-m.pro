@@ -127,6 +127,25 @@ function products_all($includeHidden = false, bool $refresh = false, ?array $onl
     if (!$only) return [];
     if (isset($cache[$k])) return array_intersect_key($cache[$k], array_flip($only));
   } elseif (isset($cache[$k])) return $cache[$k];
+  // Only the complete public catalogue, never drafts, filtered queries or uncommitted rows.
+  $disk = !empty($GLOBALS['public_catalog_cache']) && !$includeHidden && !$refresh && $only===null && $compatibility && !db()->inTransaction();
+  if ($disk) {
+    $version = static fn()=> APP_VERSION.'|'.q_val('SELECT token FROM catalog_generation WHERE id=1');
+    $generation=$version();
+    $path=cfg('data_dir').'/public-catalog.json';
+    $fp=@fopen($path,'rb');
+    if ($fp) {
+      if (fgets($fp,128)===$generation."\n") {
+        $data=json_decode(stream_get_contents($fp),true);
+        if (is_array($data)) {
+          fclose($fp);
+          foreach(q_all('SELECT id,views FROM products') as $v) if(isset($data[$v['id']])) $data[$v['id']]['views']=$v['views'];
+          return $cache[$k]=$data;
+        }
+      }
+      fclose($fp);
+    }
+  }
   $where = [];
   if (!$includeHidden) $where[] = 'published = 1 AND NOT EXISTS (SELECT 1 FROM categories c WHERE c.id=products.category_id AND c.published=0)';
   if ($only !== null) $where[] = 'id IN (' . implode(',', $only) . ')';
@@ -197,6 +216,13 @@ function products_all($includeHidden = false, bool $refresh = false, ?array $onl
     if(isset($list[$id]) && $value!=='') {
       $list[$id]['stock_text']=$value;
       $list[$id]['stock']=(is_numeric($value) && (int)$value===0) ? 'order' : 'in';
+    }
+  }
+  if ($disk && $version()===$generation) {
+    $json=json_encode($list,JSON_UNESCAPED_UNICODE|JSON_PRESERVE_ZERO_FRACTION);
+    if ($json!==false && ($tmp=@tempnam(cfg('data_dir'),'public-'))) {
+      if (@file_put_contents($tmp,$generation."\n".$json)===strlen($generation)+1+strlen($json)) @rename($tmp,$path);
+      if (is_file($tmp)) @unlink($tmp);
     }
   }
   if ($only === null) $cache[$k] = $list;

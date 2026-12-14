@@ -18,7 +18,7 @@ function json_out($data, $code = 200) {
   echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   exit;
 }
-function redirect($to, $code = 302) { header('Location: ' . base_url($to), true, $code); exit; }
+function redirect($to, $code = 302) { header('Location: ' . base_url(shop_url($to)), true, $code); exit; }
 /** Адрес от корня сайта с учётом подпапки: '/catalog' → '/avto-m/catalog' */
 function base_url($u) {
   $u = (string)$u;
@@ -31,6 +31,9 @@ function base_url($u) {
  * и в ответах JSON получают подпапку. Файлы (выгрузки, копии) не трогает.
  */
 function base_filter($buf) {
+  if (shop_id('avito') || shop_id('mp')) {
+    $buf=preg_replace_callback('~((?:href|action|formaction|data-[a-z-]+)=")(/admin/(?:avito|products/mp))~',static fn($m)=>$m[1].shop_url($m[2]),$buf);
+  }
   if (BASE === '' || $buf === '') return $buf;
   $type = 'text/html';
   foreach (headers_list() as $hd) if (stripos($hd, 'content-type:') === 0) $type = strtolower(trim(substr($hd, 13)));

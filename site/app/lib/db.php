@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 28;
+const DB_SCHEMA_VERSION = 29;
 
 function db() {
   static $pdo = null;
@@ -55,7 +55,7 @@ function db() {
   return $pdo;
 }
 
-function q($sql, $p = []) { $s = db()->prepare($sql); $s->execute($p); return $s; }
+function q($sql, $p = []) { $s = db()->prepare(shop_sql($sql)); $s->execute($p); return $s; }
 function q_all($sql, $p = []) { return q($sql, $p)->fetchAll(); }
 function q_one($sql, $p = []) { $r = q($sql, $p)->fetch(); return $r === false ? null : $r; }
 function q_val($sql, $p = []) { $r = q($sql, $p)->fetchColumn(); return $r === false ? null : $r; }
@@ -307,6 +307,11 @@ SQL);
     $pdo->exec('CREATE TRIGGER IF NOT EXISTS clear_changed_photo_signature AFTER UPDATE OF file,ext ON photos
       WHEN OLD.file IS NOT NEW.file OR OLD.ext IS NOT NEW.ext
       BEGIN DELETE FROM photo_fingerprints WHERE photo_id=NEW.id; END');
+  }
+  if ($from < 29) {
+    if (!in_array('shop_id',array_column($pdo->query('PRAGMA table_info(mp_product_ids)')->fetchAll(PDO::FETCH_ASSOC),'name'),true))
+      $pdo->exec('ALTER TABLE mp_product_ids ADD COLUMN shop_id INTEGER NOT NULL DEFAULT 0');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS integration_shops(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, UNIQUE(kind,name))');
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();

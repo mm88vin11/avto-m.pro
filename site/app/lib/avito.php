@@ -45,7 +45,7 @@ function avito_defaults(): array {
 
 function avito_settings(): array {
   if (isset($GLOBALS['avito_memo']['s'])) return $GLOBALS['avito_memo']['s'];
-  $s = array_replace(avito_defaults(), (array)(setting_raw('avito') ?: []));
+  $s = array_replace(avito_defaults(), (array)(setting_raw('avito') ?: ['no_wb'=>'site']));
   if ($s['feed_key'] === '') { $s['feed_key'] = bin2hex(random_bytes(12)); setting_save('avito', $s); }
   if ($s['address'] === '') $s['address'] = (string)site('address');
   if ($s['phone'] === '') $s['phone'] = (string)site('phone');
@@ -63,7 +63,12 @@ function avito_delivery_options(): array {
 }
 function delete_avito_token(): void { setting_save('avito_token', null); }
 /** Что-то поменялось (настройки, скидки, отметки) — файл соберётся заново при следующем обращении */
-function avito_touch(): void { setting_save('avito_feed_dirty', microtime(true)); unset($GLOBALS['avito_memo']); }
+function avito_touch(): void {
+  $time=microtime(true);
+  setting_save('avito_feed_dirty',$time);
+  if (!shop_id('avito')) foreach(shop_list('avito') as $id=>$_) if ($id) setting_save("shop.$id.avito_feed_dirty",$time);
+  unset($GLOBALS['avito_memo']);
+}
 function avito_key() { return hash('sha256', 'avtom-avito|' . secret_salt(), true); }
 function avito_secret_enc(string $plain): string {
   if ($plain === '') return '';
@@ -82,10 +87,11 @@ function avito_secret_dec(string $v): string {
 /** Ключи из config.php (avito_client_id / avito_client_secret) важнее админки */
 function avito_credentials(): array {
   $s = avito_settings();
+  if (shop_id('avito')) return [(string)$s['client_id'],avito_secret_dec((string)$s['secret'])];
   return [(string)(cfg('avito_client_id') ?: $s['client_id']), (string)(cfg('avito_client_secret') ?: avito_secret_dec((string)$s['secret']))];
 }
 function avito_configured(): bool { [$id, $sec] = avito_credentials(); return $id !== '' && $sec !== ''; }
-function avito_feed_url(): string { return site_url('/avito/feed.xml?k=' . avito_settings()['feed_key']); }
+function avito_feed_url(): string { return site_url('/avito/feed.xml?k=' . avito_settings()['feed_key'].(shop_id('avito')?'&shop='.shop_id('avito'):'')); }
 
 /** Журнал раздела «Авито»: ошибки связи, загрузки, изменения настроек */
 function avito_log(string $text, string $level = 'info'): void {
@@ -208,7 +214,7 @@ function avito_items(array $ids): array {
     $conn=db(); $ownTx=!$conn->inTransaction();
     if($ownTx)$conn->beginTransaction();
     try {
-      $ins=$conn->prepare('INSERT OR IGNORE INTO avito_items (product_id, ad_id, created_at) VALUES (?, ?, ?)');
+      $ins=db()->prepare(shop_sql('INSERT OR IGNORE INTO avito_items (product_id, ad_id, created_at) VALUES (?, ?, ?)'));
       $at=now(); foreach ($missing as $id) $ins->execute([$id,avito_item_id($id),$at]);
       if($ownTx)$conn->commit();
     } catch(Throwable $e){if($ownTx&&$conn->inTransaction())$conn->rollBack();throw $e;}
@@ -1578,6 +1584,12 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
   if ($leaf && !$schema) $problems[] = 'Для категории ещё нет схемы XML от Авито. Обновите поля в разделе «Категории».';
   if ($schema) {
     $sentCodes = [];
+    $activeCodes = [];
+    $classTags=avito_schema_classification_tags($schema);
+    foreach ($schema as $field) {
+      $tag=$field['tag']??'';
+      if (isset($classTags[$tag]) && avito_schema_active_rule($field,$ad)) $activeCodes[$classTags[$tag]]=true;
+    }
     foreach (avito_schema_classification_tags($schema) as $tag => $kind) {
       if (!empty($ad[$tag])) $sentCodes[$kind] = true;
       if (empty($codes['conflicts'][$kind])) continue;
@@ -1587,6 +1599,11 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
         else $warnings[] = $message;
         break;
       }
+    }
+    // Store policy: when both fields are applicable never submit a partial pair.
+    if (isset($activeCodes['TNVED'],$activeCodes['OKPD2'])) {
+      foreach(array_diff_key(['TNVED'=>'ТН ВЭД','OKPD2'=>'ОКПД 2'],$sentCodes) as $label)
+        $problems[]='Для выгрузки не хватает кода «'.$label.'». Сверьте данные площадок и карточки товара.';
     }
     foreach (array_diff_key(avito_report_required_codes($item), $sentCodes) as $label) {
       $problems[] = 'По отчёту Авито требуется «' . $label . '», но этого значения нет в XML. Проверьте код и поля категории.';
@@ -1636,7 +1653,7 @@ function avito_view_key(array $p,array $item,array $price,?array $rule,$codes,$d
   return hash('sha256',serialize([$p,$price,$rule,$codes,$docs,$item['ad_id'],$item['title'],$item['messages']??'',avito_has_previous_listing($item)]));
 }
 function avito_view_read(string $context): array {
-  $file=cfg('data_dir').'/avito-view-cache.json';
+  $file=shop_av_path('avito-view-cache.json');
   if (!is_file($file) || filesize($file)>32*1024*1024) return [];
   $data=json_decode((string)@file_get_contents($file),true);
   return is_array($data)&&($data['context']??'')===$context&&is_array($data['rows']??null)?$data['rows']:[];
@@ -1646,7 +1663,7 @@ function avito_view_write(string $context,array $rows): void {
   if ($json===false||strlen($json)>32*1024*1024) return;
   $dir=cfg('data_dir');$tmp=@tempnam($dir,'avito-view-');if(!$tmp)return;
   @chmod($tmp,0600);
-  if (@file_put_contents($tmp,$json)===strlen($json)) @rename($tmp,$dir.'/avito-view-cache.json');
+  if (@file_put_contents($tmp,$json)===strlen($json)) @rename($tmp,shop_av_path('avito-view-cache.json'));
   if(is_file($tmp)) @unlink($tmp);
 }
 function avito_catalog(?array $only = null, bool $refresh = false, bool $viewCache = false): array {
@@ -1925,13 +1942,20 @@ function avito_validate_xml(string $file, int $count): void {
   }
 }
 
-function avito_feed_build(): array {
+function avito_feed_fresh(): bool {
+  $meta=setting_raw('avito_feed');
+  return $meta && is_file(shop_av_path('avito-feed.xml')) && ($meta['generator']??'')===APP_VERSION
+    && substr($meta['at'],0,10)===date('Y-m-d') && strtotime($meta['at'])>time()-AVITO_FEED_TTL
+    && ($meta['built_dirty']??-1)>=(float)setting_raw('avito_feed_dirty') && !setting_raw('avito_feed_error');
+}
+function avito_feed_build(bool $reuse=false): array {
   if (!class_exists('XMLWriter') || !class_exists('XMLReader')) throw new DomainException('На хостинге нужны PHP-модули XMLWriter и XMLReader для сборки Авито.');
-  $lock = fopen(cfg('data_dir') . '/avito-feed.lock', 'c');
+  $lock = fopen(shop_av_path('avito-feed.lock'), 'c');
   if (!$lock || !flock($lock, LOCK_EX)) { if ($lock) fclose($lock); throw new DomainException('Не удалось заблокировать сборку XML. Повторите позже.'); }
   try {
     // Снимок каталога берём после получения блокировки, включая изменения текущего cron.
     avito_catalog_reset();
+    if ($reuse && avito_feed_fresh()) return setting_raw('avito_feed')+['file'=>shop_av_path('avito-feed.xml')];
     $dirty = (float)setting_raw('avito_feed_dirty');
     $cat = avito_catalog(null, true);
     $blocked=avito_blocked_previous($cat);
@@ -1939,7 +1963,7 @@ function avito_feed_build(): array {
     $oldConfirmations = $meta['document_confirmations'] ?? [];
     $tags = array_fill_keys(['NoDocuments', ...($meta['document_tags'] ?? [])], true);
     foreach ($cat as $row) foreach ($row['document_tags'] as $tag) $tags[$tag] = true;
-    $previous = avito_previous_ads(cfg('data_dir') . '/avito-feed.xml', array_values($blocked), $tags);
+    $previous = avito_previous_ads(shop_av_path('avito-feed.xml'), array_values($blocked), $tags);
     foreach ($blocked as $id => $adId) {
       $row = $cat[$id];
       $current = array_intersect_key($row['ad'], array_fill_keys($row['document_tags'], true));
@@ -1953,7 +1977,7 @@ function avito_feed_build(): array {
       $examples=[]; foreach($blocked as $id=>$adId) if(!isset($previous[$adId])) { $examples[]=$cat[$id]['p']['sku'].': '.implode('; ',$cat[$id]['problems']); if(count($examples)>=3)break; }
       throw new AvitoOemGuard('Не удалось безопасно сохранить прежние объявления в XML. '.implode(' · ',$examples).'. Старый файл сохранён.');
     }
-    $tmp = cfg('data_dir') . '/avito-feed.xml.tmp';
+    $tmp = shop_av_path('avito-feed.xml.tmp');
     $w = new XMLWriter();
     if (!$w->openUri($tmp)) throw new DomainException('Не удалось создать временный XML.');
     $w->setIndent(true);
@@ -1962,8 +1986,8 @@ function avito_feed_build(): array {
     $w->writeAttribute('formatVersion', '3');
     $w->writeAttribute('target', 'Avito.ru');
     $n = 0; $eligibleUpdates = 0; $at = now(); $confirmations = [];
-    $upd = db()->prepare('UPDATE avito_items SET in_feed=1, feed_hash=?, feed_price=?, feed_at=CASE WHEN feed_hash IS ? THEN feed_at ELSE ? END, removed_at=NULL WHERE product_id=?');
-    $off = db()->prepare('UPDATE avito_items SET in_feed=0, removed_at=? WHERE product_id=? AND in_feed=1');
+    $upd = db()->prepare(shop_sql('UPDATE avito_items SET in_feed=1, feed_hash=?, feed_price=?, feed_at=CASE WHEN feed_hash IS ? THEN feed_at ELSE ? END, removed_at=NULL WHERE product_id=?'));
+    $off = db()->prepare(shop_sql('UPDATE avito_items SET in_feed=0, removed_at=? WHERE product_id=? AND in_feed=1'));
     db()->beginTransaction();
     $progress=$GLOBALS['avito_progress'] ?? null;
     $processed=0;
@@ -1993,7 +2017,7 @@ function avito_feed_build(): array {
     $w->endDocument();
     if ($w->flush() === false || !is_file($tmp) || filesize($tmp)===0) throw new DomainException('Не удалось записать XML.');
     avito_validate_xml($tmp, $n);
-    $file = cfg('data_dir') . '/avito-feed.xml';
+    $file = shop_av_path('avito-feed.xml');
     if (!rename($tmp, $file)) throw new DomainException('Не удалось заменить XML.');
     $settings = avito_settings();
     if ($eligibleUpdates && !empty($settings['enabled']) && !empty($settings['auto_trigger']) && $settings['mode'] === 'all') {
@@ -2012,12 +2036,10 @@ function avito_feed_build(): array {
 }
 /** Файл для Авито: свежий (не старше 15 минут и без правок настроек после сборки) или пересобранный */
 function avito_feed_file(): string {
-  $file = cfg('data_dir') . '/avito-feed.xml';
+  $file = shop_av_path('avito-feed.xml');
   $meta = setting_raw('avito_feed');
-  $dirty = (float)setting_raw('avito_feed_dirty');
-  $fresh = is_file($file) && $meta && ($meta['generator'] ?? '') === APP_VERSION && substr($meta['at'], 0, 10) === date('Y-m-d') && strtotime($meta['at']) > time() - AVITO_FEED_TTL && (float)($meta['built_dirty'] ?? -1) >= $dirty;
-  if (!$fresh) {
-    try { avito_feed_build(); }
+  if (!avito_feed_fresh()) {
+    try { avito_feed_build(true); }
     catch (AvitoOemGuard $e) {
       if ($e instanceof AvitoDocumentGuard || !is_file($file) || !isset($meta['document_confirmations']) || $meta['document_confirmations']) throw $e;
       avito_log($e->getMessage(), 'error');
@@ -2244,7 +2266,7 @@ function avito_upload_wait(): int {
   return $last ? max(0, 3600 - (time() - $last)) : 0;
 }
 function avito_upload(string $kind = 'manual', ?array $prepared = null): array {
-  $lock = fopen(cfg('data_dir') . '/avito-upload.lock', 'c');
+  $lock = fopen(shop_av_path('avito-upload.lock'), 'c');
   if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { if ($lock) fclose($lock); throw new DomainException('Запуск выгрузки уже выполняется.'); }
   try {
   $GLOBALS['avtom_settings_cache'] = [];
@@ -2327,7 +2349,7 @@ function avito_sync_statuses(): array {
     $s = avito_settings();
     $reportNotes=[]; foreach($items as $adId=>$it) if(!empty($it['messages'])) $reportNotes[$adId]=$it['messages'];
     if($items) setting_save('avito_report_notes',['at'=>now(),'items'=>$reportNotes]);
-    $upd = db()->prepare('UPDATE avito_items SET avito_id=COALESCE(?,avito_id), avito_url=COALESCE(?,avito_url), avito_status=?, section=?, section_title=?, messages=?, status_at=? WHERE ad_id=?');
+    $upd = db()->prepare(shop_sql('UPDATE avito_items SET avito_id=COALESCE(?,avito_id), avito_url=COALESCE(?,avito_url), avito_status=?, section=?, section_title=?, messages=?, status_at=? WHERE ad_id=?'));
     db()->beginTransaction();
     foreach ($items as $adId => $it) {
       $msgs = array_map(fn($m) => ['type' => $m['type'] ?? '', 'title' => $m['title'] ?? '', 'text' => $m['description'] ?? ''], $it['messages'] ?? []);
@@ -2340,7 +2362,7 @@ function avito_sync_statuses(): array {
     try {
       @set_time_limit(600);
       $live=avito_live_items('avito_api');
-      $updLive=db()->prepare("UPDATE avito_items SET avito_status=?, avito_url=COALESCE(?,avito_url), messages=CASE WHEN ?=1 THEN '[]' ELSE messages END, status_at=? WHERE avito_id=?");
+      $updLive=db()->prepare(shop_sql("UPDATE avito_items SET avito_status=?, avito_url=COALESCE(?,avito_url), messages=CASE WHEN ?=1 THEN '[]' ELSE messages END, status_at=? WHERE avito_id=?"));
       $oldMessages=[]; foreach(q_all('SELECT avito_id,messages FROM avito_items WHERE avito_id IS NOT NULL') as $r) $oldMessages[(string)$r['avito_id']]=(string)$r['messages'];
       db()->beginTransaction(); $nLive=0;
       foreach ($live as $id=>$it) { $keepHidden=preg_match('~скрыто|коды\s+товара|тн\s*вэд|окпд|tnved|okpd2~iu',$oldMessages[(string)$id]??''); $updLive->execute([$it['status'],$it['url']??null,(int)($it['status']==='active'&&!$keepHidden),now(),$id]); $nLive += $updLive->rowCount(); }
@@ -2348,7 +2370,7 @@ function avito_sync_statuses(): array {
     } catch (Throwable $e) { if (db()->inTransaction()) db()->rollBack(); $res['live_error']=avito_human_error($e); avito_log('Текущие статусы недоступны: '.$res['live_error'],'error'); }
     if (!empty($res['report_error']) && $res['source']==='') throw new DomainException($res['report_error'].'; '.($res['live_error']??''));
     // ссылка на объявление — в карточку сайта (кнопка «Авито»), если там пусто
-    if ($s['site_link']) {
+    if (!shop_id('avito') && $s['site_link']) {
       $mp = marketplaces_all()['avito'] ?? null;
       if ($mp) foreach (q_all("SELECT ai.product_id, ai.avito_url FROM avito_items ai JOIN products p ON p.id=ai.product_id WHERE ai.avito_status='active' AND ai.avito_url LIKE 'https://www.avito.ru/%' AND NOT EXISTS (SELECT 1 FROM product_links pl WHERE pl.product_id=ai.product_id AND pl.mp_id=?)", [(int)$mp['id']]) as $r) {
         try { if (mp_link_ok($r['avito_url'], 'avito')) mp_link_set((int)$r['product_id'], 'avito', $r['avito_url']); } catch (Throwable $e) {}
@@ -2451,6 +2473,11 @@ function avito_photos_prewarm(int $seconds = 40): int {
 function avito_route(array $seg): void {
   while (ob_get_level()) ob_end_clean(); // большой файл и фото — напрямую, без фильтра адресов
   if (($seg[1] ?? '') === 'feed.xml') {
+    if (isset($_GET['shop'])) {
+      $id=filter_var($_GET['shop'],FILTER_VALIDATE_INT);
+      if (!$id || !isset(shop_list('avito')[$id])) not_found();
+      shop_select('avito',$id);
+    }
     $s = avito_settings();
     if (!hash_equals((string)$s['feed_key'], (string)($_GET['k'] ?? ''))) not_found();
     try { $file = avito_feed_file(); } catch (AvitoOemGuard $e) { http_response_code(503); header('Retry-After: 900'); header('Cache-Control: no-store'); header('Content-Type: text/plain; charset=utf-8'); echo 'Feed temporarily unavailable: catalog validation required.'; exit; }
@@ -2498,8 +2525,7 @@ function avito_dispatch(?array $feed = null): string {
   if (avito_upload_wait() || time() - (int)setting_raw('avito_auto_checked') < 900) return '';
   if ($feed === null) {
     $meta = setting_raw('avito_feed');
-    $dirty = (float)setting_raw('avito_feed_dirty');
-    if ($meta && ($meta['generator'] ?? '') === APP_VERSION && substr($meta['at'], 0, 10) === date('Y-m-d') && (float)$meta['built_dirty'] >= $dirty) $feed = $meta;
+    if (avito_feed_fresh()) $feed = $meta;
     else $feed = avito_feed_build();
   }
   if (!avito_auto_upload_due($settings, $feed)) return '';
@@ -2516,7 +2542,7 @@ function avito_dispatch(?array $feed = null): string {
 
 function avito_cron(): string {
   if (!avito_configured() && !avito_profile_manual()) return 'avito: not configured';
-  $lock = fopen(cfg('data_dir') . '/avito-cron.lock', 'c');
+  $lock = fopen(shop_av_path('avito-cron.lock'), 'c');
   if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { if ($lock) fclose($lock); return 'avito: already running'; }
   @set_time_limit(600);
   $out = []; $errors = []; $feed = null; $started = now();
@@ -2526,9 +2552,9 @@ function avito_cron(): string {
       catch(Throwable $e){$errors[]='Схема категории: '.avito_human_error($e);}
     }
     try {
-      $feed = avito_feed_build();
+      $feed=avito_feed_build(true);
       $out[] = 'feed ' . $feed['count'];
-      $out[] = 'photos ' . avito_photos_prewarm(40);
+      $out[] = 'photos ' . avito_photos_prewarm(5);
     } catch (Throwable $e) {
       $errors[] = 'XML / фото: ' . avito_human_error($e);
       avito_log(end($errors), 'error');

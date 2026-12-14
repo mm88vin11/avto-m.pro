@@ -1,6 +1,22 @@
 <?php
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $request = json_decode(file_get_contents('php://input'), true) ?: [];
+if (str_starts_with($path,'/second/')) {
+  $key=$_SERVER['HTTP_AUTHORIZATION']??'';
+  if ($key!=='second') {http_response_code(401);exit;}
+  $data=match(substr($path,7)) {
+    '/content/v2/object/parent/all'=>['data'=>[]],
+    '/content/v2/get/cards/list'=>['cards'=>[[
+      'nmID'=>2537000002,'vendorCode'=>'SECOND-ITEM','title'=>'Газовый упор багажника','subjectName'=>'Газовые упоры багажника',
+      'brand'=>'Stellox','photos'=>[['big'=>'https://basket-01.wbbasket.ru/vol1/part1/2537000002/images/big/1.webp']],
+      'compliance'=>['classification'=>['tnVedCode'=>['code'=>'8708990000'],'productCodes'=>[['type'=>'OKPD2','code'=>'293230000']]]],
+      'documents'=>[['type'=>'certificate','number'=>'ЕАЭС RU С-TEST.AA01.29151','status'=>'approved']],
+    ]]],
+    '/api/v2/list/goods/filter'=>['data'=>['listGoods'=>[['nmID'=>2537000002,'sizes'=>[['price'=>5678]]]]]],
+    default=>[],
+  };
+  echo json_encode($data);exit;
+}
 if (str_starts_with($path, '/partial/')) {
   $path = substr($path, strlen('/partial'));
   if($path==='/v3/product/info/list'){http_response_code(503);echo '{"message":"fixture outage"}';return;}

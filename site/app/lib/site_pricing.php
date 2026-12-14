@@ -79,7 +79,29 @@ function mp_wb_product_nm(array $product): string {
   return $id!=='' ? $id : $linked;
 }
 
+function shop_prices(array $all,int $shop): array {
+  $prices=[];
+  foreach($all as $market=>$snap) {
+    if ($shop) $snap=$snap['shops'][$shop]??[];
+    unset($snap['shops']);
+    if ($snap) $prices[$market]=$snap;
+  }
+  return $prices;
+}
+
 function mp_price_snapshot_pair(array $snap, array $product, string $code): array {
+  if (!empty($snap['shops'])) {
+    $shop=$product['market_shops'][$code]??0;
+    if ($shop) $snap=$snap['shops'][$shop]??[];
+    elseif (empty($product['market_ids'][$code])) {
+      // Legacy cards without a binding can only use a unique exact listing match.
+      $listing=mp_price_listing_id($code,(string)($product['links'][$code]??$product[$code.'_url']??''));
+      if ($listing!=='' && !isset($snap['listing_skus'][$listing])) {
+        $matches=array_filter($snap['shops'],static fn($s)=>isset($s['listing_skus'][$listing]));
+        if(count($matches)===1) $snap=reset($matches);
+      }
+    }
+  }
   if ($code==='wb') {
     $nm=mp_wb_product_nm($product);
     if ($nm==='') return [];
@@ -121,16 +143,18 @@ function mp_price_snapshot_pair(array $snap, array $product, string $code): arra
 }
 
 function mp_calculation_inputs(array $snapshots, array $product, array $manual, $rule = null): array {
-  $options = setting_raw('mp_api') ?: [];
-  $allowPromotion = ($options['promotion'] ?? '1') === '1';
-  $allowSeller = ($options['wb_regular'] ?? '1') === '1';
+  $defaults=setting_global('mp_api') ?: [];
   $prices = [];
   $basis = [];
   $automatic = [];
   foreach (mp_price_markets() as $code => $_) {
+    $owner=$product['market_shops'][$code]??0;
+    $options=$owner ? (setting_raw("shop.$owner.mp_api") ?: []) : $defaults;
+    $allowPromotion = ($options['promotion'] ?? '1') === '1';
+    $allowSeller = ($options['wb_regular'] ?? '1') === '1';
     $pair = mp_price_snapshot_pair($snapshots[$code] ?? [],$product,$code);
     $automatic[$code] = mp_buyer_price($pair) ?? ($allowPromotion ? mp_promotion_price($pair) : null);
-    if (($code==='ymarket' || ($code==='wb' && $allowSeller)) && ($pair['kind'] ?? '')==='seller' && (float)($pair['current'] ?? 0)>0) $automatic[$code]=(float)$pair['current'];
+    if (($code==='ymarket' || ($code==='ozon' && ($options['ozon_regular']??'1')==='1') || ($code==='wb' && $allowSeller)) && ($pair['kind'] ?? '')==='seller' && (float)($pair['current'] ?? 0)>0) $automatic[$code]=(float)$pair['current'];
     $confirmed = mp_buyer_price($manual[$code] ?? []);
     $prices[$code] = $confirmed ?? $automatic[$code];
     $basis[$code] = $confirmed !== null ? 'Из таблицы или вручную'

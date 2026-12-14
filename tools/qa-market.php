@@ -131,3 +131,51 @@ check(avito_wb_price($latest,$snap,[])===1700.0,'Regular WB price incorrectly de
 $latest['links']['wb']='https://www.wildberries.ru/catalog/555555/detail.aspx';
 check(avito_wb_price($latest,$snap,[])===null,'Conflicting nmID accepted');
 echo "OK: current, manual, optional and conflicting WB prices\n";
+
+$mainFeed=avito_feed_file();
+$mainHash=hash_file('sha256',$mainFeed);
+$mainUrl=avito_feed_url();
+$second=shop_create('mp','Тест WB');
+shop_select('mp',$second);
+check(mp_api_settings()['wb_token']==='' && !setting_raw('mp_content_last'),'settings leak');
+$GLOBALS['CFG']['wb_content_api']=$GLOBALS['CFG']['wb_prices_api']=$base.'/second';
+setting_save('mp_api',['wb_token'=>'second']);
+setting_save('wb_sales_attempt',time());
+setting_save('mp_content_requested',['id'=>'second']);
+$run=mp_run_shops(true);
+shop_select('mp',$second);
+check(!setting_raw('mp_content_requested') && (setting_raw('mp_content_last')['sources']['WB']['created']??0)===1,'Queue failure '.$run.json_encode(setting_raw('mp_content_last'),JSON_UNESCAPED_UNICODE));
+$id=(int)q_val("SELECT id FROM products WHERE sku='SECOND-ITEM'");
+$cards=products_all(true,true,[$id,$new]);
+check($cards[$id]['site_offer']['current']===5678 && $cards[$new]['site_offer']['current']===1234,'WB prices crossed stores');
+check(avito_codes($cards[$id])['pair']===['TNVED'=>'8708990000','OKPD2'=>'29.32.30.000'],'Nested product codes');
+$repeat=mp_import_content();
+check($repeat['sources']['WB']['matched']===1 && !$repeat['sources']['WB']['created'],'Second import duplicated item');
+shop_select('mp',0);
+$before=setting_raw('mp_display_prices')['wb'];
+$errors=[];
+mp_refresh_prices(['ymarket_business_id'=>'33','ymarket_token'=>'fixture','wb_token'=>'','ozon_client_id'=>''],$errors);
+check(setting_raw('mp_display_prices')['wb']===$before,'Yandex-only sync replaced WB');
+try {mp_resolve_product('wb','2537000002','SECOND-ITEM','https://www.wildberries.ru/catalog/2537000002/detail.aspx'); throw new RuntimeException('Cross-shop rebind');}
+catch(DomainException $ok){}
+echo "OK: second WB store, nested codes, scheduled import, repeat import, independent prices, cross-shop conflict, Yandex-only refresh\n";
+
+$other=shop_create('avito','Второй кабинет');
+shop_select('avito',$other);
+check(!avito_settings()['enabled'] && !avito_configured() && !setting_raw('avito_token') && avito_feed_url()!==$mainUrl,'Avito defaults');
+check(!q_val('SELECT COUNT(*) FROM avito_items'),'New account inherited listing state');
+avito_settings_save(['address'=>'Москва, Тестовая улица, 2','contact_method'=>'В сообщениях']);
+$testId=$sites['WB-1'];
+avito_items([$testId]);
+q('UPDATE avito_items SET test=1,price_fixed=1745 WHERE product_id=?',[$testId]);
+avito_log('SECOND');
+$feed2=avito_feed_build();
+check($feed2['count']===1 && $feed2['file']!==$mainFeed && str_contains(file_get_contents($feed2['file']),'<Price>1745</Price>'),'Secondary XML '.json_encode($feed2));
+check(avito_feed_fresh(),'Secondary feed cache cold');
+shop_select('avito',0);
+check(hash_file('sha256',$mainFeed)===$mainHash && avito_feed_url()===$mainUrl && !q_val("SELECT count(*) FROM avito_log WHERE text='SECOND'"),'Main feed or history overwritten');
+check((int)q_val('SELECT price_fixed FROM avito_items WHERE product_id=?',[$testId])!==1745,'Selection leaked to main');
+avito_touch();
+shop_select('avito',$other);
+check(!avito_feed_fresh(),'Secondary feed not invalidated');
+echo "OK: Avito accounts isolate settings, history, item selection, XML file, prices and URL, shared catalog invalidates both feeds\n";

@@ -31,12 +31,26 @@
   function cookies() { try { return d.cookie; } catch (e) { return ''; } }
   function saveCookie(value) { try { d.cookie = value; } catch (e) {} }
   var consent = (cookies().match(/(?:^|; )avtom_consent=([^;]+)/) || [])[1];
+  var analyticsStarted = false;
+  if (consent === 'all' && !/(?:^|; )avtom_analytics_v2=1(?:;|$)/.test(cookies())) consent = null;
   function metrika() {
+    if (analyticsStarted || consent !== 'all') return;
+    analyticsStarted = true;
+    var gtm = body.getAttribute('data-gtm');
+    window.dataLayer = window.dataLayer || [];
+    if (gtm && !d.querySelector('script[src*="gtm.js?id='+gtm+'"]')) {
+      window.dataLayer.push({'gtm.start':Date.now(), event:'gtm.js'});
+      var script = d.createElement('script');
+      script.async = true;
+      script.src = 'https://www.googletagmanager.com/gtm.js?id='+gtm;
+      d.head.appendChild(script);
+    }
     if (!mid || window.ym) return;
-    (function (m, e, t, r, i, k, a) { m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); }; m[i].l = 1 * new Date(); k = e.createElement(t); a = e.getElementsByTagName(t)[0]; k.async = 1; k.src = r; a.parentNode.insertBefore(k, a); })(window, d, 'script', 'https://mc.yandex.ru/metrika/tag.js', 'ym');
-    window.ym(+mid, 'init', { clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: false });
+    d.querySelectorAll('form').forEach(function(form){ form.classList.add('ym-hide-content'); });
+    (function (m, e, t, r, i, k, a) { m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments); }; m[i].l = 1 * new Date(); k = e.createElement(t); a = e.getElementsByTagName(t)[0]; k.async = 1; k.src = r; a.parentNode.insertBefore(k, a); })(window, d, 'script', 'https://mc.yandex.ru/metrika/tag.js?id='+mid, 'ym');
+    window.ym(+mid, 'init', { clickmap: true, trackLinks: true, accurateTrackBounce: true, webvisor: true, ssr: true, ecommerce:'dataLayer', referrer:d.referrer, url:location.href });
   }
-  function goal(name, params) { try { if (window.ym && mid) window.ym(+mid, 'reachGoal', name, params || {}); } catch (e) {} }
+  function goal(name, params) { try { if (consent === 'all' && window.ym && mid) window.ym(+mid, 'reachGoal', name, params || {}); } catch (e) {} }
   window.avtomGoal = goal;
   /* ---------- светлая и тёмная тема ----------
      Выбор: «Авто» (по умолчанию) — тёмная, если так настроено устройство, иначе по времени: с 21:00 до 7:00 тёмная.
@@ -80,7 +94,9 @@
     }).join('');
   }
   window.avtomMp = mpHtml;
-  function setConsent(v) { saveCookie('avtom_consent=' + v + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '')); consent = v; }
+  function setConsent(v) { saveCookie('avtom_consent=' + v + '; path=/; max-age=31536000; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : '')); saveCookie('avtom_analytics_v2=1; path=/; max-age=31536000; SameSite=Lax'); consent = v;
+    if (v !== 'all' && analyticsStarted) location.reload();
+  }
   // плашка cookie встроена в нижнюю панель: появляется снизу, после выбора уезжает обратно под панель
   var cookieBox = $('#cookie'), cookieT;
   function cookieShow() { if (!cookieBox) return; clearTimeout(cookieT); cookieBox.classList.remove('is-out'); cookieBox.hidden = false; cookieBox.classList.add('is-in'); }

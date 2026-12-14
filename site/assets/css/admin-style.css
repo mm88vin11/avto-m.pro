@@ -1424,3 +1424,9 @@ ul.tg-how { padding-left: 20px; }
   .av-selection-dock:not([hidden]){padding:6px 9px;gap:6px;font-size:12px}
   .av-selection-dock .a-btn{font-size:12px;padding-inline:9px}
 }
+.shop-panel {margin-block:14px}
+.shop-links {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.shop-links>* {max-width:100%;overflow-wrap:anywhere}
+.shop-links summary {cursor:pointer;font-weight:600;padding:8px}
+.shop-links .a-btn {white-space:normal}
+.shop-links input {padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:inherit}

@@ -60,10 +60,10 @@
        a.target || a.download || a.origin!==location.origin || a.hasAttribute('data-avito-status') ||
        a.hasAttribute('data-avito-filter-link') || a.hasAttribute('data-avito-edit') || a.hash ||
        new URL(a.href).searchParams.has('download')) return;
-    if (a.pathname===base+'/admin/avito') start('Загружаем объявления');
+    if (/\/admin\/(?:shop\/\d+\/)?avito$/.test(a.pathname)) start('Загружаем объявления');
   });
   document.addEventListener('submit',event=>{
-    if (event.defaultPrevented || new URL(event.target.action).pathname!==base+'/admin/avito/act' || event.target.target==='_blank') return;
+    if (event.defaultPrevented || !/\/admin\/(?:shop\/\d+\/)?avito\/act$/.test(new URL(event.target.getAttribute("action")||location.href,location.href).pathname) || event.target.target==='_blank') return;
     start(event.submitter?.name?.startsWith('publish')?'Проверяем товары перед отправкой':'Обрабатываем изменения');
   });
   window.addEventListener('pageshow',stop);

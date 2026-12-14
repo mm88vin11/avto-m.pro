@@ -4,6 +4,9 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 /* ---------- настройки и тексты ---------- */
 
 function setting_raw($key) {
+  return setting_global(shop_key($key));
+}
+function setting_global(string $key) {
   $cache=&$GLOBALS['avtom_settings_cache'];
   if (!is_array($cache)) $cache=[];
   if (!array_key_exists($key, $cache)) {
@@ -13,6 +16,7 @@ function setting_raw($key) {
   return $cache[$key];
 }
 function setting_save($key, $value) {
+  $key=shop_key($key);
   unset($GLOBALS['avtom_settings_cache'][$key]);
   q('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)', [$key, json_encode($value, JSON_UNESCAPED_UNICODE), now()]);
 }
@@ -44,7 +48,7 @@ function site_defaults() {
     'legal_address' => '',
     'privacy_email' => '',
     'notify_emails' => 'info@avto-m.pro',
-    'metrika_id' => '',
+    'metrika_id' => '', 'gtm_id'=>'GTM-WRNHF84C',
     'yandex_verification' => '',
     'wb_store_url' => '',
     'ozon_store_url' => '',
@@ -64,7 +68,10 @@ function news_by_slug($slug) {
 
 function site($k = null) {
   static $s = null;
-  if ($s === null) $s = array_replace(site_defaults(), setting_raw('site') ?: []);
+  if ($s === null) {
+    $s = array_replace(site_defaults(), setting_raw('site') ?: []);
+    if (!$s['metrika_id'] && !setting_raw('analytics_configured')) $s['metrika_id']='115054291';
+  }
   return $k === null ? $s : ($s[$k] ?? '');
 }
 

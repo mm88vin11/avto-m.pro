@@ -29,8 +29,8 @@ function mp_fact_values($values): array {
 function mp_regulatory_kind(string $label): string {
   $key = avito_attr_key($label);
   return match (true) {
-    in_array($key, ['тнвэд', 'тнвэдеаэс', 'кодтнвэд', 'кодтнвэдеаэс', 'тнвед', 'кодтнвед', 'tnved', 'tnvedcode', 'customscommoditycode', 'hscode'], true) => 'TNVED',
-    in_array($key, ['окпд2', 'окпд', 'кодокпд', 'кодокпд2', 'okpd2', 'okpd2code'], true) => 'OKPD2',
+    in_array($key, ['тнвэд', 'тнвэдеаэс', 'кодтнвэд', 'кодтнвэдеаэс', 'тнвед', 'кодтнвед', 'tnved', 'tnvedcode', 'codetnved', 'tnvedcodes', 'tnvedeaes', 'кодтоваратнвэд', 'кодтоваратнвэдеаэс', 'customscommoditycode', 'hscode'], true) => 'TNVED',
+    in_array($key, ['окпд2', 'окпд', 'кодокпд', 'кодокпд2', 'okpd2', 'okpd2code','okpd2codes','codeokpd2','кодтовараокпд2','окпд2код'], true) => 'OKPD2',
     in_array($key, ['certificatenumber', 'conformitycertificatenumber'], true),
     (bool)preg_match('~^(?:номер|ссылкана|url)?(?:сертификат|сертификата|сертификаты)(?:соответствия|качества)?$~uD', $key) => 'Certificate',
     in_array($key, ['declarationnumber', 'conformitydeclarationnumber'], true),
@@ -103,18 +103,23 @@ function mp_merge_named_values(array $attributes, array $new): array {
   return $attributes;
 }
 
-function mp_structured_product_attributes(array $card): array {
-  $out = [];
-  foreach ([$card, $card['classification'] ?? [], $card['compliance'] ?? [], $card['certification'] ?? [], $card['codes'] ?? [], $card['commodityCodes'] ?? []] as $section) {
-    if (!is_array($section)) continue;
-    foreach ($section as $key => $value) {
-      if (is_array($value) && isset($value['type'], $value['code'])) {
-        $key = $value['type'];
-        $value = $value['code'];
-      }
-      if (!is_string($key) || (!mp_regulatory_kind($key) && !avito_oem_kind($key))) continue;
-      $out = mp_merge_named_values($out, [$key => $value]);
+function mp_structured_product_attributes(array $card, int $depth=0): array {
+  $out=[];
+  // Only traverse sections of this specific product, never recommendations or other offers.
+  foreach ($card as $key=>$value) {
+    if (is_array($value) && $depth<5 && (is_int($key) || in_array($key,[
+      'classification','classifications','compliance','certification','codes','commodityCodes',
+      'attributes','characteristics','parameterValues','customs','productCodes'
+    ],true))) {
+      $out=mp_merge_named_values($out,mp_structured_product_attributes($value,$depth+1));
     }
+    if (is_array($value) && (is_int($key) || isset($value['type'],$value['code']))) {
+      $key=$value['type']??$value['name']??$value['label']??'';
+      $value=$value['code']??$value['values']??$value['value']??$value['text']??'';
+    }
+    if (!is_string($key) || (!mp_regulatory_kind($key) && !avito_oem_kind($key))) continue;
+    if (is_array($value) && isset($value['code'])) $value=$value['code'];
+    $out=mp_merge_named_values($out,[$key=>$value]);
   }
   return $out;
 }

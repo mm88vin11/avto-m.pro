@@ -67,7 +67,7 @@ if ($ogSize): ?>
 <script type="application/ld+json"><?= json_encode($ld, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
 <?php endforeach; ?>
 <script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
-<body class="<?= h($M['body_class'] ?? '') ?>" data-metrika="<?= h($s['metrika_id']) ?>">
+<body class="<?= h($M['body_class'] ?? '') ?>" data-gtm="<?= preview_mode() ? '' : h($s['gtm_id']) ?>" data-metrika="<?= h(preview_mode() ? '' : $s['metrika_id']) ?>">
 <?php require __DIR__ . '/_icons.php'; ?>
 <a class="skip" href="#main">Перейти к содержимому</a>
 <?php if (preview_mode()): ?>
@@ -187,7 +187,7 @@ if ($ogSize): ?>
 
 <div class="dock">
   <div class="cookie" id="cookie" hidden role="region" aria-label="Файлы cookie">
-    <p>Сайт использует cookie. Метрику включим только с вашего согласия. <a href="/legal/cookies">Подробнее</a> · <button type="button" class="linklike" data-cookie="necessary">Только нужные</button></p>
+    <p>По вашему согласию подключим Яндекс Метрику с Вебвизором и Google Tag Manager для аналитики. <a href="/legal/cookies">Подробнее</a> · <button type="button" class="linklike" data-cookie="necessary">Только нужные</button></p>
     <button class="cookie-ok" type="button" data-cookie="all">Принять</button>
   </div>
   <nav class="tabbar" aria-label="Быстрые разделы">

@@ -2,6 +2,14 @@
 /** Панель управления AVTO-M. Все адреса /admin/... проходят здесь. */
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 require __DIR__ . '/ui.php';
+require __DIR__.'/shops.php';
+if (($seg[1]??'')==='shop') {
+  if (!ctype_digit($seg[2]??'')) not_found();
+  $kind=($seg[3]??'')==='avito'?'avito':(array_slice($seg,3)===['products','mp']?'mp':'');
+  if (!$kind || !isset(shop_list($kind)[(int)$seg[2]])) not_found();
+  shop_select($kind,(int)$seg[2]);
+  array_splice($seg,1,2);
+}
 
 if (($seg[1] ?? '') === 'avito') {
   require_once __DIR__.'/avito-progress.php';
@@ -86,6 +94,14 @@ if (!admin_user()) {
 
 $r0 = $a[0] ?? '';
 switch ($r0) {
+  case 'new-shop':
+    if(!is_owner() || !a_require_post()) not_found();
+    $kind=(string)($_POST['kind']??'');
+    try {
+      $id=shop_create($kind,(string)($_POST['shop_name']??''));
+      redirect('/admin/shop/'.$id.($kind==='avito'?'/avito/settings':'/products/mp'));
+    } catch (DomainException $e) { flash($e->getMessage(),'err'); redirect($kind==='avito'?'/admin/avito':'/admin/products/mp'); }
+    break;
   case '': case 'login': require __DIR__ . '/dashboard.php'; break;
   case 'notifications': require __DIR__.'/notifications.php'; break;
   case 'products': require __DIR__ . '/products.php'; break;

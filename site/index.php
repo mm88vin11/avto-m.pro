@@ -12,8 +12,9 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 try {
   if (($seg[0] ?? '') === 'admin') { require APP_DIR . '/admin/router.php'; exit; }
-  if (($seg[0] ?? '') === 'api') { require APP_DIR . '/lib/api.php'; api_route($seg[1] ?? '', $method); exit; }
+  if (($seg[0] ?? '') === 'api') { $GLOBALS['public_catalog_cache']=!preview_mode(); require APP_DIR . '/lib/api.php'; api_route($seg[1] ?? '', $method); exit; }
 
+  $GLOBALS['public_catalog_cache']=!preview_mode();
   site_headers();
   switch ($seg[0] ?? '') {
     case '': page('home'); break;
@@ -82,16 +83,22 @@ try {
     case 'site.webmanifest': require APP_DIR . '/lib/seo_files.php'; webmanifest(); break;
     case 'cron':
       if (cfg('cron_key') && hash_equals((string)cfg('cron_key'), (string)($_GET['key'] ?? ''))) {
+        $cronGuard=fopen(cfg('data_dir').'/web-cron.lock','c');
+        if (!$cronGuard || !flock($cronGuard,LOCK_EX|LOCK_NB)) { echo 'already running'; break; }
         $b = backup_auto(); echo $b ? "backup: $b" : 'ok';
         // подгрузка с маркетплейсов раз в сутки, если включена в «Товары → Маркетплейсы»
-        require_once APP_DIR . '/lib/marketplace.php';
+        header('Content-Type: text/plain; charset=utf-8');
+        require_once APP_DIR . '/lib/mp_content.php';
+        echo "\n".mp_run_shops();
+        shop_run('mp', static function() {
         $mc = mp_api_settings(); $ml = setting_raw('mp_api_last');
         try {
           if ($mc['auto'] === '1' && (!$ml || strtotime($ml['at']) < time() - 20 * 3600)) { $r = mp_sync(false, 'Автоподгрузка'); echo "\nmarketplaces: " . count($r['changed']) . ' updated' . ($r['errors'] ? ', errors: ' . implode('; ', $r['errors']) : ''); }
         } catch (Throwable $e) { log_err('marketplaces cron: ' . $e->getMessage()); echo "\nmarketplaces: error"; }
+        });
         try { require_once APP_DIR.'/lib/photo_scan.php'; $scan=gallery_scan_pending(120,[],15); echo "\nphoto scan: ".($scan['ready']??0); }
         catch(Throwable $e){ log_err('photo scan cron: '.$e->getMessage()); }
-        echo "\n" . avito_cron(); // Авито: файл, фото, статусы, запуск загрузки
+        echo "\n" . shop_run('avito','avito_cron'); // Авито: файл, фото, статусы, запуск загрузки
       }
       else not_found();
       break;

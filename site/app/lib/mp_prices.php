@@ -36,7 +36,7 @@ function mp_wb_prices($token, &$errors) {
     return count($items);
   };
   $expected = [];
-  foreach (q_all("SELECT external_id FROM mp_product_ids WHERE market='wb' AND retired=0 AND product_id IS NOT NULL") as $row) {
+  foreach (q_all("SELECT external_id FROM mp_product_ids WHERE market='wb' AND retired=0 AND product_id IS NOT NULL AND shop_id=?",[shop_id('mp')]) as $row) {
     if ($nm=mp_external_id($row['external_id'])) $expected[$nm]=true;
   }
   for ($offset=0; $offset<50000; $offset+=1000) {
@@ -207,12 +207,15 @@ function mp_refresh_prices($cfg,&$errors) {
     return;
   }
   try {
-    $saved=setting_raw('mp_display_prices') ?: [];
+    $shop=shop_id('mp');
+    unset($GLOBALS['avtom_settings_cache']['mp_display_prices']);
+    $all=setting_raw('mp_display_prices') ?: [];
+    $saved=shop_prices($all,$shop);
     foreach (['wb','ozon','ymarket'] as $code) {
       try {
         if ($code==='wb' && $cfg['wb_token']) $prices=mp_wb_prices($cfg['wb_token'],$errors);
         elseif ($code==='ozon' && $cfg['ozon_client_id'] && $cfg['ozon_api_key']) $prices=mp_ozon_prices($cfg,$errors);
-        elseif (in_array($code,['ymarket','wb'],true) && !empty($cfg['ymarket_token']) && !empty($cfg['ymarket_business_id'])) $prices=mp_ymarket_prices($cfg);
+        elseif ($code==='ymarket' && !empty($cfg['ymarket_token']) && !empty($cfg['ymarket_business_id'])) $prices=mp_ymarket_prices($cfg);
         else continue;
         if (!$prices && $code!=='wb' && !empty($saved[$code]['items'])) { $errors[]=strtoupper($code).' · API вернул пустой список цен'; continue; }
         $listings=[]; $externalIds=[];
@@ -248,10 +251,16 @@ function mp_refresh_prices($cfg,&$errors) {
             if ($listing!=='') $listings[$listing]=($listings[$listing] ?? 0)+1;
           }
         }
-        setting_save('wb_sales_by_listing',$listings);
+        $previous=setting_raw('wb_sales_by_listing') ?: [];
+        foreach (q_all("SELECT external_id FROM mp_product_ids WHERE market='wb' AND shop_id=?",[$shop]) as $row) unset($previous[$row['external_id']]);
+        setting_save('wb_sales_by_listing',$listings+$previous);
       } catch (Throwable $e) { $errors[]='Заказы WB: '.$e->getMessage(); }
     }
-    setting_save('mp_display_prices',$saved);
+    foreach ($saved as $market=>$snapshot) {
+      if ($shop) $all[$market]['shops'][$shop]=$snapshot;
+      else $all[$market]=$snapshot+array_intersect_key($all[$market]??[],['shops'=>true]);
+    }
+    setting_save('mp_display_prices',$all);
     if (function_exists('avito_touch')) avito_touch();
   } finally {
     fclose($lock);

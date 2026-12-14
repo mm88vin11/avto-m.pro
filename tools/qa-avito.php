@@ -337,7 +337,7 @@ echo "OK: 300-item batch, 299 unique complete XML ads, missing-code block, marke
 $optionalCodeFields = [$field('TNVED', 'ТН ВЭД ЕАЭС'), $field('OKPD2', 'ОКПД 2')];
 setting_save('avito_field_schemas', [$leaf['slug'] => ['at' => now(), 'fields' => $optionalCodeFields]]);
 $reported = $batch[299];
-avito_check_test(avito_catalog([$reported], true)[$reported]['in_feed'], 'Optional data without a report must not prevent export.');
+avito_check_test(!avito_catalog([$reported], true)[$reported]['in_feed'], 'Store policy must prevent incomplete code pairs before the first report.');
 q('UPDATE avito_items SET messages=? WHERE product_id=?', [json_encode([
   ['type' => 'error', 'title' => 'Скрыто: добавьте коды товара'],
 ], JSON_UNESCAPED_UNICODE), $reported]);

@@ -16,7 +16,7 @@ function av_tabs(string $on): string {
   $tabs = ['' => 'Объявления', '/categories' => 'Категории', '/codes' => 'Коды товара', '/audit' => 'Проверка каталога', '/settings' => 'Настройки', '/history' => 'История загрузок'];
   $o = '<nav class="a-tabs av-tabs" aria-label="Разделы Авито">';
   foreach ($tabs as $p => $t) $o .= '<a href="/admin/avito' . $p . '"' . ($p === $on ? ' aria-current="page"' : '') . '>' . h($t) . '</a>';
-  return $o . '</nav>';
+  return shop_panel('avito').$o . '</nav>';
 }
 function av_when(?string $at): string { return $at ? ru_date($at) : '—'; }
 function av_pct($v): string { return rtrim(rtrim(number_format((float)$v, 2, ',', ''), '0'), ','); }
@@ -146,7 +146,7 @@ if ($sub === 'act') {
             throw new DomainException('Обновите список и выберите товары для подтверждения.');
           }
           $n = avito_save_documents_confirmation(array_keys($expected), (int)admin_user()['id'], true, $expected);
-          $_SESSION['av_restore'] = implode(',', $ids);
+          $_SESSION['av_restore_'.shop_id('avito')] = implode(',', $ids);
           $msg = 'Подтверждение сохранено для '.$n.' из '.count($ids).' выбранных. Чтобы обновить объявления сейчас, отправьте их на Авито.';
           break;
         }
@@ -427,7 +427,7 @@ if ($sub === 'audit') {
         'NoDocuments' => 'NoDocuments', 'MarkingCode' => 'Marking', 'ProductMarkingCode' => 'Marking',
       ];
     }
-    $savedXml = avito_audit_saved_xml(cfg('data_dir') . '/avito-feed.xml', $tagsById);
+    $savedXml = avito_audit_saved_xml(shop_av_path('avito-feed.xml'), $tagsById);
     $savedAt = setting_raw('avito_feed')['at'] ?? '';
     $json = static fn($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     while (ob_get_level()) ob_end_clean();
@@ -614,6 +614,12 @@ if ($sub === 'settings') {
     $patch = [];
     $cid = trim(post_plain('client_id'));
     if ($cid !== '' && !preg_match('~^[A-Za-z0-9_-]{6,100}$~', $cid)) $err[] = 'client_id — латинские буквы и цифры, как в кабинете Авито.';
+    if ($s['client_id']!=='' && $cid!==$s['client_id']) $err[]='Для другого Client ID создайте отдельный магазин. Так сохранятся объявления прежнего кабинета.';
+    if ($cid!=='') foreach(shop_list('avito') as $other=>$name) {
+      if ($other===shop_id('avito')) continue;
+      $otherId=q_val("SELECT json_extract(value,'$.client_id') FROM settings WHERE key=?",[$other?"shop.$other.avito":"avito"]);
+      if ($cid===$otherId || (!$other && cfg('avito_client_id')===$cid)) $err[]='Этот Client ID уже подключён в другом магазине.';
+    }
     $patch['client_id'] = $cid;
     $sec = trim(post_plain('client_secret'));
     if ($sec !== '') { if (!preg_match('~^[A-Za-z0-9_-]{10,200}$~', $sec)) $err[] = 'client_secret — латинские буквы и цифры, как в кабинете Авито.'; else $patch['secret'] = avito_secret_enc($sec); }
@@ -720,7 +726,7 @@ if ($sub === 'settings') {
         <?= a_field('client_id', 'Идентификатор клиента (client_id)', $s['client_id'], ['attrs' => ' autocomplete="off" spellcheck="false" data-enc' . $dis]) ?>
         <?= a_field('client_secret', 'Секретный ключ (client_secret)', '', ['type' => 'password', 'placeholder' => $s['secret'] ? 'Сохранён — введите новый, чтобы заменить' : 'Вставьте ключ', 'attrs' => ' autocomplete="new-password" spellcheck="false" data-enc' . $dis]) ?>
       </div>
-      <?php if (cfg('avito_client_id') || cfg('avito_client_secret')): ?><p class="a-hint"><b>Внимание: используются ключи из app/config.php.</b> Они имеют приоритет над значениями формы. <?php if (!cfg('avito_client_id') || !cfg('avito_client_secret')): ?>В файле задан только один из двух ключей; проверьте, что оба ключа относятся к одному аккаунту.<?php else: ?>Если вы поменяли ключи в админке, они не заменят ключи из файла.<?php endif; ?></p><?php else: ?><p class="a-hint">Источник ключей: настройки админки.</p><?php endif; ?>
+      <?php if (!shop_id('avito') && (cfg('avito_client_id') || cfg('avito_client_secret'))): ?><p class="a-hint"><b>Внимание: используются ключи из app/config.php.</b> Они имеют приоритет над значениями формы. <?php if (!cfg('avito_client_id') || !cfg('avito_client_secret')): ?>В файле задан только один из двух ключей; проверьте, что оба ключа относятся к одному аккаунту.<?php else: ?>Если вы поменяли ключи в админке, они не заменят ключи из файла.<?php endif; ?></p><?php else: ?><p class="a-hint">Источник ключей: настройки админки.</p><?php endif; ?>
       <div class="av-btns"><button class="a-btn a-btn-soft" type="submit" form="av-check"<?= avito_configured() ? '' : ' disabled' ?>><?= a_icon('check-circle') ?><span>Проверить ключи</span></button> <button class="a-btn a-btn-ghost" type="submit" form="av-check" name="details" value="1"<?= avito_configured() ? '' : ' disabled' ?>>Диагностика API</button></div>
     </section>
 
@@ -750,7 +756,7 @@ if ($sub === 'settings') {
       <div class="a-grid2">
         <?= a_field('discount', 'Общая скидка от цены WB, %', av_pct($s['discount']), ['type' => 'number', 'attrs' => ' min="0" max="90" step="any" inputmode="decimal" data-avito-demo' . $dis]) ?>
         <?= a_field('rounding', 'Округлять цену вниз до', (string)$s['rounding'], ['type' => 'select', 'options' => ['1' => '1 ₽', '10' => '10 ₽', '50' => '50 ₽', '100' => '100 ₽'], 'attrs' => ' data-avito-demo' . $dis]) ?>
-        <?= a_field('no_wb', 'Если у товара нет цены WB', $s['no_wb'], ['type' => 'select', 'options' => ['skip' => 'Не выгружать товар', 'site' => 'Взять «Стоимость» из карточки сайта'], 'attrs' => $dis]) ?>
+        <?= a_field('no_wb', 'Если у товара нет цены WB', $s['no_wb'], ['type' => 'select', 'options' => ['skip' => 'Не выгружать товар', 'site' => 'Взять цену сайта, включая Ozon и Яндекс Маркет'], 'attrs' => $dis]) ?>
         <?= a_field('min_price', 'Не выгружать дешевле, ₽', $s['min_price'] ? (string)$s['min_price'] : '', ['optional' => true, 'placeholder' => 'Без ограничения', 'attrs' => ' inputmode="numeric"' . $dis]) ?>
       </div>
       <p class="av-demo" data-avito-demo-out aria-live="polite"></p>
@@ -1164,7 +1170,7 @@ $waitTitle = $wait ? 'Авито разрешает загрузку раз в �
 <form id="av-bulk" class="a-card av-bulk" method="post" action="/admin/avito/act" data-avito-bulk>
   <?= csrf_field() ?><input type="hidden" name="act" value="bulk"><input type="hidden" name="back" value="<?= h($selfHref) ?>">
   <input type="hidden" name="scope" value="selected">
-  <input type="hidden" name="selection" value="<?= h($_SESSION['av_restore'] ?? '') ?>"><?php unset($_SESSION['av_restore']); ?>
+  <input type="hidden" name="selection" value="<?= h($_SESSION['av_restore_'.shop_id('avito')] ?? '') ?>"><?php unset($_SESSION['av_restore_'.shop_id('avito')]); ?>
   <input type="hidden" name="doc_snapshot" disabled>
   <script type="application/json" data-avito-index><?= json_encode(array_map(static fn($r) => [
     $r['p']['sku'], $r['doc_state'], !$r['problems'] && $r['base_reason']==='', $r['st']['k']==='active'
