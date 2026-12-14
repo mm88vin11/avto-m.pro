@@ -519,3 +519,17 @@ q('UPDATE avito_items SET price_fixed=1960 WHERE product_id=?',[$published]);
 $edited=avito_catalog([$published],true)[$published];
 avito_check_test($edited['ad']['Id']===$stableId && (int)$edited['ad']['Price']===1960 && (int)$edited['item']['avito_id']===890123,'Listing identity changed on update');
 echo "OK: published document confirmation, stale selection rejected, price updated under existing listing ID\n";
+
+$initial=$generation();
+setting_save('avito_cron_last',['finished'=>now()]);
+setting_save('shop.17.avito_sync',['items'=>42]);
+q('UPDATE avito_items SET status_at=? WHERE product_id=?',[now(),$published]);
+avito_check_test($initial===$generation(),'Heartbeat or identical status invalidated list');
+q('UPDATE avito_items SET avito_status=? WHERE product_id=?',['changed',$published]);
+avito_check_test($initial!==$generation(),'Changed status ignored');
+$fit=['_mp_sources'=>[['attributes'=>['Марка автомобиля'=>['Hyundai'],'Модель автомобиля'=>['Elantra IV (HD)']]]]];
+avito_check_test((avito_seller_cars($fit)[0]['Model']??'')==='Elantra','Structured generation not matched');
+avito_check_test(!avito_cars($fit+['compat'=>[['make_name'=>'Ford','model_name'=>'Focus']]]),'Overrode manual compatibility');
+avito_check_test(!avito_seller_cars(['name'=>'Не подходит Ford Focus 3']),'Excluded model matched');
+avito_check_test(!avito_seller_cars(['name'=>'Ford Focus 3']),'Ambiguous generation matched');
+echo "OK: background cache stability, status updates, ambiguous and manual fitment\n";

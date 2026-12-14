@@ -1359,6 +1359,9 @@ function avito_dated_cars(string $description): array {
       continue;
     }
     $line = preg_replace('~^[-•* ]+~u','',$line);
+    // TecDoc body codes are separate from the generation and may contain commas.
+    $line = preg_replace('~\s*\((?=[A-Z0-9_/,-]*[_,/])[A-Z0-9_/,-]{2,12}\),?(?=\s|$)~u',' ', $line);
+    $line = preg_replace('~\h+~u',' ', $line);
     $first = avito_norm((string)strtok($line,' '));
     if (isset($index[$first])) $section = '';
     elseif ($section !== '') $line = $section.' '.$line;
@@ -1385,11 +1388,104 @@ function avito_dated_cars(string $description): array {
       if ($start<=$from && (!$end || $end>=$to)) $cover[]=$gen;
     }
     $choices=$exact ?: $cover;
-    if (count($choices)!==1) continue;
+    if (count($choices)!==1) {
+      // Split a dated range only when every selected variant is fully covered
+      // and all belong to the same explicitly named generation.
+      if (!$hint || !preg_match('~^[A-Z]|^[ivx]~i',$hint)) continue;
+      $covered=[]; $families=[];
+      foreach ($gens as [$gen,$start,$end]) {
+        if (!$end || $start<$from || $end>$to || $end<=$start) continue;
+        $families[strtok($gen,' ')]=true;
+        $covered[]=$gen;
+      }
+      if (!$covered || count($families)!==1 || !preg_match('~^'.preg_quote((string)array_key_first($families),'~').'(?:\s|$)~iu',$hint)) continue;
+      foreach($covered as $generation) {
+        $result[$make.'|'.$model.'|'.$generation]=['Make'=>$make,'Model'=>$model,'Generation'=>$generation];
+        if(count($result)>=AVITO_CARS_MAX) break 2;
+      }
+      continue;
+    }
     $result[$make.'|'.$model.'|'.$choices[0]]=['Make'=>$make,'Model'=>$model,'Generation'=>$choices[0]];
     if (count($result)>=AVITO_CARS_MAX) break;
   }
   return array_values($result);
+}
+
+/** Only explicit make/model/generation matches. Do not infer fitment from part keywords. */
+function avito_seller_cars(array $p): array {
+  static $index=null, $aliases=[];
+  if ($index===null) {
+    $index=[];
+    foreach(avito_ref('autocatalog')['makes']??[] as $make=>$models) {
+      $mk=avito_norm((string)$make);
+      $aliases[$mk]=$mk;
+      foreach($models as $model=>$gens) {
+        $index[avito_norm((string)$model)][$mk]=[(string)$make,(string)$model,$gens];
+      }
+    }
+    $aliases+=['лада'=>'вазlada','lada'=>'вазlada','ваз'=>'вазlada','форд'=>'ford','опель'=>'opel','рено'=>'renault','хендай'=>'hyundai','киа'=>'kia','мерседес'=>'mercedesbenz','mazda'=>'mazda'];
+  }
+  $sources=$p['_mp_sources']??[];
+  $sources['site']=['attributes'=>['Полное название'=>[$p['name']??'']]];
+  $out=[];
+  foreach ($sources as $source) {
+    $values=[]; $brands=[];
+    foreach ($source['attributes']??[] as $label=>$raw) {
+      $key=avito_attr_key((string)$label);
+      if(!in_array($key,['модельавтомобиля','маркаавтомобиля','маркаимодельавтомобиля','совместимыеавтомобили','совместимостьсавтомобилями','модель','применяемость','полноеназвание'],true)) continue;
+      foreach(mp_fact_values($raw) as $value) {
+        if (preg_match('~не подходит|не совместим|несовместим|кроме|исключ|не примен~iu',$value)) continue;
+        foreach(preg_split('~[,;\n]+~u',$value) as $v) {
+          $v=trim($v);
+          if ($v==='' || mb_strlen($v)>180) continue;
+          $words=preg_split('~\s+~u',$v);
+          $mk=$aliases[avito_norm($words[0])]??'';
+          if($mk!=='') $brands[$mk]=true;
+          $values[$v]=[$words,$mk,$key];
+        }
+      }
+    }
+    foreach($values as $v=>[$words,$mk,$key]) {
+      $title=$key==='полноеназвание';
+      if($title) {
+        foreach($words as $i=>$w) if(isset($aliases[avito_norm($w)])) {
+          $mk=$aliases[avito_norm($w)]; $words=array_slice($words,$i); break;
+        }
+        if(!$mk) continue;
+      }
+      if($mk) array_shift($words);
+      elseif ($key==='модель') continue;
+      if(!$words) continue;
+      $options=null;
+      for($n=min(4,count($words));$n>0;$n--) {
+        $models=$index[avito_norm(implode(' ',array_slice($words,0,$n)))]??[];
+        if(!$models) continue;
+        if($mk) $models=array_intersect_key($models,[$mk=>true]);
+        elseif ($brands) $models=array_intersect_key($models,$brands);
+        else continue;
+        if(count($models)!==1) continue;
+        $options=reset($models);break;
+      }
+      if(!$options) continue;
+      [$make,$model,$gens]=$options;
+      $rest=array_slice($words,$n);
+      if ($rest) {
+        $token=mb_strtoupper(trim($rest[0],'().,[]'));
+        if (!preg_match('~^(?:[1-9]|1[0-2]|[IVX]{1,5}|[A-Z]|[A-Z]{1,3}[0-9]{1,3})$~D',$token)) continue;
+        if(ctype_digit($token)) $token=['','I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII'][(int)$token];
+        $gens=array_filter($gens,static fn($g)=>mb_strtoupper(strtok($g[0],' '))===$token);
+        if ($title && (count($rest)>1 || count($gens)!==1)) continue;
+        if (count($rest)>1 && !preg_match('~^(?:\([A-Z0-9_/-]+\)|поколени[ея])$~iuD',implode(' ',array_slice($rest,1)))) continue;
+        // A trim or facelift must not be chosen by guessing.
+        if(count($gens)>1) continue;
+      } elseif ($title || count($gens)!==1) continue;
+      foreach($gens as [$generation]) {
+        $out[$make.'|'.$model.'|'.$generation]=['Make'=>$make,'Model'=>$model,'Generation'=>$generation];
+        if(count($out)>=AVITO_CARS_MAX) break 3;
+      }
+    }
+  }
+  return array_values($out);
 }
 
 function avito_cars(array $p, bool $allGens = false): array {
@@ -1434,8 +1530,20 @@ function avito_cars(array $p, bool $allGens = false): array {
       if (count($out) >= AVITO_CARS_MAX) return $out;
     }
   }
-  if (!$out && !array_filter($p['compat'] ?? [], static fn($c)=>empty($c['inferred']))) {
-    return avito_dated_cars((string)($p['description'] ?? ''));
+  if (!$out) {
+    $manual=array_filter($p['compat'] ?? [], static fn($c)=>empty($c['inferred']));
+    $allowed=[];
+    foreach ($manual as $entry) {
+      if (!empty($entry['year_from']) || !empty($entry['year_to'])) continue;
+      $make=$makes[avito_norm((string)($entry['make_name']??''))][0]??'';
+      $allowed[$make.'|'.avito_norm((string)($entry['model_name']??''))]=true;
+    }
+    if ($manual && !$allowed) return [];
+    $dated=avito_dated_cars((string)($p['description'] ?? ''));
+    if (!$dated && !preg_match('~(?:не подходит|несовместим|не совместим|исключая|кроме)~iu',(string)($p['description']??'')))
+      $dated=avito_seller_cars($p);
+    if (!$manual) return $dated;
+    return array_values(array_filter($dated,static fn($car)=>isset($allowed[$car['Make'].'|'.avito_norm($car['Model'])])));
   }
   return $out;
 }
@@ -1594,15 +1702,17 @@ function avito_build_ad(array $p, array $item, array $s, array $rules, array $le
       if (!empty($ad[$tag])) $sentCodes[$kind] = true;
       if (empty($codes['conflicts'][$kind])) continue;
       foreach ($schema as $field) if (($field['tag'] ?? '') === $tag && ($rule = avito_schema_active_rule($field, $ad))) {
-        $message = 'Разные значения «' . ($field['label'] ?? $tag) . '» в ответах площадок.';
-        if (!empty($rule['_required'])) $problems[] = $message;
+        $options=[];
+        foreach ($codes['conflicts'][$kind] as $value=>$markets) $options[]=$value.' ('.implode(', ',array_unique($markets)).')';
+        $message = 'Разные значения «' . ($field['label'] ?? $tag) . '» в ответах площадок. '.implode(' / ',$options);
+        if (!empty($rule['_required']) || count($activeCodes)===2) $problems[] = $message;
         else $warnings[] = $message;
         break;
       }
     }
     // Store policy: when both fields are applicable never submit a partial pair.
     if (isset($activeCodes['TNVED'],$activeCodes['OKPD2'])) {
-      foreach(array_diff_key(['TNVED'=>'ТН ВЭД','OKPD2'=>'ОКПД 2'],$sentCodes) as $label)
+      foreach(array_diff_key(['TNVED'=>'ТН ВЭД','OKPD2'=>'ОКПД 2'],$sentCodes,$codes['conflicts']) as $label)
         $problems[]='Для выгрузки не хватает кода «'.$label.'». Сверьте данные площадок и карточки товара.';
     }
     foreach (array_diff_key(avito_report_required_codes($item), $sentCodes) as $label) {
@@ -2001,7 +2111,9 @@ function avito_feed_build(bool $reuse=false): array {
         $hash = substr(hash('sha256', json_encode($row['ad'], JSON_UNESCAPED_UNICODE)), 0, 16);
         if ((empty($row['item']['feed_at']) && empty($row['item']['avito_id'])) ||
             ($row['item']['feed_hash'] !== $hash && in_array(avito_status($row)['k'], ['rejected', 'hidden'], true))) $eligibleUpdates++;
-        $upd->execute([$hash, $row['price']['price'], $hash, $at, $id]);
+        if (empty($row['item']['in_feed']) || $row['item']['feed_hash'] !== $hash ||
+            (int)$row['item']['feed_price'] !== (int)$row['price']['price'] || !empty($row['item']['removed_at']))
+          $upd->execute([$hash, $row['price']['price'], $hash, $at, $id]);
         $n++;
       } elseif(isset($blocked[$id])) {
         // Сохраняем старую запись без изменения её hash/статуса; другие товары обновляются.

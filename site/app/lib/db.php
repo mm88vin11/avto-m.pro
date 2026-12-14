@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 29;
+const DB_SCHEMA_VERSION = 30;
 
 function db() {
   static $pdo = null;
@@ -313,6 +313,26 @@ SQL);
       $pdo->exec('ALTER TABLE mp_product_ids ADD COLUMN shop_id INTEGER NOT NULL DEFAULT 0');
     $pdo->exec('CREATE TABLE IF NOT EXISTS integration_shops(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, UNIQUE(kind,name))');
   }
+  if ($from < 30) {
+    $pdo->exec('CREATE INDEX IF NOT EXISTS products_brand_published ON products(brand_id,published)');
+    // A scheduler heartbeat, token refresh or sync report does not change the catalogue.
+    $reportKeys = "'avito_cron_last','avito_feed_read','avito_token','avito_feed_error','avito_auto_checked',
+      'avito_upload_last','avito_upload_attempt','mp_content_last','mp_api_last','mp_prices_last_run',
+      'wb_sales_attempt','mp_content_requested','inbox_status','avito_uploads','avito_sync','avito_send_result'";
+    foreach (['insert'=>'INSERT','change'=>'UPDATE','remove'=>'DELETE'] as $suffix=>$event) {
+      $ref = $event==='DELETE' ? 'OLD' : 'NEW';
+      $key = "CASE WHEN $ref.key GLOB 'shop.[0-9]*.*' THEN substr($ref.key,6+instr(substr($ref.key,6),'.')) ELSE $ref.key END";
+      $when = "($key) NOT IN ($reportKeys)";
+      if ($event==='UPDATE') $when = "OLD.key IS NOT NEW.key OR (OLD.value IS NOT NEW.value AND $when)";
+      $pdo->exec("DROP TRIGGER IF EXISTS catalog_settings_$suffix;
+        CREATE TRIGGER catalog_settings_$suffix AFTER $event ON settings WHEN $when
+        BEGIN UPDATE catalog_generation SET token=hex(randomblob(16)) WHERE id=1; END");
+    }
+    foreach (['mp_product_content','mp_product_payloads','avito_items'] as $table)
+      db_catalog_change($pdo,$table,"catalog_{$table}_change");
+    foreach ($pdo->query("SELECT id FROM integration_shops WHERE kind='avito'")->fetchAll(PDO::FETCH_COLUMN) as $id)
+      db_catalog_change($pdo,"avito_items_$id","shop_{$id}_UPDATE");
+  }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
   $pdo->commit();
 }
@@ -343,4 +363,16 @@ function rate_hit($key, $max, $window) {
   if ($r['n'] >= $max) return false;
   q('UPDATE rate SET n = n + 1 WHERE k = ?', [$key]);
   return true;
+}
+
+/** Keep list caches on identical API responses with a newer retrieval timestamp. */
+function db_catalog_change(PDO $pdo,string $table,string $trigger): void {
+  $columns=array_column($pdo->query("PRAGMA table_info($table)")->fetchAll(PDO::FETCH_ASSOC),'name');
+  $condition=[];
+  foreach (array_diff($columns,['status_at','fetched_at']) as $col)
+    $condition[]="OLD.$col IS NOT NEW.$col";
+  $when=implode(' OR ',$condition);
+  $pdo->exec("DROP TRIGGER IF EXISTS $trigger;
+    CREATE TRIGGER $trigger AFTER UPDATE ON $table WHEN $when
+    BEGIN UPDATE catalog_generation SET token=hex(randomblob(16)) WHERE id=1; END");
 }

@@ -5,28 +5,40 @@ if (!defined('AVTOM')) exit;
 function admin_list_cache(string $name, string $context, callable $build): array {
   if (db()->inTransaction()) return $build();
   $generation = static fn() => q_val('SELECT token FROM catalog_generation WHERE id=1');
-  $before = $generation();
-  $key = hash('sha256', APP_VERSION.'|'.date('Y-m-d').'|'.$before.'|'.$context);
   $file = cfg('data_dir').'/admin-'.$name.'.json';
-  $handle = @fopen($file, 'rb');
-  if ($handle) {
-    $header = fgets($handle, 66);
-    if ($header === $key."\n") {
-      $rows = json_decode(stream_get_contents($handle), true);
-      fclose($handle);
-      if (is_array($rows)) return $rows;
-    } else fclose($handle);
+  $prefix = APP_VERSION.'|'.date('Y-m-d').'|';
+  $read = static function (string $key) use ($file): ?array {
+    $handle = @fopen($file,'rb');
+    if (!$handle) return null;
+    try {
+      if (fgets($handle,66)!==$key."\n") return null;
+      $rows=json_decode(stream_get_contents($handle),true);
+      return is_array($rows) ? $rows : null;
+    } finally { fclose($handle); }
+  };
+  $hit=$read(hash('sha256',$prefix.$generation()));
+  if ($hit!==null) return $hit;
+  // Only one worker builds a cold list for each shop. Fast reads never wait.
+  $lock=@fopen($file.'.lock','c');
+  if ($lock && !flock($lock,LOCK_EX)) { fclose($lock); $lock=false; }
+  try {
+    $before=$generation();
+    $key=hash('sha256',$prefix.$before);
+    $hit=$read($key);
+    if ($hit!==null) return $hit;
+    $rows = $build();
+    if ($before !== $generation()) return $rows;
+    $data = json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($data === false) return $rows;
+    $tmp = @tempnam(cfg('data_dir'), 'list-');
+    if ($tmp) {
+      if (@file_put_contents($tmp, $key."\n".$data) === strlen($data)+65) @rename($tmp, $file);
+      if (is_file($tmp)) @unlink($tmp);
+    }
+    return $rows;
+  } finally {
+    if ($lock) fclose($lock);
   }
-  $rows = $build();
-  if ($before !== $generation()) return $rows;
-  $data = json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-  if ($data === false) return $rows;
-  $tmp = @tempnam(cfg('data_dir'), 'list-');
-  if ($tmp) {
-    if (@file_put_contents($tmp, $key."\n".$data) === strlen($data)+65) @rename($tmp, $file);
-    if (is_file($tmp)) @unlink($tmp);
-  }
-  return $rows;
 }
 
 function admin_avito_list(): array {

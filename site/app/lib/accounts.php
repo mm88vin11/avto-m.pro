@@ -23,7 +23,8 @@ function shop_create(string $kind,string $name): int {
         $ddl=q_val("SELECT sql FROM sqlite_master WHERE type='table' AND name=?",[$table]);
         $pdo->exec(str_replace($table,$table.'_'.$id,$ddl));
       }
-      foreach (['INSERT','UPDATE','DELETE'] as $event) {
+      db_catalog_change($pdo,"avito_items_$id","shop_{$id}_UPDATE");
+      foreach (['INSERT','DELETE'] as $event) {
         $pdo->exec("CREATE TRIGGER shop_{$id}_{$event} AFTER $event ON avito_items_$id BEGIN UPDATE catalog_generation SET token=hex(randomblob(16)) WHERE id=1; END");
       }
       // Only taxonomy is shared at creation. No consent, keys, links or previous publication state.

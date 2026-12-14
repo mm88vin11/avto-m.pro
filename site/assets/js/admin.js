@@ -1315,6 +1315,7 @@ function bindProductList(signal) {
     request=current;
     const url=new URL(form.action);
     for (const [key,value] of new FormData(form)) if (value!=='') url.searchParams.set(key,value);
+    window.avProgress?.start('Обновляем товары…',false);
     results.setAttribute('aria-busy','true');
     try {
       const response=await fetch(url,{signal:current.signal,headers:{'X-Product-Filter':'1'}});
@@ -1340,7 +1341,7 @@ function bindProductList(signal) {
         notice.textContent='Не удалось обновить список. Нажмите «Найти», чтобы повторить.';
       }
     } finally {
-      if (request===current) results.removeAttribute('aria-busy');
+      if (request===current) { results.removeAttribute('aria-busy'); window.avProgress?.stop(); }
       if (indicator) indicator.hidden=true;
     }
   }
@@ -1592,6 +1593,7 @@ document.querySelectorAll('[data-spec-order]').forEach(list => {
     request?.abort();
     const current = new AbortController();
     request = current;
+    window.avProgress?.start('Проверяем каталог…');
     results.setAttribute('aria-busy', 'true');
     feedback.textContent = 'Обновляем проверку…';
     try {
@@ -1621,7 +1623,7 @@ document.querySelectorAll('[data-spec-order]').forEach(list => {
     } catch (error) {
       if (!current.signal.aborted) feedback.textContent = 'Список пока не обновился. Нажмите «Показать», чтобы повторить.';
     } finally {
-      if (request === current) results.removeAttribute('aria-busy');
+      if (request === current) { results.removeAttribute('aria-busy'); window.avProgress?.stop(); }
     }
   }
 

@@ -2919,3 +2919,9 @@ html:has(.pp-details-dialog[open]) {overflow:hidden}
 @media (min-width: 1000px) and (max-width: 1150px), (max-width: 360px) {
   .ft-preferences .theme-seg .i {display: none}
 }
+
+.av-progress[hidden]{display:none!important}
+.av-progress{position:fixed;inset:12px 12px auto;margin:auto;z-index:9999;width:min(500px,calc(100% - 24px));pointer-events:none;box-sizing:border-box;background:#fffffff5;background:color-mix(in srgb,var(--card,#fff) 87%,transparent);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 36px #10294b24;padding:14px 18px;color:var(--ink,#15263e)}
+.av-progress div{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}
+.av-progress span{color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.av-progress progress{display:block;width:100%;height:7px;margin:10px 0 0;accent-color:#2879ed}

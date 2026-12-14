@@ -379,6 +379,7 @@ if ($sub === 'codes') {
 if ($sub === 'audit') {
   @set_time_limit(120);
   @ini_set('memory_limit', '512M');
+  if (isset($_GET['download']) && session_status()===PHP_SESSION_ACTIVE) session_write_close();
   $catalog = isset($_GET['download']) ? avito_catalog(null, false, true) : admin_avito_list();
   $cats = categories_all(false);
   $rules = avito_cat_rules();
@@ -1051,6 +1052,11 @@ if ($sub !== '') { http_response_code(404); a_head('Не найдено', '/avit
 
 /* ================= объявления ================= */
 a_head('Авито', '/avito');
+$listCsrf=csrf_field();
+$restoreKey='av_restore_'.shop_id('avito');
+$restoreSelection=$_SESSION[$restoreKey] ?? '';
+if (empty($_SERVER['HTTP_X_AVITO_FILTER'])) unset($_SESSION[$restoreKey]);
+if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
 if (empty($_SERVER['HTTP_X_AVITO_FILTER'])) {
   header('X-Accel-Buffering: no');
   echo '<script src="'.asset('js/avito-progress.js').'" data-initial></script>';
@@ -1066,7 +1072,7 @@ $f = [
   'cat' => (int)($_GET['cat'] ?? 0),
   'sort' => (string)($_GET['sort'] ?? ''),
 ];
-$counts = ['ready' => 0, 'feed' => 0, 'active' => 0, 'review' => 0, 'wait' => 0, 'rejected' => 0, 'hidden' => 0, 'off' => 0, 'problem' => 0, 'schema' => 0];
+$counts = ['ready' => 0, 'feed' => 0, 'active' => 0, 'review' => 0, 'wait' => 0, 'rejected' => 0, 'hidden' => 0, 'off' => 0, 'problem' => 0, 'schema' => 0, 'fitment'=>0, 'codeconflict'=>0];
 $rows = [];
 $qn = norm_code($f['q']); $ql = mb_strtolower($f['q']);
 foreach ($cat as $id => $row) {
@@ -1075,6 +1081,11 @@ foreach ($cat as $id => $row) {
   if (isset($counts[$st['k']]) && !in_array($st['k'],['problem','ready','schema'],true)) $counts[$st['k']]++;
   $row['ready_all'] = in_array($row['reason'], ['', 'Не выбрано для выгрузки'], true); // попадёт в файл в режиме «Весь каталог»
   $row['broken'] = $row['ready_all'] && $row['problems'];
+  $issues=$row['broken'] && empty($row['schema_missing']) ? implode(' ', $row['problems']) : '';
+  $fitment=str_contains($issues,'Авто для') || str_contains($issues,'CompatibleCars');
+  $codeConflict=str_contains($issues,'Разные значения «');
+  if ($fitment) $counts['fitment']++;
+  if ($codeConflict) $counts['codeconflict']++;
   if ($row['broken']) $counts[!empty($row['schema_missing']) ? 'schema' : 'problem']++;
   if ($row['ready_all'] && !$row['problems']) $counts['ready']++;
   if ($ql !== '') {
@@ -1087,6 +1098,7 @@ foreach ($cat as $id => $row) {
     'feed' => !empty($row['item']['in_feed']), 'test' => (int)$row['item']['test'], 'excluded' => (int)$row['item']['excluded'],
     'nowb' => $row['price']['wb'] === null && (int)$row['p']['published'],
     'own' => $row['item']['discount'] !== null || $row['item']['price_fixed'] !== null,
+    'fitment' => $fitment, 'codeconflict' => $codeConflict,
     'problem' => $row['broken'] && empty($row['schema_missing']),
     'schema' => $row['broken'] && !empty($row['schema_missing']),
     'ready' => $row['ready_all'] && !$row['problems'],
@@ -1122,7 +1134,7 @@ $check = avito_check_snapshot();
 $waitTitle = $wait ? 'Авито разрешает загрузку раз в час. Можно через ' . ceil($wait / 60) . ' мин.' : '';
 ?>
 <div class="a-page-head"><div><h1>Авито</h1><p class="a-muted">Публикация товаров и статусы объявлений</p></div><div class="a-head-btns">
-<form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="sync"><input type="hidden" name="back" value="<?= h($selfHref) ?>"><button class="a-btn a-btn-soft" type="submit"<?= avito_configured()?'':' disabled' ?>>Обновить статусы</button></form></div></div>
+<form method="post" action="/admin/avito/act"><?= $listCsrf ?><input type="hidden" name="act" value="sync"><input type="hidden" name="back" value="<?= h($selfHref) ?>"><button class="a-btn a-btn-soft" type="submit"<?= avito_configured()?'':' disabled' ?>>Обновить статусы</button></form></div></div>
 <?= av_tabs('') ?>
 <?php $profile=setting_raw('avito_profile');$source=setting_raw('avito_source_check');$read=setting_raw('avito_feed_read');$send=setting_raw('avito_send_result');$feedError=setting_raw('avito_feed_error'); ?>
 <section class="a-card av-overview"><div class="av-overview-head"><div><h2>Публикация на Авито</h2>
@@ -1133,8 +1145,8 @@ $waitTitle = $wait ? 'Авито разрешает загрузку раз в �
 </div><?php if(!empty($feedMeta['retained'])): ?><p class="a-flash a-flash-warn">У <?= (int)$feedMeta['retained'] ?> ранее отправленных товаров оставлена прежняя запись XML: не хватает обязательных данных. Остальные объявления обновлены. <a href="/admin/avito/audit">Проверить карточки</a></p><?php endif; ?><?php if($feedError):?><p class="a-flash a-flash-err"><?= h($feedError['message']) ?> <a href="/admin/avito/audit">Проверить карточки</a></p><?php endif; ?>
 <?php if($send):?><p class="a-flash a-flash-<?= $send['state']==='accepted'?'ok':'warn' ?>"><b>Последняя отправка:</b> <?= h(av_when($send['at'])) ?> · <?= h($send['message']) ?></p><?php endif; ?>
 <div class="av-btns">
-<?php if(is_owner()&&($s['mode']!=='all'||!$s['enabled']||!$source||$source['state']!=='verified'||empty($source['enabled']))):?><form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="auto_enable"><button class="a-btn a-btn-primary" data-confirm="Включить или подтвердить автоматическую публикацию всех готовых товаров, включая будущие? Это может изменить расписание всего профиля Авито. Размещение может быть платным."><?= $s['mode']==='all'&&$s['enabled'] ? 'Подтвердить расписание Авито' : 'Включить автопубликацию' ?></button></form><?php else:?><a class="a-btn a-btn-soft" href="/admin/avito/settings#av-upload">Настроить автопубликацию</a><?php endif;?>
-<?php if($send&&in_array($send['state'],['failed','waiting'],true)&&avito_configured()&&!$wait):?><form method="post" action="/admin/avito/act"><?= csrf_field() ?><input type="hidden" name="act" value="upload"><input type="hidden" name="back" value="<?= h($selfHref) ?>"><button class="a-btn a-btn-soft" data-confirm="Повторить обработку всего файла и других источников профиля? Авито может списать плату за размещение.">Повторить после ошибки</button></form><?php endif;?>
+<?php if(is_owner()&&($s['mode']!=='all'||!$s['enabled']||!$source||$source['state']!=='verified'||empty($source['enabled']))):?><form method="post" action="/admin/avito/act"><?= $listCsrf ?><input type="hidden" name="act" value="auto_enable"><button class="a-btn a-btn-primary" data-confirm="Включить или подтвердить автоматическую публикацию всех готовых товаров, включая будущие? Это может изменить расписание всего профиля Авито. Размещение может быть платным."><?= $s['mode']==='all'&&$s['enabled'] ? 'Подтвердить расписание Авито' : 'Включить автопубликацию' ?></button></form><?php else:?><a class="a-btn a-btn-soft" href="/admin/avito/settings#av-upload">Настроить автопубликацию</a><?php endif;?>
+<?php if($send&&in_array($send['state'],['failed','waiting'],true)&&avito_configured()&&!$wait):?><form method="post" action="/admin/avito/act"><?= $listCsrf ?><input type="hidden" name="act" value="upload"><input type="hidden" name="back" value="<?= h($selfHref) ?>"><button class="a-btn a-btn-soft" data-confirm="Повторить обработку всего файла и других источников профиля? Авито может списать плату за размещение.">Повторить после ошибки</button></form><?php endif;?>
 </div><p class="a-muted">Для опубликованных товаров выберите «Обновить на Авито». Сайт сохранит ID объявлений. Статус публикации появится после обработки на площадке.</p></section>
 <?php if(!empty($sync['live_error'])):?><div class="a-flash a-flash-warn">Текущие статусы Core API недоступны: <?= h($sync['live_error']) ?>. Данные отчётов могут отставать от кабинета.</div><?php endif;?>
 
@@ -1160,7 +1172,7 @@ $waitTitle = $wait ? 'Авито разрешает загрузку раз в �
 
 <form class="a-filters a-product-filters av-filters" method="get" action="/admin/avito" data-avito-filters>
   <label class="a-search"><?= a_icon('search') ?><input type="search" name="q" value="<?= h($f['q']) ?>" placeholder="Артикул, OEM или название" aria-label="Поиск"></label>
-  <select name="st" aria-label="Статус"><?php foreach (['' => 'Все товары сайта', 'ready' => 'Готовы к отправке', 'feed' => 'В последнем файле', 'active' => 'Опубликовано', 'review' => 'На проверке', 'rejected' => 'Отклонено', 'hidden' => 'Скрыто', 'off' => 'Снято', 'problem' => 'Нужны данные', 'schema' => 'Ожидают схему', 'out' => 'Не выгружаются', 'excluded' => 'Отмечены «Не выгружать»', 'nowb' => 'Без цены WB', 'own' => 'Своя скидка или цена'] as $k => $v): ?><option value="<?= h($k) ?>"<?= $f['st'] === $k ? ' selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select>
+  <select name="st" aria-label="Статус"><?php foreach (['' => 'Все товары сайта', 'ready' => 'Готовы к отправке', 'feed' => 'В последнем файле', 'active' => 'Опубликовано', 'review' => 'На проверке', 'rejected' => 'Отклонено', 'hidden' => 'Скрыто', 'off' => 'Снято', 'problem' => 'Нужны данные', 'fitment'=>'Нет совместимости ('.$counts['fitment'].')', 'codeconflict'=>'Коды расходятся ('.$counts['codeconflict'].')', 'schema' => 'Ожидают схему', 'out' => 'Не выгружаются', 'excluded' => 'Отмечены «Не выгружать»', 'nowb' => 'Без цены WB', 'own' => 'Своя скидка или цена'] as $k => $v): ?><option value="<?= h($k) ?>"<?= $f['st'] === $k ? ' selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select>
   <select name="cat" aria-label="Категория"><option value="">Все категории</option><?php foreach (av_alpha($cats) as $c): ?><option value="<?= (int)$c['id'] ?>"<?= $f['cat'] === (int)$c['id'] ? ' selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?></select>
   <select name="sort" aria-label="Порядок"><?php foreach (['' => 'Как в каталоге', 'name' => 'По названию', 'price_desc' => 'Сначала дорогие', 'price_asc' => 'Сначала дешёвые', 'updated' => 'Недавно обновлённые'] as $k => $v): ?><option value="<?= h($k) ?>"<?= $f['sort'] === $k ? ' selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select>
   <button class="a-btn a-btn-soft" type="submit">Найти</button>
@@ -1168,9 +1180,9 @@ $waitTitle = $wait ? 'Авито разрешает загрузку раз в �
 </form>
 <p class="av-filter-feedback a-muted" role="status" data-avito-filter-feedback></p>
 <form id="av-bulk" class="a-card av-bulk" method="post" action="/admin/avito/act" data-avito-bulk>
-  <?= csrf_field() ?><input type="hidden" name="act" value="bulk"><input type="hidden" name="back" value="<?= h($selfHref) ?>">
+  <?= $listCsrf ?><input type="hidden" name="act" value="bulk"><input type="hidden" name="back" value="<?= h($selfHref) ?>">
   <input type="hidden" name="scope" value="selected">
-  <input type="hidden" name="selection" value="<?= h($_SESSION['av_restore_'.shop_id('avito')] ?? '') ?>"><?php unset($_SESSION['av_restore_'.shop_id('avito')]); ?>
+  <input type="hidden" name="selection" value="<?= h($restoreSelection) ?>">
   <input type="hidden" name="doc_snapshot" disabled>
   <script type="application/json" data-avito-index><?= json_encode(array_map(static fn($r) => [
     $r['p']['sku'], $r['doc_state'], !$r['problems'] && $r['base_reason']==='', $r['st']['k']==='active'

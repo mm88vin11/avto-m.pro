@@ -606,6 +606,7 @@
       if (filterRequest) filterRequest.abort();
       filterRequest = new AbortController();
       var request = filterRequest;
+      window.avProgress?.start('Обновляем каталог…',false);
       fetch(url, { signal:request.signal }).then(function (r) { if (!r.ok) throw Error(); return r.text(); }).then(function (htmlText) {
         if (request.signal.aborted) return;
         var doc = new DOMParser().parseFromString(htmlText, 'text/html'), fresh = doc.querySelector('[data-catalog]');
@@ -645,7 +646,7 @@
         if (error.name === 'AbortError' || request.signal.aborted) return;
         if (liveName) { if (res) res.removeAttribute('aria-busy'); return; }
         location.href = url;
-      });
+      }).finally(function(){ if(request===filterRequest)window.avProgress?.stop(); });
     }
     form.addEventListener('change', function (e) {
       if (e.target.matches('[data-name-filter]')) return;

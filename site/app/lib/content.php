@@ -18,7 +18,8 @@ function setting_global(string $key) {
 function setting_save($key, $value) {
   $key=shop_key($key);
   unset($GLOBALS['avtom_settings_cache'][$key]);
-  q('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)', [$key, json_encode($value, JSON_UNESCAPED_UNICODE), now()]);
+  q('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at', [$key, json_encode($value, JSON_UNESCAPED_UNICODE), now()]);
 }
 
 function site_defaults() {

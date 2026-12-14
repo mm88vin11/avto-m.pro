@@ -33,7 +33,7 @@ function a_head($title, $active = '') {
 <html lang="ru" data-base="<?= h(BASE) ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title><?= h($title) ?> · Админка AVTO-M</title>
 <meta name="robots" content="noindex, nofollow"><link rel="manifest" href="/assets/admin.webmanifest"><link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png"><link rel="icon" href="/favicon.ico"><script><?= JS_THEME_BOOT ?></script><link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>"><script src="<?= asset('js/admin.js') ?>" defer></script><script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
-<?php if ($u && $title !== 'Авито'): ?><script src="<?= asset('js/avito-progress.js') ?>" defer></script><?php endif; ?>
+<?php if ($title !== 'Авито'): ?><script src="<?= asset('js/avito-progress.js') ?>" defer></script><?php endif; ?>
 <?php require APP_DIR . '/views/_icons.php'; ?>
 <?php if ($u && ($nt = setting_raw('admin_notice'))) { q('DELETE FROM settings WHERE key = ?', ['admin_notice']); flash((string)$nt); } ?>
 <?php if ($u): ?>
