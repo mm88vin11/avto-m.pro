@@ -1,0 +1,5 @@
+Avito, Ozon and Yandex Market marks from @alfalab/icons.
+https://www.npmjs.com/package/@alfalab/icons
+Wildberries mark from @wildberries/ui-kit, LogoLarge.
+https://www.npmjs.com/package/@wildberries/ui-kit
+Trademarks belong to their respective owners.

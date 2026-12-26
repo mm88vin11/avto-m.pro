@@ -6,23 +6,51 @@
 $q = content('home')['quiz'];
 $cats = [];
 foreach (categories_visible() as $c) {
-  $kind = strpos($c['slug'], 'upor') !== false ? 'strut' : (strpos($c['slug'], 'bach') !== false ? 'tank' : 'box');
+  $kind = ['struts'=>'strut', 'tanks'=>'tank'][$c['id']] ?? 'box';
   $cats[] = ['s' => $c['slug'], 'n' => $c['name'], 'k' => $kind, 'c' => (int)$c['cnt']];
 }
 $items = [];
+$marketButtons = [];
 foreach (products_all() as $p) {
   $ph = product_photo($p);
-  $cat = product_category($p);
+  $cat = storefront_category($p);
   $codes = array_values(array_filter(array_merge([norm_code($p['sku'])], explode(' ', (string)$p['oem_norm']))));
+  // Keep the server-provided URL and button order for every item. The artwork and labels are shared.
+  $links = [];
+  foreach (mp_json($p) as $button) {
+    $links[] = [$button['k'], $button['u']];
+    unset($button['u']);
+    $marketButtons[$button['k']] ??= $button;
+  }
   $items[] = [
-    'id' => (int)$p['id'], 'n' => $p['name'], 'sku' => $p['sku'], 'u' => product_url($p), 'cat' => $cat['slug'] ?? '',
-    'img' => $ph ? img_url($ph, 400) : '', 'wb' => $p['wb_url'] ? '/go/wb/' . $p['id'] : '', 'oz' => $p['ozon_url'] ? '/go/ozon/' . $p['id'] : '',
-    'sp' => array_map(fn($x) => $x[0] . ': ' . $x[1], product_key_specs($p, 2)), 'kit' => $p['kit'], 'codes' => $codes,
+    'id' => (int)$p['id'], 'n' => product_preview_name($p['name']), 'sku' => $p['sku'], 'u' => product_url($p), 'cat' => catalog_groups()[catalog_group_for($cat)]['slug'], 'section' => $cat['slug'] ?? null,
+    'img' => $ph ? img_url($ph, 400) : '', 'links' => $links,
+    // Для нескольких моделей точная машина уже указана над результатами подбора.
+    'sp' => count($p['compat']) === 1 ? [compat_short($p, 1)] : [], 'codes' => array_values(array_unique($codes)),
     'cp' => array_map(fn($c) => ['mk' => $c['make'], 'mkn' => $c['make_name'], 'md' => $c['model'], 'mdn' => $c['model_name'], 'yf' => $c['year_from'], 'yt' => $c['year_to'], 'b' => $c['bodies'], 'e' => $c['engines']], $p['compat']),
   ];
 }
+foreach ($q['symptoms'] as &$symptom) {
+  $original = category_by_slug($symptom['cat'] ?? '');
+  if (!$original && ($symptom['cat'] ?? '') === 'gazovye-upory-bagazhnika') {
+    // Older home page settings refer to the seed slug, which may have changed on import.
+    $boot = storefront_strut_sections()['багажника'] ?? null;
+    if ($boot) {
+      $symptom['cat'] = $boot['slug'];
+      $original = category_by_slug($boot['slug']);
+    }
+  }
+  if (!$original) continue;
+  // Признак может указывать на конкретный раздел, например только на упоры багажника.
+  if ($original['slug'] !== $symptom['cat']) {
+    if (!isset(catalog_sections($original['id'])[$symptom['cat']])) continue;
+    $symptom['section'] = $symptom['cat'];
+  }
+  $symptom['cat'] = $original['slug'];
+}
+unset($symptom);
 $symptoms = array_values(array_filter($q['symptoms'], fn($s) => in_array($s['cat'] ?? '', array_column($cats, 's'), true)));
-$data = ['cats' => $cats, 'items' => $items, 'symptoms' => $symptoms, 'bodies' => site('bodies')];
+$data = ['marketButtons' => $marketButtons, 'cats' => $cats, 'items' => $items, 'symptoms' => $symptoms, 'bodies' => site('bodies')];
 $id = $id ?? 'quiz';
 ?>
 <div class="quiz panel" id="<?= h($id) ?>" data-quiz data-reveal>

@@ -40,9 +40,17 @@ $commentLabel = $commentLabel ?? 'Комментарий';
     <p class="field-err" hidden></p>
   </div>
   <?php endif; ?>
+  <?php if (!empty($withVin) || !empty($withCar)): ?>
+  <div class="field" data-vin-field>
+    <label for="<?= $id ?>-vin">VIN-номер или номер кузова (FRAME) <span class="opt">есть в СТС</span></label>
+    <input id="<?= $id ?>-vin" name="vin" type="text" maxlength="24" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="17 знаков или GX110-6012345" data-vin required aria-required="true">
+    <p class="field-err" hidden></p>
+  </div>
+  <?php endif; ?>
   <div class="field">
-    <label for="<?= $id ?>-comment"><?= h($commentLabel) ?> <span class="opt">необязательно</span></label>
-    <textarea id="<?= $id ?>-comment" name="comment" rows="3" maxlength="2000" placeholder="Что важно знать менеджеру"></textarea>
+    <label for="<?= $id ?>-comment" data-comment-label><span data-comment-text><?= h($commentLabel) ?></span> <span class="opt" data-comment-opt<?= !empty($commentRequired) ? ' hidden' : '' ?>>необязательно</span></label>
+    <textarea id="<?= $id ?>-comment" name="comment" rows="<?= !empty($commentRequired) ? 5 : 3 ?>" maxlength="2000" placeholder="<?= !empty($commentRequired) ? 'Номер заказа, что купили и что случилось' : 'Что важно знать менеджеру' ?>"<?= !empty($commentRequired) ? ' required' : '' ?>></textarea>
+    <p class="field-err" hidden></p>
   </div>
   <div class="field">
     <label for="<?= $id ?>-email">Почта <span class="opt">необязательно</span></label>
@@ -51,7 +59,12 @@ $commentLabel = $commentLabel ?? 'Комментарий';
   </div>
   <div class="field field-check">
     <label class="check"><input type="checkbox" name="consent" value="1" required><span class="check-box" aria-hidden="true"><?= icon('check') ?></span>
-      <span>Даю <a href="/legal/consent" target="_blank">согласие на обработку персональных данных</a> и принимаю <a href="/legal/privacy" target="_blank">политику</a></span></label>
+      <span>Даю <a href="/legal/consent" target="_blank">согласие на обработку персональных данных</a></span></label>
+    <p class="field-err" hidden></p>
+  </div>
+  <div class="field field-check">
+    <label class="check"><input type="checkbox" name="privacy" value="1" required><span class="check-box" aria-hidden="true"><?= icon('check') ?></span>
+      <span>Принимаю <a href="/legal/privacy" target="_blank">политику конфиденциальности</a></span></label>
     <p class="field-err" hidden></p>
   </div>
   <button class="btn btn-primary btn-lg btn-block" type="submit"><span><?= h($btn) ?></span></button>

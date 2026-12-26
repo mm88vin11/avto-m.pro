@@ -1,8 +1,7 @@
 /* AVTO-M · интерактивы: квиз «Подбор за 30 секунд» и «Подберите упор по старому». Без библиотек. */
 (function () {
   'use strict';
-  var d = document;
-  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var d = document, B = d.documentElement.getAttribute('data-base') || '';
   var $ = function (s, r) { return (r || d).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || d).querySelectorAll(s)); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
@@ -42,23 +41,23 @@
   function Quiz(root) {
     var data; try { data = JSON.parse($('[data-q-data]', root).textContent); } catch (e) { return; }
     var stage = $('[data-q-stage]', root), dots = $$('[data-q-dots] li', root), trail = $('[data-q-trail]', root);
-    var st = { cat: null, make: null, model: null, body: null, via: null }, history = [];
+    var st = { cat: null, make: null, model: null, body: null, via: null };
     var catBy = {}; data.cats.forEach(function (c) { catBy[c.s] = c; });
     var store = { get: function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
-    function itemsOf(cat) { return data.items.filter(function (it) { return !cat || it.cat === cat; }); }
+    function itemsOf(cat) { return data.items.filter(function (it) { return (!cat || it.cat === cat) && (!st.section || it.section === st.section); }); }
     function makes(cat) {
-      var m = {}; itemsOf(cat).forEach(function (it) { it.cp.forEach(function (c) { m[c.mk] = m[c.mk] || { s: c.mk, n: c.mkn, models: {} }; m[c.mk].models[c.md] = 1; }); });
+      var m = Object.create(null); itemsOf(cat).forEach(function (it) { it.cp.forEach(function (c) { m[c.mk] = m[c.mk] || { s: c.mk, n: c.mkn, models: Object.create(null) }; m[c.mk].models[c.md] = 1; }); });
       return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return a.n.localeCompare(b.n); });
     }
     function models(cat, mk) {
-      var m = {}; itemsOf(cat).forEach(function (it) { it.cp.forEach(function (c) { if (c.mk !== mk) return; var x = m[c.md] = m[c.md] || { s: c.md, n: c.mdn, yf: c.yf, yt: c.yt, b: {}, cnt: 0 }; x.cnt++; if (c.yf && (!x.yf || c.yf < x.yf)) x.yf = c.yf; if (c.yt && (!x.yt || c.yt > x.yt)) x.yt = c.yt; c.b.forEach(function (b) { x.b[b] = 1; }); }); });
+      var m = Object.create(null); itemsOf(cat).forEach(function (it) { it.cp.forEach(function (c) { if (c.mk !== mk) return; var x = m[c.md] = m[c.md] || { s: c.md, n: c.mdn, yf: c.yf, yt: c.yt, b: Object.create(null), cnt: 0 }; x.cnt++; if (c.yf && (!x.yf || c.yf < x.yf)) x.yf = c.yf; if (c.yt && (!x.yt || c.yt > x.yt)) x.yt = c.yt; c.b.forEach(function (b) { x.b[b] = 1; }); }); });
       return Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return a.n.localeCompare(b.n, 'ru', { numeric: true }); });
     }
     function years(m) { return m.yf && m.yt ? m.yf + '–' + m.yt : (m.yf ? 'с ' + m.yf : ''); }
     function match() {
       return itemsOf(st.cat).filter(function (it) {
-        return it.cp.some(function (c) { return c.mk === st.make && c.md === st.model && (!st.body || !c.b.length || c.b.indexOf(st.body) >= 0); });
+        return it.cp.some(function (c) { return c.mk === st.make && c.md === st.model && (!st.body || !c.b.length || c.b.some(function (body) { return body.toLowerCase() === st.body.toLowerCase(); })); });
       });
     }
 
@@ -71,21 +70,25 @@
       if (st.body) bits.push(['body', st.body]);
       trail.innerHTML = bits.map(function (b) { return '<button type="button" class="q-chip" data-q-go="' + b[0] + '">' + esc(b[1]) + icon('close') + '<span class="sr"> — изменить</span></button>'; }).join('');
     }
-    function render(html, dir) {
-      var swap = function () {
-        stage.innerHTML = html;
-        var h = $('.q-h', stage); if (h) { h.setAttribute('tabindex', '-1'); if (root.__touched) h.focus({ preventScroll: true }); }
-        setTrail();
-        root.classList.toggle('is-started', history.length > 1);
-        if (root.__touched) {
-          var top = root.getBoundingClientRect().top, hh = (document.getElementById('header') || {}).offsetHeight || 0;
-          if (top < hh || top > window.innerHeight * 0.6 || (window.innerWidth < 960 && Math.abs(top - hh - 12) > 24)) window.scrollTo({ top: window.scrollY + top - hh - 12, behavior: reduce ? 'auto' : 'smooth' });
-        }
-        if (!reduce) { stage.classList.remove('q-out', 'q-out-back'); stage.classList.add(dir < 0 ? 'q-in-back' : 'q-in'); setTimeout(function () { stage.classList.remove('q-in', 'q-in-back'); }, 360); }
-      };
-      if (reduce || !stage.children.length) { swap(); return; }
-      stage.classList.add(dir < 0 ? 'q-out-back' : 'q-out');
-      setTimeout(swap, 170);
+    function render(html, step) {
+      // Один синхронный переход. При быстром возврате не остаётся таймера
+      // предыдущего шага, который заменит открытую форму или заберёт фокус.
+      stage.innerHTML = html;
+      setTrail();
+      root.classList.toggle('is-started', step !== 'start');
+      if (!root.__touched) return;
+      var heading = $('.q-h', stage);
+      if (heading) heading.setAttribute('tabindex', '-1');
+      var focus = step === 'code' ? $('[data-q-code]', stage) : heading;
+      if (!focus) return;
+      focus.focus({ preventScroll: true });
+      var bounds = focus.getBoundingClientRect();
+      var header = (d.getElementById('header') || {}).offsetHeight || 0;
+      if (bounds.top < header || bounds.bottom > window.innerHeight) {
+        var top = Math.min(root.getBoundingClientRect().top, bounds.top);
+        if (bounds.bottom - top > window.innerHeight - header - 24) top = bounds.top;
+        window.scrollTo({ top: window.scrollY + top - header - 12, behavior: 'instant' });
+      }
     }
     function tile(attrs, art, title, sub) {
       return '<button type="button" class="q-tile" ' + attrs + '><span class="q-art">' + art + '</span><span class="q-t"><b>' + esc(title) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span><span class="q-go">' + icon('arrow') + '</span></button>';
@@ -129,7 +132,7 @@
         setDots(3);
         var m = models(st.cat, st.make).filter(function (x) { return x.s === st.model; })[0], bodies = Object.keys(m.b);
         var order = data.bodies; bodies.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
-        var h = back('model') + '<p class="q-step">Шаг 4</p><h3 class="q-h">Какой кузов?</h3><p class="q-sub">Для разных кузовов упоры отличаются длиной и силой.</p><div class="q-grid q-grid-bodies">';
+        var h = back('model') + '<p class="q-step">Шаг 4</p><h3 class="q-h">Какой кузов?</h3><p class="q-sub">Для разных кузовов одной модели могут требоваться разные детали.</p><div class="q-grid q-grid-bodies">';
         bodies.forEach(function (b) { h += '<button type="button" class="q-tile q-tile-body" data-q-body="' + esc(b) + '">' + bodyArt(b) + '<b>' + esc(b) + '</b></button>'; });
         h += '<button type="button" class="q-tile q-tile-body q-tile-skip" data-q-body=""><span class="q-art">' + ART.unsure + '</span><b>Не знаю</b></button>';
         return h + '</div>';
@@ -143,19 +146,24 @@
         if (!list.length) {
           return back('model') + '<div class="q-empty"><span class="q-art">' + ART.car + '</span><h3 class="q-h">Для ' + esc(car) + ' в каталоге пока ничего нет</h3><p>Оставьте заявку — проверим у поставщиков и перезвоним.</p><div class="q-actions"><button type="button" class="btn btn-primary" data-lead="pick" data-title="Помощь с подбором">' + icon('chat') + 'Помогите подобрать</button><button type="button" class="btn btn-soft" data-q-go="start">Начать заново</button></div></div>';
         }
-        var bodiesDiffer = !st.body && list.length > 1 && list.some(function (it) { return it.cp.some(function (c) { return c.b.length; }); });
+        var bodiesDiffer = !st.body && list.length > 1 && hasBodies();
         var q = 'make=' + encodeURIComponent(st.make) + '&model=' + encodeURIComponent(st.model) + (st.body ? '&body=' + encodeURIComponent(st.body) : '');
+        if (st.section) q += '&section=' + encodeURIComponent(st.section);
         var h = back(hasBodies() ? 'body' : 'model') + '<div class="q-done"><span class="q-check" aria-hidden="true"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="m15 27 7 7 15-16"/></svg></span><div><p class="q-step">Готово</p><h3 class="q-h">' + (list.length === 1 ? 'Подходит 1 деталь' : 'Подходят ' + list.length + ' ' + plural(list.length, 'деталь', 'детали', 'деталей')) + '</h3><p class="q-sub">для ' + esc(car) + '. Машину запомнили — в каталоге отметим совместимость.</p></div></div>';
-        if (bodiesDiffer) h += '<p class="q-note q-note-warn">' + icon('alert') + 'Упоры для разных кузовов отличаются. Выберите свой в карточке или сверьте длину.</p>';
+        if (bodiesDiffer) h += '<p class="q-note q-note-warn">' + icon('alert') + 'Сверьте тип кузова в карточке детали перед покупкой.</p>';
         h += '<div class="q-results">' + list.map(miniCard).join('') + '</div>';
-        h += '<div class="q-actions"><a class="btn btn-soft" href="/catalog/' + esc(st.cat) + '?' + q + '">Открыть в каталоге' + icon('arrow') + '</a><button type="button" class="linklike" data-q-go="start">Подобрать другую деталь</button></div>';
+        h += '<div class="q-actions"><a class="btn btn-soft" href="' + B + '/catalog/' + esc(st.cat) + '?' + q + '">Открыть в каталоге' + icon('arrow') + '</a><button type="button" class="linklike" data-q-go="start">Подобрать другую деталь</button></div>';
         return h;
       }
     };
     function hasBodies() { var m = models(st.cat, st.make).filter(function (x) { return x.s === st.model; })[0]; return m && Object.keys(m.b).length > 0; }
     function miniCard(it) {
-      var buy = (it.wb ? '<a class="btn btn-wb" href="' + it.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">' + icon('bag') + 'Wildberries</a>' : '') + (it.oz ? '<a class="btn btn-ozon" href="' + it.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">' + icon('bag') + 'Ozon</a>' : '');
-      if (!buy) buy = '<button type="button" class="btn btn-primary" data-lead="availability" data-product-id="' + it.id + '" data-title="Уточнить наличие">' + icon('chat') + 'Уточнить наличие</button>';
+      // Expand only the buttons in the results, not thousands of invisible entries.
+      var buttons = it.mp || (it.links || []).map(function (link) {
+        return Object.assign({}, data.marketButtons[link[0]], { u: link[1] });
+      });
+      var buy = window.avtomMp ? window.avtomMp(buttons) : '';
+      if (!buy) buy = '<button type="button" class="btn btn-primary" data-lead="availability" data-product-id="' + it.id + '" data-title="Задать вопрос">' + icon('chat') + 'Задать вопрос</button>';
       return '<article class="q-card"><a class="q-card-img" href="' + it.u + '">' + (it.img ? '<img src="' + it.img + '" alt="" width="96" height="96" loading="lazy">' : ART.box) + '</a><div class="q-card-b"><small>' + esc(it.sku) + (it.kit ? ' · ' + esc(it.kit) : '') + '</small><a class="q-card-n" href="' + it.u + '">' + esc(it.n) + '</a>' + (it.sp.length ? '<span class="q-card-sp">' + esc(it.sp.join(' · ')) + '</span>' : '') + '<div class="q-card-btns">' + buy + '<button type="button" class="btn btn-soft btn-add" data-cart="' + it.id + '" aria-pressed="false">' + icon('plus') + '<span>В корзину</span></button></div></div></article>';
     }
     function saveCar(label) {
@@ -165,33 +173,30 @@
       store.set('avtom-car', c);
       if (window.avtomGarage) window.avtomGarage();
     }
-    function go(step, dir) {
-      if (dir !== -1) history.push(step);
-      render(steps[step](), dir || 1);
-      if (step === 'result' || step === 'code') setTimeout(refresh, 200);
-      if (step === 'code') setTimeout(function () { var i = $('[data-q-code]', stage); if (i && root.__touched) i.focus(); }, 220);
+    function go(step) {
+      render(steps[step](), step);
+      if (step === 'result' || step === 'code') refresh();
     }
     function reset(to) {
       if (to === 'start') { st = { cat: null, make: null, model: null, body: null, via: null }; }
       if (to === 'make') { st.make = null; st.model = null; st.body = null; }
       if (to === 'model') { st.model = null; st.body = null; }
       if (to === 'body') { st.body = null; }
-      if (to === 'symptom' || to === 'code') { st.cat = null; st.make = null; st.model = null; st.body = null; }
+      if (to === 'symptom' || to === 'code') { st.section = null; st.cat = null; st.make = null; st.model = null; st.body = null; }
     }
 
     root.addEventListener('click', function (e) {
       root.__touched = true;
       var t;
-      if ((t = e.target.closest('[data-q-cat]'))) { st.cat = t.getAttribute('data-q-cat'); st.via = 'start'; go('make'); }
-      else if ((t = e.target.closest('[data-q-sym]'))) { st.cat = data.symptoms[+t.getAttribute('data-q-sym')].cat; st.via = 'symptom'; go('make'); }
+      if ((t = e.target.closest('[data-q-cat]'))) { st.section = null; st.cat = t.getAttribute('data-q-cat'); st.via = 'start'; go('make'); }
+      else if ((t = e.target.closest('[data-q-sym]'))) { var symptom = data.symptoms[+t.getAttribute('data-q-sym')]; st.cat = symptom.cat; st.section = symptom.section; st.via = 'symptom'; go('make'); }
       else if ((t = e.target.closest('[data-q-next]'))) { go(t.getAttribute('data-q-next')); }
       else if ((t = e.target.closest('[data-q-make]'))) { st.make = t.getAttribute('data-q-make'); go('model'); }
       else if ((t = e.target.closest('[data-q-model]'))) { st.model = t.getAttribute('data-q-model'); st.body = null; go(hasBodies() ? 'body' : 'result'); }
       else if ((t = e.target.closest('[data-q-body]'))) { st.body = t.getAttribute('data-q-body') || null; go('result'); }
       else if ((t = e.target.closest('[data-q-go]'))) {
         var to = t.getAttribute('data-q-go');
-        if (to === 'start' && t.classList.contains('q-chip')) to = 'start';
-        reset(to); go(to, -1);
+        reset(to); go(to);
       }
     });
     root.addEventListener('input', function (e) {
@@ -214,8 +219,16 @@
     var range = $('[data-ms-range]', root), lenIn = $('[data-ms-len]', root), forceIn = $('[data-ms-force]', root);
     var body = $('[data-ms-body]', root), hl = $('[data-ms-bodyhl]', root), rod = $('[data-ms-rod]', root), seal = $('[data-ms-seal]', root), handle = $('[data-ms-handle]', root);
     var dimR = $('[data-ms-dimr]', root), dimLine = $('[data-ms-dimline]', root), out = $('[data-ms-out]', root), res = $('[data-ms-results]', root), svg = $('.ms-svg', root);
-    var X0 = 40, k = 700 / max, cur = +range.value, raf, lastKey = '';
+    var X0 = 40, k = 700 / max, cur = +range.value, raf;
 
+    var outputValue = $('b', out), width = svg.clientWidth;
+    function positionValue(L) {
+      out.style.transform = 'translateX(calc(' + ((X0 + L * k / 2) / 800 * width).toFixed(1) + 'px - 50%))';
+    }
+    if (window.ResizeObserver) new ResizeObserver(function (entries) {
+      width = entries[0].contentRect.width;
+      positionValue(cur);
+    }).observe(svg);
     function draw(L) {
       var W = L * k, bodyW = W * 0.54, start = X0 + 14, rodStart = start + bodyW - 8, end = X0 + W;
       body.setAttribute('x', start); body.setAttribute('width', bodyW);
@@ -225,20 +238,54 @@
       handle.setAttribute('transform', 'translate(' + end + ' 0)');
       dimR.setAttribute('x1', end); dimR.setAttribute('x2', end); dimLine.setAttribute('x2', end);
       handle.setAttribute('aria-valuenow', Math.round(L)); handle.setAttribute('aria-valuetext', Math.round(L) + ' миллиметров');
-      out.innerHTML = '<b>' + Math.round(L) + '</b> мм';
-      out.style.transform = 'translateX(calc(' + ((X0 + W / 2) / 800 * svg.clientWidth).toFixed(1) + 'px - 50%))';
+      outputValue.textContent = Math.round(L);
+      if (!window.ResizeObserver) width = svg.clientWidth;
+      positionValue(L);
     }
-    function results(L) {
-      var F = +forceIn.value || 0;
-      var scored = list.map(function (p) { var dl = Math.abs(p.len - L), df = F && p.f ? Math.abs(p.f - F) : 0; return { p: p, dl: dl, s: dl + df / 8 }; }).sort(function (a, b) { return a.s - b.s; }).slice(0, 3);
-      var key = scored.map(function (x) { return x.p.id + ':' + Math.round(x.dl); }).join(',') + F;
-      if (key === lastKey) return; lastKey = key;
-      res.innerHTML = scored.map(function (x, i) {
-        var p = x.p, d = Math.round(p.len - L);
-        var tag = Math.abs(d) <= 3 ? '<span class="fit fit-yes">' + icon('check-circle') + 'Совпадает по длине</span>' : '<span class="fit ' + (Math.abs(d) <= 10 ? 'fit-check' : 'fit-far') + '">' + (d > 0 ? 'длиннее' : 'короче') + ' на ' + Math.abs(d) + ' мм</span>';
-        var buy = (p.wb ? '<a class="btn btn-wb" href="' + p.wb + '" target="_blank" rel="nofollow noopener" data-goal="mp_wb" data-mp="wb">WB</a>' : '') + (p.oz ? '<a class="btn btn-ozon" href="' + p.oz + '" target="_blank" rel="nofollow noopener" data-goal="mp_ozon" data-mp="ozon">Ozon</a>' : '');
-        return '<article class="ms-card' + (i === 0 ? ' is-best' : '') + '"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" loading="lazy">' : '') + '</a><div class="ms-card-b">' + tag + '<a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : '') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
-      }).join('');
+    // Пока меняется длина, оставляем карточки на месте. После отпускания обновляем порядок.
+    var byId = {}; list.forEach(function (p) { byId[p.id] = p; });
+    var cache = {}, shown = '', settleT = 0;
+    function tagHtml(p, L) {
+      var dd = Math.round(p.len - L);
+      return Math.abs(dd) <= 3 ? '<span class="fit fit-yes">' + icon('check-circle') + 'Совпадает по длине</span>' : '<span class="fit ' + (Math.abs(dd) <= 10 ? 'fit-check' : 'fit-far') + '">' + (dd > 0 ? 'длиннее' : 'короче') + ' на ' + Math.abs(dd) + ' мм</span>';
+    }
+    function cardEl(p) {
+      if (cache[p.id]) return cache[p.id];
+      var buy = window.avtomMp ? window.avtomMp(p.mp, true) : '';
+      var tmp = d.createElement('div');
+      tmp.innerHTML = '<article class="ms-card"><a class="ms-card-img" href="' + p.u + '">' + (p.img ? '<img src="' + p.img + '" alt="" width="80" height="80" decoding="async">' : '') + '</a><div class="ms-card-b"><span class="fit"></span><a class="ms-card-n" href="' + p.u + '">' + esc(p.n) + '</a><small>' + esc(p.sku) + ' · ' + Math.round(p.len) + ' мм' + (p.f ? ' · ' + Math.round(p.f) + ' Н' : ' · сила не указана') + '</small></div><div class="ms-card-btns">' + buy + '<a class="btn btn-soft" href="' + p.u + '">Подробнее</a></div></article>';
+      var el = tmp.firstChild; el.setAttribute('data-id', p.id); cache[p.id] = el; return el;
+    }
+    function setTag(el, L) {
+      var p = byId[el.getAttribute('data-id')]; if (!p) return;
+      var h = tagHtml(p, L); if (el.__tag === h) return; el.__tag = h;
+      var f0 = $('.fit', el), tmp = d.createElement('div'); tmp.innerHTML = h;
+      if (f0) f0.parentNode.replaceChild(tmp.firstChild, f0);
+    }
+    function top3(L) {
+      var F = Math.max(0, +forceIn.value || 0);
+      return list.map(function (p) {
+        var dl = Math.abs(p.len - L), df = F && p.f ? Math.abs(p.f - F) : 0;
+        return { p: p, unknown: F && !p.f ? 1 : 0, score: dl + df / 8 };
+      }).sort(function (a, b) {
+        return a.unknown - b.unknown || a.score - b.score;
+      }).slice(0, 3).map(function (x) { return x.p; });
+    }
+    function apply(L) {
+      var best = top3(L), ids = best.map(function (p) { return p.id; }).join(',');
+      Array.prototype.forEach.call(res.children, function (c) { setTag(c, L); });
+      if (ids === shown) return;
+      shown = ids;
+      var nodes = best.map(function (p, i) { var el = cardEl(p); setTag(el, L); el.classList.toggle('is-best', i === 0); return el; });
+      nodes.forEach(function (el) { res.appendChild(el); });
+      Array.prototype.slice.call(res.children).forEach(function (c) { if (nodes.indexOf(c) < 0) res.removeChild(c); });
+    }
+    // live — во время перетаскивания: только подписи, перестановка после паузы
+    function results(L, now) {
+      clearTimeout(settleT);
+      if (now || !res.children.length) { apply(L); return; }
+      Array.prototype.forEach.call(res.children, function (c) { setTag(c, L); });
+      settleT = setTimeout(function () { apply(cur); }, 180);
     }
     function set(L, from) {
       L = Math.max(min, Math.min(max, Math.round(L))); cur = L;
@@ -248,31 +295,34 @@
       cancelAnimationFrame(raf); raf = requestAnimationFrame(function () { draw(L); results(L); });
     }
     range.addEventListener('input', function () { set(+range.value, 'range'); root.classList.add('is-used'); });
+    range.addEventListener('change', function () { results(cur, true); }); // отпустили ползунок — сразу итог
     lenIn.addEventListener('input', function () { if (lenIn.value.length >= 3) set(+lenIn.value, 'input'); });
     lenIn.addEventListener('change', function () { set(+lenIn.value || cur); });
-    forceIn.addEventListener('input', function () { lastKey = ''; results(cur); });
+    forceIn.addEventListener('input', function () { results(cur, true); });
     // перетаскивание крепления
     var drag = false;
     function toMm(ev) { var pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; var p = pt.matrixTransform(svg.getScreenCTM().inverse()); return (p.x - X0) / k; }
     handle.addEventListener('pointerdown', function (e) { drag = true; handle.setPointerCapture(e.pointerId); root.classList.add('is-dragging', 'is-used'); e.preventDefault(); });
     handle.addEventListener('pointermove', function (e) { if (drag) set(toMm(e)); });
-    handle.addEventListener('pointerup', function () { drag = false; root.classList.remove('is-dragging'); goal('measure_used'); });
+    handle.addEventListener('pointerup', function () { if (drag) { stopDrag(); goal('measure_used'); } });
+    function stopDrag() {
+      if (!drag) return;
+      drag = false;
+      root.classList.remove('is-dragging');
+      results(cur, true);
+    }
+    handle.addEventListener('pointercancel', stopDrag);
+    handle.addEventListener('lostpointercapture', stopDrag);
     handle.addEventListener('keydown', function (e) {
       var st = e.shiftKey ? 10 : 1;
       if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { set(cur + st); e.preventDefault(); }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { set(cur - st); e.preventDefault(); }
     });
-    // при первом появлении упор «выдвигается»
-    set(cur);
-    if (!reduce && 'IntersectionObserver' in window) {
-      var target = cur; draw(min);
-      var io = new IntersectionObserver(function (es) {
-        if (!es[0].isIntersecting) return; io.disconnect();
-        var t0 = null; function step(t) { if (!t0) t0 = t; var q = Math.min(1, (t - t0) / 1100), e = 1 - Math.pow(1 - q, 4); draw(min + (target - min) * e); if (q < 1 && !root.classList.contains('is-used')) requestAnimationFrame(step); else draw(cur); }
-        requestAnimationFrame(step);
-      }, { threshold: .4 });
-      io.observe(root);
-    }
+    // Сразу показываем фактический размер. Движение следует за ползунком.
+    range.value = lenIn.value = cur;
+    range.style.setProperty('--p', ((cur - min) / (max - min) * 100).toFixed(1) + '%');
+    results(cur);
+    draw(cur);
   }
 
   function init(scope) {
@@ -283,62 +333,19 @@
   d.addEventListener('avtom:swap', function (e) { init(e.detail || d); });
 })();
 
-/* ---------- живые мелочи: перелёт в корзину, переход фото, параллакс, «Вы смотрели» ---------- */
+/* ---------- Просмотренные товары ---------- */
 (function () {
   'use strict';
-  var d = document, reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var $ = function (s, r) { return (r || d).querySelector(s); }, $$ = function (s, r) { return Array.prototype.slice.call((r || d).querySelectorAll(s)); };
+  var d = document;
+  var $ = function (s, r) { return (r || d).querySelector(s); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
-  var visible = function (el) { if (!el) return false; var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
-
-  // перелёт фото товара в корзину (только при добавлении)
-  d.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-cart]'); if (!b || reduce) return;
-    if (b.getAttribute('aria-pressed') !== 'true') return; // убрали из корзины — без анимации
-    var card = b.closest('[data-product]');
-    var src = (card && $('img', card)) || $('.gal-slide.is-on img') || $('.q-card img');
-    var target = [$('.hd-ic-cart'), $('.tabbar a[href="/cart"]')].filter(visible)[0];
-    if (!src || !target || !src.animate) return;
-    var r1 = src.getBoundingClientRect(), r2 = target.getBoundingClientRect();
-    var fly = d.createElement('img'); fly.className = 'fly'; fly.src = src.currentSrc || src.src; fly.alt = '';
-    var size = 80; fly.style.left = (r1.left + r1.width / 2 - size / 2) + 'px'; fly.style.top = (r1.top + r1.height / 2 - size / 2) + 'px';
-    d.body.appendChild(fly);
-    var dx = r2.left + r2.width / 2 - (r1.left + r1.width / 2), dy = r2.top + r2.height / 2 - (r1.top + r1.height / 2);
-    var anim = fly.animate([
-      { transform: 'translate(0,0) scale(1)', opacity: 1 },
-      { transform: 'translate(' + dx * .5 + 'px,' + (dy * .5 - 80) + 'px) scale(.7)', opacity: 1, offset: .55 },
-      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.18)', opacity: .2 }
-    ], { duration: 720, easing: 'cubic-bezier(.5,0,.3,1)' });
-    anim.onfinish = function () { if (fly.parentNode) fly.parentNode.removeChild(fly); target.classList.remove('is-bump'); void target.offsetWidth; target.classList.add('is-bump'); };
-  });
-
-  // плавный переход фото из карточки на страницу товара
-  d.addEventListener('click', function (e) {
-    var a = e.target.closest('.pc a[href^="/product/"], .rc[href^="/product/"]'); if (!a) return;
-    var card = a.closest('.pc') || a, img = $('img', card);
-    $$('img').forEach(function (x) { if (x.style.viewTransitionName) x.style.viewTransitionName = ''; });
-    if (img) img.style.viewTransitionName = 'prod-photo';
-  });
-  var main = $('.gal-slide.is-on img'); if (main) main.style.viewTransitionName = 'prod-photo';
-  window.addEventListener('pageshow', function () { $$('.pc img, .rc img').forEach(function (x) { x.style.viewTransitionName = ''; }); });
-
-  // деталь в баннере чуть следует за курсором
-  var bnr = $('.bnr2');
-  if (bnr && !reduce && window.matchMedia('(hover: hover)').matches) {
-    var raf;
-    bnr.addEventListener('pointermove', function (e) {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(function () {
-        var r = bnr.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
-        $$('[data-parallax]', bnr).forEach(function (im) { im.style.translate = (x * -16).toFixed(1) + 'px ' + (y * -12).toFixed(1) + 'px'; });
-      });
-    });
-    bnr.addEventListener('pointerleave', function () { $$('[data-parallax]', bnr).forEach(function (im) { im.style.translate = ''; }); });
-  }
-
   // «Вы смотрели»: запоминаем товар на его странице, показываем на главной и в карточке
   var KEY = 'avtom-recent', list = [];
   try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (x) {}
+  list = Array.isArray(list) ? list.filter(function (item) {
+    return item && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.u === 'string' &&
+      item.u.startsWith('/') && !item.u.startsWith('//') && !item.u.includes('\\');
+  }) : [];
   var pp = $('[data-pp]');
   if (pp && pp.getAttribute('data-name')) {
     var cur = { id: +pp.getAttribute('data-pp'), n: pp.getAttribute('data-name'), sku: pp.getAttribute('data-sku'), u: location.pathname, img: pp.getAttribute('data-img') };
@@ -348,9 +355,49 @@
   var box = $('[data-recent]');
   if (box) {
     var curId = pp ? +pp.getAttribute('data-pp') : 0, items = list.filter(function (x) { return x.id !== curId; }).slice(0, 8);
-    if (items.length >= 2) {
+    if (items.length) {
       $('[data-recent-list]', box).innerHTML = items.map(function (x) { return '<a class="rc" href="' + esc(x.u) + '">' + (x.img ? '<img src="' + esc(x.img) + '" alt="" loading="lazy" width="64" height="64">' : '<span class="rc-ph"></span>') + '<span><b>' + esc(x.n) + '</b><small>' + esc(x.sku) + '</small></span></a>'; }).join('');
       box.hidden = false;
+      var empty = box.querySelector('[data-recent-empty]');
+      if (empty) empty.hidden = true;
     }
   }
+})();
+
+(() => {
+  const trigger = document.querySelector('[data-product-details]');
+  const dialog = document.querySelector('[data-product-details-dialog]');
+  if (!trigger || !dialog || typeof dialog.showModal !== 'function') return;
+  const body = dialog.querySelector('[data-product-details-body]');
+  trigger.addEventListener('click', event => {
+    event.preventDefault();
+    if (dialog.open) return;
+    const pageY = window.scrollY;
+    dialog.showModal();
+    if (window.scrollY !== pageY) window.scrollTo({ top: pageY, behavior: 'instant' });
+    body.scrollTop = 0;
+  });
+
+  const requestClose = event => {
+    event.preventDefault();
+    if (!dialog.open || dialog.hasAttribute('data-closing')) return;
+    dialog.setAttribute('data-closing', '');
+    const finish = () => {
+      dialog.close();
+      dialog.removeAttribute('data-closing');
+    };
+    const animation = dialog.getAnimations?.().find(item => item.animationName === 'pp-details-out');
+    if (animation) animation.finished.then(finish, finish);
+    else finish();
+  };
+
+  dialog.querySelector('[data-product-details-close]').addEventListener('submit', requestClose);
+  dialog.addEventListener('cancel', requestClose);
+  let backdropDown = false;
+  dialog.addEventListener('pointerdown', event => { backdropDown = event.target === dialog; });
+  dialog.addEventListener('click', event => {
+    if (backdropDown && event.target === dialog) requestClose(event);
+    backdropDown = false;
+  });
+  dialog.addEventListener('close', () => trigger.focus({ preventScroll: true }));
 })();

@@ -5,7 +5,7 @@ $name = $make['name'] . ' ' . $model['name'];
 $items = [];
 foreach (products_all() as $p) if (compat_match($p, $car) !== 'no') $items[] = $p;
 $byCat = [];
-foreach ($items as $p) $byCat[$p['category_id']][] = $p;
+foreach ($items as $p) $byCat[storefront_category($p)['id'] ?? $p['category_id']][] = $p;
 $cats = categories_all();
 $years = years_label($model['yf'], $model['yt']);
 meta('title', 'Запчасти для ' . $name . ($years ? ' (' . $years . ')' : '') . ' — купить | AVTO-M');
@@ -24,7 +24,7 @@ $q = http_build_query(['make' => $make['slug'], 'model' => $model['slug']]);
   </div>
   <?php foreach ($byCat as $cid => $list): $c = $cats[$cid] ?? null; ?>
     <section class="section">
-      <div class="section-head"><h2><?= h($c['name'] ?? 'Товары') ?></h2><?php if ($c): ?><a class="link-arrow" href="/catalog/<?= h($c['slug']) ?>?<?= h($q) ?>">Открыть с фильтрами<?= icon('arrow') ?></a><?php endif; ?></div>
+      <div class="section-head"><h2><?= h($c['name'] ?? 'Товары') ?></h2><?php if ($c): ?><a class="link-arrow" href="<?= h(catalog_section_url($c).'&'.$q) ?>">Открыть с фильтрами<?= icon('arrow') ?></a><?php endif; ?></div>
       <div class="grid"><?php foreach ($list as $p) partial('card', ['p' => $p]); ?></div>
     </section>
   <?php endforeach; ?>

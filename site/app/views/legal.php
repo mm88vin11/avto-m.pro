@@ -12,6 +12,9 @@ $docs = ['privacy' => 'Политика обработки данных', 'conse
     <nav class="legal-nav panel" aria-label="Документы">
       <?php foreach ($docs as $k => $t): ?><a href="/legal/<?= $k ?>"<?= $k === $slug ? ' aria-current="page"' : '' ?>><?= h($t) ?></a><?php endforeach; ?>
     </nav>
-    <article class="panel prose-panel"><div class="prose"><?= md(legal_tokens($c['body'])) ?></div></article>
+    <article class="panel prose-panel"><div class="prose">
+      <?php if (in_array($slug,['privacy','cookies'],true)): ?>
+        <p>После согласия на аналитику подключаются Яндекс Метрика с Вебвизором (запись взаимодействий со страницей) и Google Tag Manager. Сервисы могут получать адрес страницы, сведения о браузере и действиях на сайте. Выбор можно изменить через «Настройки cookie» внизу страницы.</p>
+      <?php endif; ?><?= md(legal_tokens($c['body'])) ?></div></article>
   </div>
 </div>

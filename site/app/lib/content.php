@@ -4,7 +4,11 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 /* ---------- настройки и тексты ---------- */
 
 function setting_raw($key) {
-  static $cache = [];
+  return setting_global(shop_key($key));
+}
+function setting_global(string $key) {
+  $cache=&$GLOBALS['avtom_settings_cache'];
+  if (!is_array($cache)) $cache=[];
   if (!array_key_exists($key, $cache)) {
     $v = q_val('SELECT value FROM settings WHERE key = ?', [$key]);
     $cache[$key] = $v === null ? null : json_decode($v, true);
@@ -12,7 +16,10 @@ function setting_raw($key) {
   return $cache[$key];
 }
 function setting_save($key, $value) {
-  q('REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)', [$key, json_encode($value, JSON_UNESCAPED_UNICODE), now()]);
+  $key=shop_key($key);
+  unset($GLOBALS['avtom_settings_cache'][$key]);
+  q('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at', [$key, json_encode($value, JSON_UNESCAPED_UNICODE), now()]);
 }
 
 function site_defaults() {
@@ -20,6 +27,7 @@ function site_defaults() {
     'name' => 'AVTO-M',
     'tagline' => 'Качество по доступной цене',
     'header_note' => 'Автозапчасти с подбором по авто',
+    'footer_text' => 'Газовые упоры, расширительные бачки и другие автозапчасти с подбором по автомобилю. Покупка на Wildberries и Ozon или по заявке.',
     'phone' => '+7 963 759-00-02',
     'email' => 'info@avto-m.pro',
     'address' => 'Московская область, г. Балашиха, ул. Граничная, д. 36, помещение 4',
@@ -27,6 +35,9 @@ function site_defaults() {
     'city' => 'Балашиха',
     'region' => 'Московская область',
     'street' => 'ул. Граничная, д. 36, помещение 4',
+    'map_api_key' => '',
+    'map_latitude' => '',
+    'map_longitude' => '',
     'map_query' => 'Московская область, Балашиха, улица Граничная, 36',
     'hours' => 'Ежедневно с 9:00 до 18:00',
     'hours_short' => 'Пн–Вс 9:00–18:00',
@@ -37,8 +48,8 @@ function site_defaults() {
     'ogrnip' => '322508100258555',
     'legal_address' => '',
     'privacy_email' => '',
-    'notify_emails' => 'arsapel@yandex.ru',
-    'metrika_id' => '',
+    'notify_emails' => 'info@avto-m.pro',
+    'metrika_id' => '', 'gtm_id'=>'GTM-WRNHF84C',
     'yandex_verification' => '',
     'wb_store_url' => '',
     'ozon_store_url' => '',
@@ -48,9 +59,20 @@ function site_defaults() {
     'consent_version' => '2026-11-26',
   ];
 }
+/** Опубликованная новость по адресу (в предпросмотре из админки — и неопубликованная) */
+function news_by_slug($slug) {
+  $n = q_one('SELECT * FROM news WHERE slug = ?', [(string)$slug]);
+  if (!$n) return null;
+  if ($n['published'] && $n['published_at'] <= now()) return $n;
+  return admin_user_quiet() && admin_can('news') ? $n : null;
+}
+
 function site($k = null) {
   static $s = null;
-  if ($s === null) $s = array_replace(site_defaults(), setting_raw('site') ?: []);
+  if ($s === null) {
+    $s = array_replace(site_defaults(), setting_raw('site') ?: []);
+    if (!$s['metrika_id'] && !setting_raw('analytics_configured')) $s['metrika_id']='115054291';
+  }
   return $k === null ? $s : ($s[$k] ?? '');
 }
 
@@ -73,7 +95,7 @@ function content_keys() {
 
 function content($key) {
   static $cache = [];
-  $pv = preview_mode();
+  $pv = preview_mode() && admin_can('pages');
   $ck = $key . ($pv ? ':pv' : '');
   if (isset($cache[$ck])) return $cache[$ck];
   $def = content_defaults($key);
@@ -96,7 +118,7 @@ function content_merge($def, $data) {
 
 function preview_mode() {
   static $pv = null;
-  if ($pv === null) $pv = !empty($_GET['preview']) && admin_user_quiet();
+  if ($pv === null) $pv = !empty($_GET['preview']) && admin_user_quiet() && (admin_can('pages') || admin_can('products') || admin_can('news'));
   return $pv;
 }
 
@@ -117,7 +139,7 @@ function home_block_names() {
     'products' => 'Популярные товары',
     'signs' => 'Когда пора менять упоры',
     'advantages' => 'Почему выбирают AVTO-M',
-    'brands' => 'Марки деталей',
+    'brands' => 'Бренды',
     'about' => 'О компании и помощь с подбором',
     'howto' => 'Как купить',
     'faq' => 'Вопросы и ответы',
