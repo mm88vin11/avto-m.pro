@@ -9,7 +9,7 @@ if (defined('AVTOM_BOOTED')) return;
 define('AVTOM_BOOTED', 1);
 define('APP_DIR', dirname(__DIR__));
 define('WEB_DIR', dirname(APP_DIR));
-define('APP_VERSION', '2.24.8');
+define('APP_VERSION', '3.0.0-rc1');
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
@@ -62,6 +62,7 @@ if (BASE !== '' && isset($_SERVER['REQUEST_URI'])) {
   if (strpos($u, BASE . '/') === 0 || $u === BASE || strpos($u, BASE . '?') === 0) $_SERVER['REQUEST_URI'] = '/' . ltrim((string)substr($u, strlen(BASE)), '/');
 }
 // Адрес сайта: из config.php или по текущему запросу (тогда сайт работает на любом домене и в любой подпапке)
+define('CM_CANONICAL',is_array($c) && !empty($c['site_url']) && filter_var($c['site_url'],FILTER_VALIDATE_URL) && str_starts_with($c['site_url'],'https://') && !parse_url($c['site_url'],PHP_URL_USER));
 $host = $_SERVER['HTTP_HOST'] ?? '';
 if (!(is_array($c) && !empty($c['site_url'])) && $host !== '' && preg_match('~^[a-z0-9.:\[\]-]+$~i', $host)) {
   $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') || (($_SERVER['SERVER_PORT'] ?? '') == 443);

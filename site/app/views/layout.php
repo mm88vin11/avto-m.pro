@@ -66,6 +66,7 @@ if ($ogSize): ?>
 <link rel="preload" href="/assets/fonts/onest-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/montserrat-cyrillic-800-italic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="<?= asset('css/style.css') ?>">
+<?php if(!empty($M['commerce'])): ?><link rel="stylesheet" href="<?= asset('css/commerce.css') ?>"><script src="<?= asset('js/commerce.js') ?>" defer></script><?php endif; ?>
 <script src="<?= asset('js/site.js') ?>" defer></script>
 <script src="<?= asset('js/avito-progress.js') ?>" defer></script>
 <script src="<?= asset('js/interactive.js') ?>" defer></script>
@@ -73,7 +74,7 @@ if ($ogSize): ?>
 <script type="application/ld+json"><?= json_encode($ld, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
 <?php endforeach; ?>
 <script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
-<body class="<?= h($M['body_class'] ?? '') ?>" data-gtm="<?= preview_mode() ? '' : h($s['gtm_id']) ?>" data-metrika="<?= h(preview_mode() ? '' : $s['metrika_id']) ?>">
+<body class="<?= h($M['body_class'] ?? '') ?>" data-gtm="<?= (preview_mode()||!empty($M['commerce'])) ? '' : h($s['gtm_id']) ?>" data-metrika="<?= h((preview_mode()||!empty($M['commerce'])) ? '' : $s['metrika_id']) ?>">
 <?php require __DIR__ . '/_icons.php'; ?>
 <a class="skip" href="#main">Перейти к содержимому</a>
 <?php if (preview_mode()): ?>
@@ -148,6 +149,7 @@ if ($ogSize): ?>
         <nav class="ft-col" aria-label="Покупателям">
           <p class="ft-h">Покупателям</p>
           <a href="/about">О компании</a>
+<?php if(shop_checkout_open()): ?>          <a href="/account">Личный кабинет</a><?php endif ?>
           <a href="/partners">Автосервисам</a>
           <a href="/how-to-buy">Как купить</a>
           <a href="/novosti">Новости</a>
@@ -226,6 +228,7 @@ if ($ogSize): ?>
     </div>
     <div class="drawer-body">
       <nav class="drawer-nav drawer-tools" aria-label="Каталог и подбор">
+<?php if(shop_checkout_open()): ?>        <a href="/account"<?= $navActive('/account') ?>><?= icon('bag') ?><span>Личный кабинет и заказы</span><?= icon('chevron-r') ?></a><?php endif ?>
         <a href="/catalog"<?= $path === '/catalog' ? ' aria-current="page"' : '' ?>><?= icon('catalog') ?><span>Весь каталог</span><?= icon('chevron-r') ?></a>
         <a href="/podbor"<?= $navActive('/podbor') ?>><?= icon('car') ?><span>Подбор по автомобилю</span><?= icon('chevron-r') ?></a>
         <a href="/podbor#vin"><?= icon('hash') ?><span>Подбор по VIN-номеру</span><?= icon('chevron-r') ?></a>
@@ -273,7 +276,7 @@ if ($ogSize): ?>
 <?php partial('lead_modal'); ?>
 <?php $pp = content('popup'); $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $force = !empty($_GET['xpop']);
-if (($pp['on'] ?? '0') === '1' && trim($pp['title'] ?? '') !== '' && ($force || !preg_match('~^/(cart|legal|lead|karta-sajta)~', $path))): $pimg = !empty($pp['img_id']) ? photo_row($pp['img_id']) : null; ?>
+if (($pp['on'] ?? '0') === '1' && trim($pp['title'] ?? '') !== '' && ($force || !preg_match('~^/(cart|legal|account|checkout|lead|karta-sajta)~', $path))): $pimg = !empty($pp['img_id']) ? photo_row($pp['img_id']) : null; ?>
 <dialog class="modal xpop" aria-labelledby="xpop-title" data-xpop data-days="<?= (int)$pp['days'] ?>" data-delay="<?= (int)$pp['delay'] ?>" data-mobile="<?= (int)$pp['mobile'] ?>"<?= $force ? ' data-force' : '' ?>>
   <div class="xpop-box">
     <button class="icon-btn modal-close" type="button" data-xpop-close aria-label="Закрыть"><?= icon('close') ?></button>

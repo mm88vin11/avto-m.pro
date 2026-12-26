@@ -11,6 +11,7 @@ function a_nav() {
     ['', 'home', 'Сводка', null],
     ['/products', 'kit', 'Товары', $drafts ? ['draft', $drafts] : null],
     ['/products/mp', 'price', 'Маркетплейсы', null],
+    ['/commerce', 'clipboard', 'Продажи', null],
     ['/avito', 'bag', 'Авито', null],
     ['/categories', 'catalog', 'Категории', null],
     ['/cars', 'car', 'Автомобили', null],
@@ -40,6 +41,7 @@ function a_head($title, $active = '') {
 <?php else: ?>
 <link rel="stylesheet" href="<?= asset('css/admin-style.css') ?>">
 <script src="<?= asset('js/avito-progress.js') ?>" defer></script><?php endif; ?>
+<?php if ($active==='/commerce'): ?><link rel="stylesheet" href="<?= asset('css/commerce.css') ?>"><script defer src="<?= asset('js/commerce.js') ?>"></script><?php endif; ?>
 <script src="<?= asset('js/admin.js') ?>" defer></script><script defer src="<?= asset('js/scroll-controls.js') ?>"></script></head>
 <body class="adm" data-csrf="<?= h(csrf_token()) ?>">
 <?php if ($avitoList): ?>

@@ -29,10 +29,13 @@ $sugg = array_slice($sugg, 0, 4);
       </div>
     </section>
     <aside class="panel cart-form" data-cart-form hidden>
-      <h2>Отправить заявку</h2>
+      <?php if(shop_checkout_open()): ?><h2>Оформление заказа</h2>
+      <a class="btn btn-primary btn-block" href="/checkout">Перейти к оформлению</a>
+      <p class="cart-note"><a href="/account">Личный кабинет и история заказов</a></p>
+      <h3>Уточнить наличие</h3><?php else: ?><h2>Уточнить наличие</h2><?php endif ?>
       <p class="muted" data-cart-sum></p>
       <?php partial('lead_form', ['kind' => 'cart', 'id' => 'cf', 'withCar' => true, 'btn' => 'Отправить запрос']); ?>
-      <p class="cart-note">Это не оплата. Купить сразу можно на Wildberries и Ozon — кнопки у каждой детали.</p>
+      <p class="cart-note">Заявка не резервирует товар. Менеджер уточнит срок поставки и стоимость.</p>
     </aside>
   </div>
   <?php if ($sugg): ?>

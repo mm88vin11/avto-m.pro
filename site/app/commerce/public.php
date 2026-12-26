@@ -1,0 +1,130 @@
+<?php
+if (!defined('AVTOM')) exit;
+
+require_once __DIR__.'/core.php';
+require_once __DIR__.'/forms.php';
+if($seg[0]==='payment-notification'){
+    // The callback is a hint only. The merchant account is queried directly.
+    header('Cache-Control: no-store');
+    if($method!=='POST'||!rate_hit('cmhook'.ip_hash(),100,60)){http_response_code(429);exit;}
+    $event=json_decode(file_get_contents('php://input',false,null,0,65536),true);
+    $ref=$event['object']['id']??$event['orderId']??null;
+    if(is_string($ref)&&($id=q_val("SELECT id FROM cm_payment WHERE external=? AND state='pending'",[$ref]))){
+        q("UPDATE cm_job SET state='pending',next=? WHERE uniq=? AND state IN ('retry','pending','review')",[time(),'payment:'.$id]);
+    }
+    http_response_code(200);exit;
+}
+if(!shop_checkout_open())redirect('/cart');
+unset($_GET['preview']);
+site_headers();header('Cache-Control: private, no-store');header('Referrer-Policy: no-referrer');header('X-Robots-Tag: noindex,nofollow');
+cm_session();
+$tabs=['orders'=>'Заказы','garage'=>'Гараж','returns'=>'Возвраты','balance'=>'Баланс','profile'=>'Профиль'];
+$section=$seg[0]==='checkout'?'checkout':($seg[1]??'orders');
+if(!isset($tabs[$section])&&!in_array($section,['checkout','request','register','login','forgot','verify','reset'],true))not_found();
+$cid=(int)($_SESSION['client']??0);
+$client=$cid?q_one('SELECT * FROM cm_customer WHERE id=? AND generation=?',[$cid,$_SESSION['generation']??0]):null;
+if(!$client)$cid=0;
+$note=$_SESSION['cm_note']??'';unset($_SESSION['cm_note']);
+$clear=$_SESSION['completed']??[];unset($_SESSION['completed']);
+$error='';$quote=null;
+$buy=isset($_GET['buy'])?(int)$_GET['buy']:null;
+$checkoutPath='/checkout'.($buy===null?'':'?buy='.$buy);
+$payUrl=null;$in=$_POST;$id=(int)($in['id']??0);
+function cm_back(string $path,string $note=''):never {$_SESSION['cm_note']=$note;redirect($path,303);}
+if(!$client&&!in_array($section,['register','login','forgot','verify','reset'],true)){
+    $_SESSION['destination']=$section==='checkout'?('/checkout'.(isset($_GET['buy'])?'?buy='.(int)$_GET['buy']:'')):($section==='request'?'/account/request?offer='.(int)($_GET['offer']??0):'/account/'.$section);
+    redirect('/account/login');
+}
+if($client&&in_array($section,['register','login','forgot'],true))redirect('/account/orders');
+try{
+    if($method==='POST'){
+        cm_require(csrf_ok(),'Страница устарела. Обновите её и попробуйте ещё раз.');
+        $task=$in['task']??'';
+        if(in_array($task,['register','login','forgot','verify','reset','resend'],true)){
+            cm_require(rate_hit('cm-auth:'.ip_hash(),24,900),'Много попыток. Повторите через 15 минут.');
+            if(in_array($task,['register','forgot','resend'],true))cm_require(rate_hit('cm-mail:'.ip_hash(),6,3600),'Слишком много писем. Проверьте почту и папку «Спам».');
+        }
+        switch($task){
+            case 'register':
+                cm_require(!$client&&!empty($in['terms']),'Подтвердите согласие на обработку данных.');
+                cm_register($in['name'],$in['email'],$in['password'],isset($in['consent']));
+                cm_back('/account/login','Если адрес новый, мы направим письмо для подтверждения. Если вы уже зарегистрированы, войдите или восстановите пароль.');
+            case 'login':
+                $r=cm_auth($in['email'],$in['password']);
+                $dest=$_SESSION['destination']??'/account/orders';
+                session_regenerate_id(true);
+                $_SESSION=['client'=>$r['id'],'generation'=>$r['generation'],'csrf'=>cm_id(),'seen'=>time()];
+                cm_back($dest);
+            case 'logout':
+                $_SESSION=[];session_regenerate_id(true);cm_back('/account/login');
+            case 'forgot':
+                $c=q_val('SELECT id FROM cm_customer WHERE email=?',[cm_email($in['email'])]);
+                if($c)cm_mail_token($c,'reset');
+                cm_back('/account/login','Если такая почта зарегистрирована, на неё придёт ссылка для смены пароля.');
+            case 'verify':case 'reset':
+                cm_confirm((string)$in['token'],$task,$in['password']);
+                cm_back($client&&$task==='verify'?'/account/orders':'/account/login',$task==='verify'?'Почта подтверждена.':'Пароль изменён.');
+        }
+        cm_require($client,'Войдите в кабинет.');
+        if($task==='resend'&&!$client['verified']){
+            cm_mail_token($cid,'verify');cm_back('/account/profile','Письмо поставлено в очередь.');
+        }
+        if($task==='consent'){
+            q_upd('cm_customer',['consent'=>(int)isset($in['consent']),'consent_at'=>time()],$cid);
+            cm_back('/account/profile','Настройки сохранены.');
+        }
+        cm_require($client['verified'],'Подтвердите почту. Новое письмо можно запросить в профиле.');
+        switch($task){
+            case 'car':
+                cm_require(q_val('SELECT COUNT(*) FROM cm_car WHERE customer=?',[$cid])<100,'В гараже уже 100 автомобилей. Удалите устаревшие записи.');
+                q_ins('cm_car',['customer'=>$cid,'model'=>cm_text($in['model'],100),'year'=>cm_int($in['year'],1900,(int)date('Y')+1),'engine'=>cm_text($in['engine'],100,true)]);
+                cm_back('/account/garage','Автомобиль добавлен.');
+            case 'removeCar':
+                q('DELETE FROM cm_car WHERE customer=? AND id=?',[$cid,$id]);cm_back('/account/garage');
+            case 'return':
+                cm_return($cid,(int)$in['line'],(int)$in['qty'],$in['reason']);cm_back('/account/returns','Заявка отправлена.');
+            case 'cancel':
+                cm_tx(function()use($id,$cid){
+                    $o=cm_order($id,$cid);
+                    cm_require($o['state']==='new'&&$o['payment']==='pending'&&!q_val("SELECT id FROM cm_payment WHERE sale=? AND state IN ('pending','opening')",[$id]),'Для отмены свяжитесь с менеджером.');
+                    cm_state($id,'cancelled','Покупатель №'.$cid);
+                });
+                cm_back('/account/orders','Заказ отменён.');
+            case 'request':
+                cm_require(rate_hit('cm-supply:'.$cid,12,3600),'Слишком много заявок. Проверьте список заказов.');
+                $offer=cm_request_offer($id);
+                $qty=cm_int($in['qty'],1,$offer['qty']);
+                cm_require((int)$in['price']===$offer['retail'],'Цена изменилась. Проверьте предложение.');
+                q_ins('cm_request',['customer'=>$cid,'offer'=>$id,'qty'=>$qty,'price'=>$offer['retail'],'created'=>time(),'state'=>'new']);
+                cm_back('/account/orders','Запрос отправлен. Менеджер уточнит срок поставки.');
+            case 'pay':$payUrl=cm_pay_open($id,$cid);$section='orders';break;
+            case 'check':
+                $status=cm_verify_payment($id,$cid);
+                cm_back('/account/orders',match($status){'paid'=>'Платёж подтверждён.','cancelled'=>'Платёж отменён.',default=>'Банк ещё обрабатывает платёж.'});
+            case 'quote':
+                $section='checkout';
+                $in['items']=$buy===null?json_decode($in['cart']??'',true):[['id'=>$buy,'qty'=>1]];
+                $quote=cm_quote($cid,$in);
+                $nonce=cm_id();
+                $_SESSION['checkout']=['nonce'=>$nonce,'direct'=>$buy!==null,'input'=>array_intersect_key($in,array_flip(['items','delivery','method','address','coupon','bonus'])),'check'=>hash('sha256',cm_json($quote))];
+                break;
+            case 'buy':
+                $draft=$_SESSION['checkout']??[];
+                cm_require(!empty($in['agreement'])&&hash_equals($draft['nonce']??'',(string)($in['nonce']??'-')),'Проверьте заказ и подтвердите условия покупки.');
+                $sale=cm_checkout($cid,$draft['input'],$draft['nonce'],$draft['check']);
+                if(empty($draft['direct']))$_SESSION['completed']=$draft['input']['items'];unset($_SESSION['checkout']);
+                cm_back('/account/orders','Заказ №'.$sale.' оформлен.');
+            default:throw new DomainException('Проверьте действие.');
+        }
+    }
+    if($section==='orders'&&isset($_GET['check'])&&$client&&rate_hit('cm-payment:'.$cid,12,60)){
+        $status=cm_verify_payment((int)$_GET['check'],$cid);
+        cm_back('/account/orders',$status==='paid'?'Платёж подтверждён.':'Проверьте статус оплаты заказа.');
+    }
+}catch(Throwable $e){$error=cm_safe($e);}
+function cm_request_offer(int $id):array {
+    $sku=q_val('SELECT sku FROM cm_offer WHERE id=?',[$id]);
+    foreach(cm_public_offers((string)$sku) as $o)if($o['id']===$id)return $o;
+    throw new DomainException('Предложение больше недоступно. Повторите поиск по артикулу.');
+}
+page('account',compact('section','checkoutPath','client','cid','tabs','note','error','clear','quote','payUrl'));

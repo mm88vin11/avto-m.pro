@@ -13,7 +13,7 @@ AddDefaultCharset utf-8
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !=https
   RewriteCond %{SERVER_PORT} !=443
-  RewriteCond %{REQUEST_URI} ^/admin(?:/|$) [OR]
+  RewriteCond %{REQUEST_URI} ^/(?:admin|account|checkout|payment-notification)(?:/|$) [OR]
   RewriteCond %{REQUEST_METHOD} !^(GET|HEAD)$
   RewriteRule ^ https://avto-m.pro%{REQUEST_URI} [R=307,L]
 

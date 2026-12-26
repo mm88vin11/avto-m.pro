@@ -1,5 +1,11 @@
 <?php
-// Локальный просмотр: php -S localhost:8080 -t site tools/dev-router.php
-$f = __DIR__ . '/../site' . parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-if ($_SERVER['REQUEST_URI'] !== '/' && is_file($f) && !preg_match('~^/app/~', $_SERVER['REQUEST_URI'])) return false;
-require __DIR__ . '/../site/index.php';
+// Only for a local php -S 127.0.0.1:8080 -t site tools/dev-router.php session.
+$root=realpath(__DIR__.'/../site');
+$path=rawurldecode((string)parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH));
+if(str_contains($path,"\0") || str_contains($path,'\\') || preg_match('~(?:^|/)(?:\.|app(?:/|$))~i',$path)){
+    http_response_code(404);exit;
+}
+$file=realpath($root.$path);
+if($file && str_starts_with($file,$root.'/') && !str_starts_with($file,$root.'/app/')
+    && is_file($file) && preg_match('~\.(?:js|css|jpg|jpeg|webp|png|avif|svg|gif|ico|woff2?|ttf|webmanifest|txt|pdf|xml|json)$~iD',$file))return false;
+require $root.'/index.php';

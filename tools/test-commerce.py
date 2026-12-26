@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Offline tests. Build a clean private copy. Never open a deployed SQLite or config."""
+import argparse, subprocess, tempfile, shutil, os
+from pathlib import Path
+parser=argparse.ArgumentParser()
+parser.add_argument('--source', type=Path)
+parser.add_argument('--upgrade-from', type=Path)
+parser.add_argument('--browser',action='store_true',help='Run Playwright Chromium in a second, isolated shop')
+parser.add_argument('--screenshots',type=Path,help='Optional private directory for test screenshots')
+args=parser.parse_args()
+project=Path(__file__).resolve().parents[1]
+src=(args.source or project/'site').resolve()
+def install(tree, target):
+    # Read program code only, don't copy runtime data even when invoked after installation.
+    for item in tree.rglob('*'):
+        rel=item.relative_to(tree)
+        if rel.parts[:2] in [('app','data'),('app','config.php')] or rel.parts[0]=='uploads': continue
+        if item.is_file() and not item.is_symlink():
+            dest=target/rel
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(item,dest)
+with tempfile.TemporaryDirectory(prefix='avtom_test_') as temp:
+    root=Path(temp)
+    site=root/'site'
+    php=['php','-d','sendmail_path=/bin/false','-d','allow_url_fopen=0','-d','disable_functions=curl_init,fsockopen,pfsockopen,stream_socket_client,mail']
+    if args.upgrade_from: install(args.upgrade_from,site)
+    else:install(src,site)
+    (site/'app/config.php').write_text("""<?php return ['data_dir'=>dirname(__DIR__,2).'/data','site_url'=>'https://merchant.example.invalid','dev'=>true,'commerce'=>['test'=>true]];""")
+    if args.upgrade_from:
+        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(q_val('PRAGMA user_version')!==33)exit(2);
+setting_save('upgrade_sentinel','keep');echo "Existing catalog ",q_val('SELECT count(*) FROM products'),PHP_EOL;"""],cwd=site,check=True)
+        install(src,site)
+    subprocess.run(php+[str(project/'tools/commerce-test.php'),'upgrade' if args.upgrade_from else 'clean'],cwd=site,check=True)
+    subprocess.run(php+['app/jobs/commerce.php'],cwd=site,check=True)
+    assert b'"schema": 34' in subprocess.check_output(php+['app/jobs/commerce.php','--check'],cwd=site)
+
+if args.browser:
+    import secrets, socket, time
+    with tempfile.TemporaryDirectory(prefix='avtom_test_') as tmp:
+        root=Path(tmp)
+        site=root/'site'
+        install(src,site)
+        (root/'tools').mkdir()
+        shutil.copy2(project/'tools/dev-router.php',root/'tools/dev-router.php')
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0))
+            address='127.0.0.1:'+str(sock.getsockname()[1])
+        url='http://'+address
+        pwd=secrets.token_hex(14)
+        (site/'app/config.php').write_text("""<?php return ['data_dir'=>dirname(__DIR__,2).'/data','site_url'=>'"""+url+"""','dev'=>true,'commerce'=>['test'=>true]];""")
+        subprocess.run(php+['-r',"""require 'site/app/lib/bootstrap.php';require APP_DIR.'/commerce/core.php';
+if(!cfg('dev')||!cm_cfg('test'))exit(2);
+q_ins('users',['login'=>'test-ops','pass_hash'=>password_hash(trim(fgets(STDIN)),PASSWORD_DEFAULT),'role'=>'owner','name'=>'Менеджер']);
+cm_stock(1,20,0,179900,'Тест');"""],input=pwd.encode(),cwd=root,check=True)
+        server=subprocess.Popen(php+['-S',address,'-t','site','tools/dev-router.php'],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(.4)
+            assert server.poll() is None
+            import runpy
+            runpy.run_path(str(project/'tools/commerce-browser.py'),init_globals=dict(isolated=True,here=root,scr=args.screenshots or root/'shots',url=url,pwd=pwd))
+            error=root/'data/error.log'
+            assert not error.exists() or not error.stat().st_size,'PHP log contains errors'
+        finally:
+            server.terminate()
+            server.wait()

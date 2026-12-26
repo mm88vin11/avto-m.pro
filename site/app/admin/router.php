@@ -117,6 +117,7 @@ if ($route === '/avito/progress') json_out([]);
 
 $r0 = $a[0] ?? '';
 switch ($r0) {
+  case 'commerce': require APP_DIR.'/commerce/admin.php'; break;
   case 'new-shop':
     if(!is_owner() || !a_require_post()) not_found();
     $kind=(string)($_POST['kind']??'');

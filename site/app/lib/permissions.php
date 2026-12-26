@@ -4,6 +4,7 @@ if (!defined('AVTOM')) { http_response_code(404); exit; }
 /** Доступ к разделам. Управление доступом, ключами и копиями остаётся у владельца. */
 function admin_permissions(): array {
   return [
+    'commerce' => 'Заказы, сборка, клиентские обращения и остатки',
     'products' => 'Товары, цены и импорт таблиц',
     'marketplaces' => 'Маркетплейсы и кнопки магазинов',
     'avito' => 'Объявления, цены и публикация на Авито',
@@ -49,6 +50,7 @@ function admin_route_allowed(string $route): bool {
     'categories', 'brands', 'cars', 'attributes' => admin_can('references'),
     'images', 'pages' => admin_can('pages'),
     'leads', 'notifications' => admin_can('leads'),
+    'commerce' => admin_can('commerce'),
     'news', 'settings', 'history' => admin_can($parts[0]),
     'upload' => (bool)array_intersect(admin_user_permissions($user), ['products','marketplaces','references','pages','news']),
     default => false,

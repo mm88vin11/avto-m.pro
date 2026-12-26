@@ -859,6 +859,7 @@ function products_public_json($ids) {
   foreach ($ids as $id) {
     $p = $all[(int)$id] ?? null;
     if (!$p) continue;
+    $p=shop_sale_view($p);
     $ph = product_photo($p);
     $attrs = [];
     $specKeys=[];
@@ -875,7 +876,7 @@ function products_public_json($ids) {
       'img' => $ph ? img_url($ph, 400) : null, 'brand' => $b['name'] ?? '', 'category' => $c['name'] ?? '',
       'compat' => compat_short($p, 3), 'kit' => $p['kit'], 'stock' => stock_label($p['stock']), 'attrs' => $attrs,
       'mp' => mp_json($p),
-      'oem' => $p['oem'], 'price' => $p['price_from'] ? fmt_price($p['price_from']) : '',
+      'oem' => $p['oem'], 'price' => $p['price_from'] ? shop_sale_price($p,$p['price_from']) : '',
     ];
   }
   return $out;
@@ -888,3 +889,36 @@ function attr_value($a, $v) {
 }
 /** Название характеристики без двоеточия на конце («Вес:» → «Вес») */
 function attr_name($a) { return preg_replace('~[\s:：]+$~u', '', trim((string)$a['name'])); }
+
+/** Overlay the local sales offer after reading the catalog cache. Never change seller data. */
+// The public checkout needs working email verification and an explicit canonical URL.
+function shop_checkout_open():bool {
+    if(cfg('dev')===true)return true;
+    $c=cfg('commerce',[]);
+    if(empty($c['storefront'])||empty($c['network'])||empty($c['mail'])||!defined('CM_CANONICAL')||!CM_CANONICAL)return false;
+    $smtp=mail_conf();
+    return !empty($smtp['host'])&&!empty($smtp['from']);
+}
+function shop_sale_view(array $p):array {
+    if(defined('AVTOM_AUDIT_DB'))return $p;
+    static $items;
+    if(!isset($items)){
+        $items=array_column(q_all('SELECT product,qty,buffer,price FROM cm_stock'),null,'product');
+    }
+    $s=$items[$p['id']]??null;
+    if(!$s)return $p;
+    $available=max(0,$s['qty']-$s['buffer']);
+    $p['stock']=$available?'in':'request';
+    $p['stock_text']=$available?(string)$available:'В магазине нет в наличии';
+    $p['local_qty']=$available;
+    if($s['price']!==null){
+        $p['price_from']=$s['price']/100;
+        $p['site_offer']=['current'=>$p['price_from'],'base'=>$p['price_from'],'discount'=>0];
+        $p['local_price']=$s['price'];
+    }
+    return $p;
+}
+function shop_sale_price(array $p,$value):string {
+    if(!isset($p['local_price']))return fmt_price($value);
+    return number_format($p['local_price']/100,$p['local_price']%100?2:0,',',' ').' ₽';
+}

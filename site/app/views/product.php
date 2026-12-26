@@ -1,5 +1,6 @@
 <?php
 /** @var array $p */
+$p=shop_sale_view($p);
 $p['photos'] = product_gallery_unique($p['photos']);
 $b = product_brand($p);
 $cat = storefront_category($p);
@@ -210,6 +211,7 @@ jsonld($ld);
         </ul>
 
         <div class="buy-btns">
+          <?php if(shop_checkout_open()&&!empty($p['local_qty'])&&!empty($p['price_from'])): ?><a class="btn btn-primary btn-lg" href="/checkout?buy=<?= (int)$p['id'] ?>">Купить на сайте</a><?php endif ?>
           <button class="btn <?= $hasMp ? 'btn-soft' : 'btn-primary' ?> btn-lg" type="button" data-lead="availability" data-product-id="<?= (int)$p['id'] ?>" data-title="Задать вопрос"><?= icon('chat') ?>Задать вопрос</button>
           <div class="buy-row">
             <button class="btn btn-soft" type="button" data-cart="<?= (int)$p['id'] ?>" aria-pressed="false"><?= icon('plus') ?><span>В корзину</span></button>

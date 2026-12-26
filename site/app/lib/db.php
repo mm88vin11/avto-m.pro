@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 33;
+const DB_SCHEMA_VERSION = 34;
 
 function db() {
   static $pdo = null;
@@ -59,7 +59,7 @@ function db() {
   }
   // фото начального наполнения догружаются порциями (см. seed/ozon.php)
   static $photosChecked = false;
-  if (!$photosChecked) {
+  if (!$photosChecked && (PHP_SAPI==='cli'||!preg_match('~^/(?:account|checkout|payment-notification|admin/commerce)(?:/|\?|$)~',$_SERVER['REQUEST_URI']??''))) {
     $photosChecked = true;
     if ($pdo->query("SELECT 1 FROM settings WHERE key = 'seed.photos_pending'")->fetchColumn()) {
       require_once APP_DIR . '/seed/ozon.php';
@@ -430,6 +430,11 @@ SQL);
     }
   }
   if ($from<33) $pdo->exec('CREATE INDEX IF NOT EXISTS product_photos_by_photo ON product_photos(photo_id)');
+  if ($from < 34) {
+    $schema=file_get_contents(APP_DIR . "/commerce/schema.sql");
+    if (!$schema) throw new RuntimeException("Нет схемы модуля продаж");
+    $pdo->exec($schema);
+  }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
 }
 
