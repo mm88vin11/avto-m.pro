@@ -6,7 +6,16 @@ meta('body_class', 'page-cart');
 // что предложить, если корзина пуста: по одной-две детали из каждой категории, сначала те, что есть на маркетплейсах
 $sugg = [];
 $byCat = [];
-foreach (products_all() as $p) $byCat[$p['category_id']][] = $p;
+$offers = [];
+$checkout = shop_checkout_open();
+if ($checkout) meta('commerce',true);
+foreach (products_all() as $p) {
+  $byCat[$p['category_id']][] = $p;
+  if ($checkout) $p = shop_sale_view($p);
+  if ($checkout && !empty($p['local_qty']) && !empty($p['site_offer']['current'])) {
+    $offers[$p['id']] = [min(99,$p['local_qty']),$p['local_price'] ?? (int)round(100*$p['site_offer']['current'])];
+  }
+}
 foreach ($byCat as $list) {
   usort($list, fn($a, $b) => [has_mp($b) ? 1 : 0, $b['photos'] ? 1 : 0] <=> [has_mp($a) ? 1 : 0, $a['photos'] ? 1 : 0]);
   $sugg = array_merge($sugg, array_slice($list, 0, 2));
@@ -29,8 +38,10 @@ $sugg = array_slice($sugg, 0, 4);
       </div>
     </section>
     <aside class="panel cart-form" data-cart-form hidden>
-      <?php if(shop_checkout_open()): ?><h2>Оформление заказа</h2>
-      <a class="btn btn-primary btn-block" href="/checkout">Перейти к оформлению</a>
+      <?php if($checkout): ?><h2>Оформление заказа</h2>
+      <p data-cart-selected role="status"></p>
+      <a class="btn btn-primary btn-block" data-checkout="<?= h(json_encode($offers)) ?>" href="/checkout">Перейти к оформлению</a>
+      <p class="cart-note">Остальные товары останутся в корзине. Запрос на уточнение наличия включает всю корзину.</p>
       <p class="cart-note"><a href="/account">Личный кабинет и история заказов</a></p>
       <h3>Уточнить наличие</h3><?php else: ?><h2>Уточнить наличие</h2><?php endif ?>
       <p class="muted" data-cart-sum></p>

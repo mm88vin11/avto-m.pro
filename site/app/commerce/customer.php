@@ -115,3 +115,83 @@ function cm_send_email(array $payload):bool {
     cm_require(!$error,'Почтовый сервер не подтвердил отправку. Проверьте SMTP.');
     return true;
 }
+
+// The public page only queues exact article/brand pairs. Credentials and source
+// selection stay on the server, and the worker checks visibility again at send time.
+function cm_lookup_pair($sku,$brand):array {
+    $sku=cm_code($sku);$brand=cm_code($brand);
+    cm_require(preg_match('~^[\pL\pN][\pL\pN ._+/-]{1,63}$~uD',$sku)
+        &&preg_match("~^[\\pL\\pN][\\pL\\pN ._+&'/-]{0,63}$~uD",$brand),
+        'Укажите артикул и бренд без ссылок и специальных символов. Максимум 64 знака.');
+    return [$sku,$brand];
+}
+function cm_lookup_sources():array {
+    if(cm_cfg('network')!==true)return [];
+    $apis=cm_cfg('suppliers',[]);$sources=[];
+    if(!$apis)return [];
+    foreach(q_all("SELECT id,connector FROM cm_supplier WHERE visible=1 AND connector<>'' ORDER BY id") as $s){
+        $api=$apis[$s['connector']]??[];
+        if(empty($api['token'])||!cm_conn_adapter($api))continue;
+        $sources[$s['id']]=$s['connector'];
+        if(count($sources)>=5)break;
+    }
+    return $sources;
+}
+function cm_lookup_keys(array $sources,string $sku,string $brand):array {
+    $keys=[];
+    foreach($sources as $id=>$connector)$keys[$id]='lookup:'.hash('sha256',cm_json([$id,$connector,$sku,$brand]));
+    return $keys;
+}
+function cm_lookup_jobs(array $keys):array {
+    if(!$keys)return [];
+    $params=implode(',',array_fill(0,count($keys),'?'));
+    return array_column(q_all("SELECT id,uniq,state,updated FROM cm_job WHERE kind='lookup' AND uniq IN ($params)",array_values($keys)),null,'uniq');
+}
+function cm_lookup_fresh(int $supplier,string $sku,string $brand):bool {
+    $row=q_one('SELECT qty,updated FROM cm_offer WHERE supplier=? AND sku=? AND brand=?',[$supplier,$sku,$brand]);
+    return $row&&$row['updated']>=time()-($row['qty']?(int)cm_cfg('offer_ttl',86400):600);
+}
+function cm_lookup_request($article,$manufacturer):int {
+    [$sku,$brand]=cm_lookup_pair($article,$manufacturer);
+    return cm_tx(function()use($sku,$brand){
+        $sources=cm_lookup_sources();
+        cm_require($sources,'Проверка у поставщиков сейчас недоступна.');
+        cm_require(rate_hit('cm-lookup:'.ip_hash(),8,600),'Слишком много запросов. Повторите через 10 минут.');
+        $keys=cm_lookup_keys($sources,$sku,$brand);
+        $jobs=cm_lookup_jobs($keys);
+        $pending=[];
+        foreach($keys as $supplier=>$key){
+            $job=$jobs[$key]??null;
+            if($job&&(in_array($job['state'],['pending','retry','running'],true)||$job['updated']>=time()-600))continue;
+            if(!cm_lookup_fresh($supplier,$sku,$brand))$pending[$supplier]=$key;
+        }
+        if(!$pending)return 0;
+        $load=q_val("SELECT count(*) FROM cm_job WHERE kind='lookup' AND (created>=? OR state IN ('pending','retry','running'))",[time()-600]);
+        cm_require($load+count($pending)<=60,'Сейчас много запросов. Проверьте наличие позже или свяжитесь с менеджером.');
+        foreach($pending as $supplier=>$key){
+            $payload=compact('supplier','sku','brand')+['connector'=>$sources[$supplier]];
+            // Reuse a finished lookup for the same source instead of growing an
+            // unbounded history of repeated negative lookups.
+            if(isset($jobs[$key]))q_upd('cm_job',['state'=>'pending','attempts'=>0,'error'=>'','next'=>time(),
+                'payload'=>cm_json($payload),'created'=>time(),'updated'=>time()],$jobs[$key]['id']);
+            else cm_queue('lookup',$key,$payload);
+        }
+        return count($pending);
+    });
+}
+function cm_lookup_run(array $data):bool {
+    [$sku,$brand]=cm_lookup_pair($data['sku'],$data['brand']);
+    $id=cm_int($data['supplier'],1,2147483647);
+    if((cm_lookup_sources()[$id]??null)!==$data['connector']||cm_lookup_fresh($id,$sku,$brand))return false;
+    cm_supplier_load($id,$sku,$brand);
+    return true;
+}
+function cm_lookup_status(array $sources,string $sku,string $brand):string {
+    if(!$sources)return 'off';
+    $status='finished';
+    foreach(cm_lookup_jobs(cm_lookup_keys($sources,$sku,$brand)) as $job){
+        if(in_array($job['state'],['pending','retry','running'],true))return 'pending';
+        if($job['state']==='review'&&$job['updated']>=time()-600)$status='unavailable';
+    }
+    return $status;
+}

@@ -127,7 +127,14 @@ if ($ogSize): ?>
 </div>
 </div>
 
+<?php $cookieNotice=static function(){ ?>
+  <div class="cookie" id="cookie" hidden role="region" aria-label="Файлы cookie">
+    <p>Сайт использует файлы cookie и сервисы аналитики.</p>
+    <button class="cookie-ok" type="button" data-cookie="all">Принять</button>
+  </div>
+<?php }; ?>
 <main id="main" tabindex="-1">
+<?php if(!empty($M['commerce']))$cookieNotice(); ?>
 <?= $content ?>
 </main>
 
@@ -195,10 +202,7 @@ if ($ogSize): ?>
 </footer>
 
 <div class="dock">
-  <div class="cookie" id="cookie" hidden role="region" aria-label="Файлы cookie">
-    <p>Сайт использует файлы cookie и сервисы аналитики.</p>
-    <button class="cookie-ok" type="button" data-cookie="all">Принять</button>
-  </div>
+  <?php if(empty($M['commerce']))$cookieNotice(); ?>
   <nav class="tabbar" aria-label="Быстрые разделы">
     <?php foreach ([['/', 'home', 'Главная', ['/']], ['/catalog', 'catalog', 'Каталог', ['/catalog', '/product', '/brand', '/search']], ['/podbor', 'car', 'Подбор', ['/podbor', '/avto']], ['/compare', 'compare', 'Сравнение', ['/compare']], ['/cart', 'bag', 'Корзина', ['/cart']]] as [$u, $ic, $t, $match]):
       $on = false; foreach ($match as $m) if ($path === $m || ($m !== '/' && strpos($path, $m . '/') === 0)) $on = true; ?>

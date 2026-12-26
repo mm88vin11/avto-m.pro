@@ -28,6 +28,10 @@ function list_edit_product($id,$sku,$price) {
 }
 
 function list_delete_product($id) {
+  if (q_val('SELECT 1 FROM cm_line WHERE product=? LIMIT 1',[$id]) ||
+      q_val('SELECT 1 FROM cm_purchase_line WHERE product=? LIMIT 1',[$id])) {
+    throw new DomainException('Товар №'.(int)$id.' используется в продаже или закупке. Для архивации снимите «Показывать на сайте» и опубликуйте изменения. История и остатки сохранятся.');
+  }
   $snap=product_snapshot($id);
   if (!$snap) return;
   list_block_sku($snap['sku']);

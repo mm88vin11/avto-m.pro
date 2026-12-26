@@ -17,7 +17,7 @@ meta('title',$heading.' | AVTO-M');meta('robots','noindex, nofollow');meta('comm
 <h1><?= h($heading) ?></h1>
 <?php
 if($section==='login'){
-    if(($_SESSION['destination']??'')==='/checkout')cm_empty('Войдите или создайте аккаунт. Выбранные товары останутся в корзине.');
+    if(str_starts_with($_SESSION['destination']??'','/checkout'))cm_empty('Войдите или создайте аккаунт. Выбранные товары останутся в корзине.');
     else cm_empty('Заказы, возвраты и автомобили в одном месте.');
 }
 echo cm_form($section,[],'cm-stack');
@@ -61,11 +61,17 @@ foreach($cars as $car){
 <?php elseif($section==='profile'): ?>
 <section class="cm-sheet"><h2><?= h($client['email']) ?></h2>
 <?php if(!$client['verified'])echo cm_form('resend',[],'cm-row').cm_end('Отправить письмо повторно'); ?>
+<?php if($client['verified']): ?>
+<?= cm_form('profile',[],'cm-stack') ?>
+<div class="cm-grid"><?= cm_field('name','Ваше имя',$client['name'],'text',true,'autocomplete="name" maxlength="80"').cm_field('phone','Контактный телефон',$client['phone'],'tel',false,'autocomplete="tel" maxlength="40"') ?></div>
+<?= cm_field('address','Адрес для курьера',$client['address'],'text',false,'autocomplete="street-address" maxlength="400"') ?>
+<small>Эти данные подставятся в новые заказы. Уже оформленные заказы останутся без изменений.</small>
+<?= cm_end('Сохранить контакты') ?><?php endif ?>
 <?= cm_form('consent',[],'cm-row').cm_check('consent','Получать новости, бонусы и промокоды по почте',(bool)$client['consent']).cm_end('Сохранить') ?>
 <?= cm_form('logout',[],'cm-row').cm_end('Выйти из кабинета',false) ?>
 </section>
 <?php elseif($section==='balance'): $b=cm_balance($cid); ?>
-<section class="cm-sheet"><div class="cm-row"><h2>Бонусы на <?= cm_rub($b['points']) ?></h2><strong>Остаток средств <?= cm_rub($b['money']) ?></strong></div>
+<section class="cm-sheet"><div class="cm-row"><h2>Бонусы на <?= cm_rub($b['points']) ?></h2><strong>К выплате магазином <?= cm_rub($b['money']) ?></strong></div>
 <?php $entries=q_all('SELECT * FROM cm_ledger WHERE customer=? ORDER BY id DESC LIMIT 200',[$cid]);
 if(!$entries)cm_empty('Здесь будут отражены оплаты заказов, возвраты и бонусы.');
 foreach($entries as $e): ?>
@@ -73,9 +79,17 @@ foreach($entries as $e): ?>
 <?php endforeach ?></section>
 <?php elseif($section==='returns'): ?>
 <section class="cm-sheet">
-<?php $returns=q_all('SELECT r.*,l.title FROM cm_return r JOIN cm_order o ON r.sale=o.id JOIN cm_line l ON r.line=l.id WHERE o.customer=? ORDER BY r.id DESC',[$cid]);
+<?php $returns=q_all('SELECT r.*,l.title,f.ref,f.created payout FROM cm_return r JOIN cm_order o ON r.sale=o.id JOIN cm_line l ON r.line=l.id LEFT JOIN cm_refund f ON f.claim=r.id WHERE o.customer=? ORDER BY r.id DESC',[$cid]);
 if(!$returns)cm_empty('Заявок пока нет. Чтобы оформить возврат, найдите товар в полученном заказе.');
-foreach($returns as $r)echo '<div class="cm-row"><span>Заявка №'.$r['id'].'</span><strong>'.h($r['title']).' · '.$r['qty'].' шт.</strong><span>'.CM_RET[$r['state']].'</span></div>'; ?>
+foreach($returns as $r): ?>
+<div class="cm-row"><div><strong>Заявка №<?= $r['id'] ?> · заказ №<?= $r['sale'] ?></strong>
+<small><?= h($r['title']).' · '.$r['qty'].' шт. · '.cm_time($r['created']) ?></small>
+<p><?= nl2br(h($r['reason'])) ?></p>
+<?php if($r['amount']!==null): ?>
+<p><?= $r['ref']!==null?'Магазин записал выплату':'К выплате' ?> <?= cm_rub($r['amount']) ?> · Возвращено бонусов на <?= cm_rub($r['bonus']) ?></p>
+<?php if($r['ref']!==null): ?><small>Документ <?= h($r['ref']) ?> · <?= cm_time($r['payout']) ?></small><?php endif ?>
+<?php endif ?></div><b><?= CM_RET[$r['state']] ?></b></div>
+<?php endforeach ?>
 <a href="/account/orders">К заказам</a></section>
 <?php elseif($section==='request'): ?>
 <section class="cm-sheet"><?php try{
@@ -86,25 +100,51 @@ foreach($returns as $r)echo '<div class="cm-row"><span>Заявка №'.$r['id'
 <?php elseif($section==='checkout'): ?>
 <section class="cm-sheet">
 <?php if(!$quote): ?>
-<h2>Доставка и оплата</h2>
-<?= cm_form('quote',[],'cm-stack',$checkoutPath).cm_hidden('cart',isset($_GET['buy'])?cm_json([['id'=>(int)$_GET['buy'],'qty'=>1]]):'') ?>
+<?php
+$contact=q_one("SELECT recipient,phone FROM cm_order WHERE customer=? AND phone<>'' ORDER BY id DESC LIMIT 1",[$cid]);
+$direct=$buy===null?null:(products_all(false,false,[$buy],false)[$buy]??null);
+$predefined=['pickup'];$routes=[];
+foreach(cm_delivery() as $key=>$d){
+    $r=cm_cfg('delivery',[])[$key]??[];
+    $point=($r['driver']??'')==='ozon-delivery';
+    if($point)$predefined[]=$key;
+    $routes[$key]=$d['label'].($point?' · ПВЗ '.($r['point_id']??''):'').' · '.cm_rub($d['price']);
+}
+?>
+<?= cm_form('quote',[],'cm-stack',$checkoutPath) ?>
+<?php if($buy!==null): ?>
+<div class="cm-row"><div><strong><?= h($direct['name']??'Товар недоступен') ?></strong><small><?= h($direct['sku']??'') ?></small></div>
+<?= cm_field('qty','Количество, шт.',$values['qty']??1,'number',true,'min="1" max="99"') ?></div>
+<?php else: ?>
+<input type="hidden" name="cart" data-selection="<?= h($selection) ?>">
+<div class="cm-row"><strong data-selected-summary></strong><a href="/cart">Изменить корзину</a></div>
+<noscript>Для загрузки выбранных товаров включите JavaScript.</noscript>
+<?php endif ?>
+<h2>Получатель</h2>
 <div class="cm-grid">
-<?php $predefined=['pickup'];
-foreach(cm_cfg('delivery',[]) as $key=>$r)if(($r['driver']??'')==='ozon-delivery')$predefined[]=$key; ?>
-<?= cm_select('delivery','Как получить',array_map(fn($d)=>$d['label'].' · '.cm_rub($d['price']),cm_delivery()),$_POST['delivery']??'','data-points="'.h(cm_json($predefined)).'"') ?>
-<?= cm_select('method','Как оплатить',cm_methods(),$_POST['method']??'') ?>
-<?= cm_field('coupon','Промокод',$_POST['coupon']??'','text',false) ?>
-<?= cm_field('bonus','Списать бонусы, ₽ (до '.cm_rub(cm_balance($cid)['points']).')',$_POST['bonus']??'','money',false) ?>
+<?= cm_field('recipient','Имя и фамилия',$values['recipient']??($client['phone']?$client['name']:($contact['recipient']??$client['name'])),'text',true,'autocomplete="name" maxlength="80"') ?>
+<?= cm_field('phone','Телефон с кодом страны',$values['phone']??($client['phone']?:($contact['phone']??'')),'tel',true,'autocomplete="tel" maxlength="40" placeholder="+7 900 000-00-00"') ?>
 </div>
-<?php if(count(cm_delivery())>1)echo cm_field('address','Город, улица, дом, квартира',$_POST['address']??'','text',false); ?>
-<div class="cm-row"><a href="/cart">Изменить корзину</a><?= cm_button('Проверить заказ') ?></div></form>
+<h2>Доставка и оплата</h2>
+<div class="cm-grid">
+<?= cm_select('delivery','Как получить',$routes,$values['delivery']??'','data-points="'.h(cm_json($predefined)).'"') ?>
+<?= cm_select('method','Как оплатить',cm_methods(),$values['method']??'') ?>
+</div>
+<?php if(site('address')): ?><small data-pickup>Самовывоз · <?= h(site('address')) ?></small><?php endif ?>
+<?php if(count($routes)>1)echo cm_field('address','Город, улица, дом, квартира',$values['address']??$client['address'],'text',false,'autocomplete="street-address" maxlength="400"'); ?>
+<div class="cm-grid">
+<?= cm_field('coupon','Промокод',$values['coupon']??'','text',false,'maxlength="32"') ?>
+<?= cm_field('bonus','Списать бонусы, ₽ (до '.cm_rub(cm_balance($cid)['points']).')',$values['bonus']??'','money',false) ?>
+</div>
+<div class="cm-row"><a href="/cart">В корзину</a><?= cm_button('Проверить заказ') ?></div></form>
 <?php else: ?>
 <h2>Проверьте заказ</h2>
+<div class="cm-row"><strong><?= h($quote['recipient']) ?></strong><span><?= h($quote['phone']) ?></span></div>
 <?php foreach($quote['lines'] as $l): ?><div class="cm-row"><div><strong><?= h($l['title']) ?></strong><small><?= h($l['sku']) ?></small></div><span><?= $l['qty'] ?> шт.</span><b><?= cm_rub($l['qty']*$l['price']) ?></b></div><?php endforeach ?>
-<div class="cm-row"><span><?= h(cm_delivery()[$quote['delivery']]['label'].' '.$quote['address']) ?></span><span><?= cm_rub($quote['freight']) ?></span></div>
+<div class="cm-row"><span><?= h(cm_destination($quote)) ?></span><span><?= cm_rub($quote['freight']) ?></span></div>
 <?php if($quote['discount']+$quote['bonus']): ?><div class="cm-row">Скидка и бонусы <b>−<?= cm_rub($quote['discount']+$quote['bonus']) ?></b></div><?php endif ?>
 <div class="cm-row"><span><?= h(cm_methods()[$quote['method']]) ?></span><h2>Итого <?= cm_rub($quote['total']) ?></h2></div>
-<?= cm_form('buy',['nonce'=>$_SESSION['checkout']['nonce']],'cm-stack').cm_check('agreement','Подтверждаю заказ и принимаю условия покупки',false,true) ?>
+<?= cm_form('buy',['nonce'=>$_SESSION['checkout']['nonce']],'cm-stack',$checkoutPath).cm_check('agreement','Подтверждаю заказ и принимаю условия покупки',false,true) ?>
 <div class="cm-row"><a target="_blank" href="/legal/terms">Условия покупки</a><a href="<?= h($checkoutPath) ?>">Изменить</a><?= cm_button('Оформить заказ') ?></div></form>
 <?php endif ?></section>
 <?php endif ?>

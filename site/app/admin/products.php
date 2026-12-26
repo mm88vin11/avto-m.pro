@@ -986,7 +986,9 @@ if (a_require_post()) {
   $act = (string)($_POST['action'] ?? 'save');
   if ($act === 'delete' && $id) {
     db()->beginTransaction();
-    try { list_delete_product($id); db()->commit(); } catch (Throwable $e) { db()->rollBack(); throw $e; }
+    try { list_delete_product($id); db()->commit(); }
+    catch (DomainException $e) { db()->rollBack(); flash(h($e->getMessage()),'err'); redirect($editorUrl($id)); }
+    catch (Throwable $e) { db()->rollBack(); throw $e; }
     flash('Товар «' . h($row['name']) . '» удалён. Копия осталась в истории правок.');
     redirect('/admin/products');
   }

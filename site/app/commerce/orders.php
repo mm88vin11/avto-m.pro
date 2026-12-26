@@ -9,17 +9,32 @@ function cm_enqueue_stock(int $product):void {
         cm_queue('stock',"stock:$id:$rev",['link'=>$id,'revision'=>$rev]);
     }
 }
-function cm_link(int $product,string $market,int $shop,string $remote,string $warehouse,bool $enabled):void {
+function cm_link_location(string $market,int $shop,string $warehouse,bool $enabled):void {
+    if($market==='avito')return;
+    $feed=cm_cfg('channels',[])["$market.$shop"]??[];
+    $location=$feed[$market==='ym'?'campaign':'warehouse']??0;
+    if($location&&(!empty($feed['order'])||($enabled&&!empty($feed['stock']))))
+        cm_require($warehouse===(string)$location,'Склад или кампания не совпадают с настройками магазина. Проверьте «Подключения».');
+}
+function cm_link_values(string $market,int $shop,string $remote,string $warehouse):array {
     cm_scope($market,$shop);
     $remote=cm_text($remote,100);
     $warehouse=cm_text($warehouse,40,!in_array($market,['ozon','wb','ym'],true));
     cm_require(!in_array($market,['wb','avito'])||ctype_digit($remote),'Требуется числовой идентификатор варианта или объявления.');
     cm_require($warehouse===''||(ctype_digit($warehouse)&&(int)$warehouse>0),'Укажите положительный ID склада или кампании.');
     cm_require(!in_array($market,['wb','avito'],true)||(int)$remote>0,'Проверьте ID товара на площадке.');
+    return [$remote,$warehouse];
+}
+function cm_link(int $product,string $market,int $shop,string $remote,string $warehouse,bool $enabled):void {
+    [$remote,$warehouse]=cm_link_values($market,$shop,$remote,$warehouse);
     cm_tx(function()use($product,$market,$shop,$remote,$warehouse,$enabled){
         $old=q_one('SELECT * FROM cm_link WHERE market=? AND shop=? AND (remote=? OR product=?)',[$market,$shop,$remote,$product]);
         cm_require(!$old||($old['product']===$product&&$old['remote']===$remote&&$old['warehouse']===$warehouse),'Привязка уже существует. Проверьте магазин, склад и ID товара.');
-        if($old) q_upd('cm_link',['enabled'=>(int)$enabled],$old['id']);
+        if(!$old||$enabled){
+            cm_conn_read(true);
+            cm_link_location($market,$shop,$warehouse,$enabled);
+        }
+        if($old) q_upd('cm_link',['enabled'=>(int)$enabled,'binding_rev'=>$old['binding_rev']+1],$old['id']);
         else q_ins('cm_link',compact('product','market','shop','remote','warehouse')+['enabled'=>(int)$enabled]);
         q('UPDATE cm_stock SET revision=revision+1 WHERE product=?',[$product]);
         cm_enqueue_stock($product);
@@ -81,19 +96,25 @@ function cm_quote(int $customer,array $in):array {
         $p=$all[$product]??null;
         cm_require($p&&$p['published'],'Товар недоступен. Вернитесь в корзину и проверьте список.');
         $s=q_one('SELECT * FROM cm_stock WHERE product=?',[$product]);
-        $price=$s['price']??(int)(100*($p['site_offer']['current']??0));
+        $price=$s['price']??(int)round(100*($p['site_offer']['current']??0));
         cm_require($price>0&&$s&&$qty<=$s['qty']-$s['buffer'],'По артикулу '.$p['sku'].' нужно уточнить цену или наличие. Уменьшите количество или оставьте заявку в корзине.');
         $lines[]=compact('product','qty','price')+['sku'=>$p['sku'],'title'=>$p['name']];
         $subtotal+=$price*$qty;
     }
     cm_require($subtotal<=1000000000,'Разделите заказ на несколько частей.');
-    $delivery=$in['delivery']??'pickup';$method=$in['method']??'offline';
-    cm_require(isset(cm_methods()[$method],cm_delivery()[$delivery]),'Выберите доступные способы оплаты и доставки.');
+    $delivery=cm_text($in['delivery']??'pickup',80);$method=cm_text($in['method']??'offline',40);
+    // Older internal callers can still generate a quote without submitting a contact form.
+    $contact=array_key_exists('recipient',$in)||array_key_exists('phone',$in);
+    $recipient=$contact?cm_recipient($in['recipient']??''):'';
+    $phone=$contact?cm_phone($in['phone']??''):'';
+    $routes=cm_delivery();
+    cm_require(isset(cm_methods()[$method],$routes[$delivery]),'Выберите доступные способы оплаты и доставки.');
     cm_require($delivery==='pickup'||$method!=='offline','Для доставки выберите онлайн-оплату. Оплатить при получении можно при самовывозе.');
-    $freight=cm_delivery()[$delivery]['price'];
+    $freight=$routes[$delivery]['price'];
     $route=cm_cfg('delivery',[])[$delivery]??[];
     $pp=($route['driver']??'')==='ozon-delivery';
-    $address=$delivery==='pickup'?'':($pp?cm_text($route['label']).' · ПВЗ '.cm_int($route['point_id'],1,99999999999):cm_text($in['address']??'',400));
+    $delivery_label=$routes[$delivery]['label'];
+    $address=$delivery==='pickup'?trim((string)site('address')):($pp?$delivery_label.' · ПВЗ '.cm_int($route['point_id'],1,99999999999):cm_address($in['address']??''));
     $discount=0;$coupon=mb_strtoupper(cm_text($in['coupon']??'',32,true));
     if($coupon!=='') {
         $rule=q_one('SELECT * FROM cm_coupon WHERE code=? AND expires>=? AND quota>0',[$coupon,time()]);
@@ -103,7 +124,7 @@ function cm_quote(int $customer,array $in):array {
     $bonus=cm_cents(($in['bonus']??'')?:0);
     cm_require($bonus<=min($subtotal-$discount,cm_balance($customer)['points']),'Проверьте сумму списания бонусов.');
     $total=$subtotal-$discount-$bonus+$freight;
-    return compact('lines','subtotal','discount','bonus','coupon','delivery','address','freight','method','total');
+    return compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','freight','method','total');
 }
 function cm_notify(int $id,string $event):void {
     $o=q_one('SELECT * FROM cm_order WHERE id=?',[$id]);
@@ -117,7 +138,7 @@ function cm_checkout(int $customer,array $input,string $nonce,string $check):int
         if($id=q_val("SELECT id FROM cm_order WHERE market='site' AND shop=0 AND remote=?",[$remote])) return (int)$id;
         cm_require(q_val('SELECT verified FROM cm_customer WHERE id=?',[$customer]),'Подтвердите почту в личном кабинете.');
         $quote=cm_quote($customer,$input);
-        cm_require(hash_equals(hash('sha256',cm_json($quote)),$check),'Изменились сумма или состав заказа. Сверьте расчёт ещё раз.');
+        cm_require(hash_equals(hash('sha256',cm_json($quote)),$check),'Данные заказа изменились. Сверьте получателя, товары и итог ещё раз.');
         $lines=$quote['lines'];unset($quote['lines']);
         $sale=q_ins('cm_order',$quote+compact('remote','customer')+['market'=>'site','shop'=>0,'state'=>'new','version'=>1,
             'payment'=>$quote['total']?'pending':'paid','created'=>time(),'updated'=>time()]);
@@ -194,7 +215,8 @@ function cm_discount(int $sale,int $amount,string $actor):void {
 function cm_return(int $customer,int $line,int $qty,string $reason):int {
     return cm_tx(function()use($customer,$line,$qty,$reason){
         $l=q_one('SELECT * FROM cm_line WHERE id=?',[$line]);
-        cm_require($l&&cm_order($l['sale'],$customer)['state']==='done','Возврат возможен по полученному заказу.');
+        $o=$l?cm_order($l['sale'],$customer):null;
+        cm_require($o&&$o['state']==='done'&&$o['payment']==='paid','Возврат возможен по полученному заказу.');
         $pending=q_val("SELECT COALESCE(SUM(qty),0) FROM cm_return WHERE line=? AND state<>'rejected'",[$line]);
         cm_require($qty>0&&$qty<=$l['qty']-$pending,'Проверьте количество. По этой позиции уже есть заявка.');
         $id=q_ins('cm_return',compact('qty','line')+['sale'=>$l['sale'],'reason'=>cm_text($reason,1200),'state'=>'new','created'=>time(),'updated'=>time()]);
@@ -207,6 +229,7 @@ function cm_return_update(int $id,string $state,string $actor):void {
         $r=q_one('SELECT * FROM cm_return WHERE id=?',[$id]);
         $next=['new'=>['approved','rejected'],'approved'=>['received','rejected'],'received'=>['closed']];
         cm_require($r&&in_array($state,$next[$r['state']]??[],true),'Проверьте статус заявки.');
+        if($state==='closed'&&$r['restock']!==null)cm_require(q_val('SELECT id FROM cm_refund WHERE claim=?',[$id]),'Сначала зарегистрируйте расчёт по заявке.');
         q_upd('cm_return',['state'=>$state,'updated'=>time()],$id);
         cm_log(CM_RET[$state],"Возврат №$id",$actor);
         cm_notify($r['sale'],"Возврат №$id — ".CM_RET[$state]);

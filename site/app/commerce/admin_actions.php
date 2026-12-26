@@ -5,19 +5,24 @@ function cm_admin_action(array $v,string $actor):array {
     $op=(string)($v['task']??'');
     $id=(int)($v['id']??0);
     $shop=(int)($v['shop']??0);$m=(string)($v['market']??'');
+    if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
     if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','request','return','parcel'],true),'Это действие доступно владельцу.');
+    if(str_starts_with($op,'conn_'))return cm_connections_action($v,$actor);
+    if(str_starts_with($op,'wh_'))return cm_warehouse_action($v,$actor);
+    if(str_starts_with($op,'fin_'))return cm_fin_action($v,$actor);
     switch($op){
         case 'stock':
-            $old=q_one('SELECT * FROM cm_stock WHERE product=?',[$id]);
-            $price=is_owner()?(($v['price']??'')!==''?cm_cents($v['price']):null):($old['price']??null);
-            cm_stock($id,cm_int($v['qty']),cm_int($v['buffer']),$price,$actor,cm_int($v['rev']));
+            cm_tx(function()use($id,$v,$actor){
+                $old=q_one('SELECT * FROM cm_stock WHERE product=?',[$id]);
+                if(is_owner()&&array_key_exists('seen_price',$v))
+                    cm_require((string)$v['seen_price']===(string)($old['price']??''),'Цена уже изменилась. Обновите страницу перед сохранением.');
+                $price=is_owner()?(($v['price']??'')!==''?cm_cents($v['price']):null):($old['price']??null);
+                cm_stock($id,cm_int($v['qty']),cm_int($v['buffer']),$price,$actor,cm_int($v['rev']));
+            });
             return ['text'=>'Остаток записан. Для выбранных каналов созданы задания.'];
         case 'link':
             cm_link($id,$m,$shop,$v['remote'],$v['warehouse'],isset($v['enabled']));break;
-        case 'toggle':
-            $l=q_one('SELECT * FROM cm_link WHERE id=?',[$id]);
-            cm_require($l,'Привязка не найдена.');
-            cm_link($l['product'],$l['market'],$l['shop'],$l['remote'],$l['warehouse'],!empty($v['enabled']));break;
+        case 'toggle':throw new DomainException('Привязка могла измениться. Откройте остатки заново и проверьте площадку.');
         case 'supplier':
             $id=cm_supplier($v);break;
         case 'offer':
@@ -30,11 +35,7 @@ function cm_admin_action(array $v,string $actor):array {
         case 'part':
             cm_part($id,cm_int($v['offer'],1),cm_int($v['units'],0,1000));break;
         case 'estimate':case 'tariff':
-            if($op==='tariff')$v=array_replace($v,cm_tariff($m,$shop,$v));
-            $fields=array_intersect_key($v,array_flip(['cost','price','commission','logistics','acquiring','tax','packing','target','markup','other','category','weight','height','width','length','offer','market','shop']));
-            $values=cm_estimate($id,$fields);
-            q('INSERT INTO cm_price(product,channel,fees,updated) VALUES(?,?,?,?) ON CONFLICT(product,channel) DO UPDATE SET fees=excluded.fees,updated=excluded.updated',[$id,"$m.$shop",cm_json($fields),time()]);
-            return ['values'=>$values,'fees'=>$fields];
+            return cm_fin_estimate($v,$actor);
         case 'pick':
             cm_tx(function()use($id,$v,$actor){
                 $o=cm_order($id);
@@ -51,6 +52,8 @@ function cm_admin_action(array $v,string $actor):array {
             cm_order($id);
             cm_require(in_array($v['kind'],['Товарная','Транспортная','Лист подбора'],true),'Выберите документ.');
             q_ins('cm_print',['sale'=>$id,'kind'=>$v['kind'],'actor'=>$actor,'created'=>time()]);break;
+        case 'payment_check':
+            return ['text'=>cm_reconcile_payment($id,cm_int($v['payment_id']??'',1,2147483647),$v['external']??'',$actor)];
         case 'cash':
             cm_tx(function()use($id,$actor,$v){
                 $o=cm_order($id);
@@ -58,16 +61,11 @@ function cm_admin_action(array $v,string $actor):array {
                 cm_paid($id,cm_cents($v['amount']),'Оплата при получении · '.$actor);
             });break;
         case 'refund':
-            cm_tx(function()use($id,$actor,$v){
-                $o=cm_order($id);$ref=cm_text($v['ref'],100);
-                cm_require($o['payment']==='refund_due','Проверьте статус возврата.');
-                cm_entry($o['customer'],$id,'Деньги возвращены',-$o['total'],0,"refund:$id");
-                q_upd('cm_order',['payment'=>'refunded','updated'=>time()],$id);
-                cm_log('Возврат подтверждён',"$id / $ref",$actor);cm_notify($id,'Возврат подтверждён');
-            });break;
+            cm_cancel_refund($id,$v['ref'],$actor);break;
         case 'discount':
             cm_discount($id,cm_cents($v['discount']),$actor);break;
         case 'return':
+            cm_require(($v['state']??'')!=='closed','Проверьте возврат денег и поступление товара.');
             cm_return_update($id,$v['state'],$actor);break;
         case 'reply':
             cm_reply($id,$v['answer']);return ['text'=>'Ответ в очереди. Статус изменится после подтверждения площадки.'];
@@ -99,6 +97,9 @@ function cm_admin_action(array $v,string $actor):array {
             $o=cm_order($id);
             cm_require(q_val('SELECT sale FROM cm_parcel WHERE sale=?',[$id])&&$o['state']==='packed'&&$o['payment']==='paid'&&!$o['tracking'],'Сначала сохраните данные посылки и проверьте оплату и сборку.');
             cm_queue('delivery',"delivery:$id",compact('id'));break;
+        case 'card_edit':
+            $d=cm_card_edit($id,cm_int($v['draft'],1,2147483647),$v,$actor);
+            return ['redirect'=>cm_page('cards').'?sku='.rawurlencode(cm_item($id)['sku']).'&draft='.$d,'text'=>'Новая версия сохранена. Текст на сайте не изменился.'];
         case 'creative':
             $d=cm_creative($id,isset($v['ai']),cm_int($v['count'],5,7));
             return ['redirect'=>cm_page('cards').'?sku='.rawurlencode(cm_item($id)['sku']).'&draft='.$d,'text'=>'Макет готов. Сверьте с исходными данными.'];
@@ -109,6 +110,7 @@ function cm_admin_action(array $v,string $actor):array {
             foreach(['weight','length','width','height'] as $k)if(($v[$k]??'')!=='')$input['package'][$k]=cm_int($v[$k],1,500000);
             if(!empty($v['barcode']))$input['barcode']=cm_text($v['barcode'],32);
             if(($v['vat']??'')!=='')$input['vat']=$v['vat'];
+            if(!empty($v['draft']))$input['draft']=cm_int($v['draft'],1,2147483647);
             $payload=cm_publication($id,$m,$shop,$input);
             $token=cm_id();
             $_SESSION['cm_preview']=['token'=>$token,'market'=>$m,'shop'=>$shop,'product'=>$id,'input'=>$input,'digest'=>hash('sha256',cm_json($payload)),'at'=>time()];

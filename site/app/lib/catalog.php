@@ -894,7 +894,8 @@ function attr_name($a) { return preg_replace('~[\s:：]+$~u', '', trim((string)$
 // The public checkout needs working email verification and an explicit canonical URL.
 function shop_checkout_open():bool {
     if(cfg('dev')===true)return true;
-    $c=cfg('commerce',[]);
+    require_once APP_DIR.'/commerce/connections.php';
+    $c=cm_effective_config();
     if(empty($c['storefront'])||empty($c['network'])||empty($c['mail'])||!defined('CM_CANONICAL')||!CM_CANONICAL)return false;
     $smtp=mail_conf();
     return !empty($smtp['host'])&&!empty($smtp['from']);

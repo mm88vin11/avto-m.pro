@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 34;
+const DB_SCHEMA_VERSION = 35;
 
 function db() {
   static $pdo = null;
@@ -434,6 +434,13 @@ SQL);
     $schema=file_get_contents(APP_DIR . "/commerce/schema.sql");
     if (!$schema) throw new RuntimeException("Нет схемы модуля продаж");
     $pdo->exec($schema);
+  }
+  if ($from<35) {
+    foreach (['finance','fulfill','warehouse'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
 }

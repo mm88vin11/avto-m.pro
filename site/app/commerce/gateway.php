@@ -2,6 +2,7 @@
 if (!defined('AVTOM')) exit;
 
 class CmTransient extends DomainException {}
+class CmRequestRejected extends DomainException {}
 function cm_http(string $verb,string $url,array $headers=[],?array $body=null,bool $binary=false) {
     cm_require(str_starts_with($url,'https://')&&filter_var($url,FILTER_VALIDATE_URL)&&!parse_url($url,PHP_URL_USER),'Проверьте защищённый адрес подключения.');
     $test=cm_cfg('http');
@@ -29,6 +30,8 @@ function cm_http(string $verb,string $url,array $headers=[],?array $body=null,bo
         curl_setopt($ch,CURLOPT_URL,$location);
     }
     if(!$success||$code>=500||in_array($code,[408,429],true))throw new CmTransient("Сервис временно недоступен ($code). Проверьте статус операции.");
+    if(in_array($code,[400,401,403,422],true))
+        throw new CmRequestRejected("Сервис отклонил запрос ($code). Проверьте реквизиты и обязательные поля.");
     cm_require($code>=200&&$code<300,in_array($code,[401,403])?"Нет доступа ($code). Проверьте ключ, права и тариф.":"Сервис отклонил запрос ($code). Сверьте обязательные поля.");
     if($binary)return $raw;
     if(trim($raw)==='')return [];
@@ -45,7 +48,7 @@ function cm_bridge(array $api,string $action,array $data):array {
 }
 function cm_ready_payment(string $method):bool {
     $g=cm_cfg('payments',[])[$method==='sbp'?'yoo':$method]??[];
-    if((!cfg('dev')&&!CM_CANONICAL)||empty($g['enabled'])||!cm_cfg('network'))return false;
+    if((!cfg('dev')&&(!CM_CANONICAL||!empty($g['sandbox'])))||empty($g['enabled'])||!cm_cfg('network'))return false;
     if($method==='sbp'&&!($g['sbp']??false))return false;
     return match($method){
         'yoo','sbp'=>!empty($g['shop'])&&!empty($g['secret']),
@@ -58,19 +61,53 @@ function cm_payment_config(string $method):array {
     cm_require(cm_ready_payment($method),'Оплата не подключена. Выберите другой способ.');
     return cm_cfg('payments')[$method==='sbp'?'yoo':$method];
 }
+function cm_invoice_url(string $method,array $g,$url):?string {
+    $hosts=match($method){
+        'yoo','sbp'=>$g['hosts']??['yoomoney.ru','yookassa.ru','payment.yandex.net','qr.nspk.ru'],
+        'yandex'=>[!empty($g['sandbox'])?'sandbox.pay.yandex.ru':'pay.yandex.ru'],
+        default=>$g['hosts']??[]
+    };
+    return is_string($url)&&preg_match('~^https://[a-zA-Z0-9.-]+/~D',$url)&&in_array(parse_url($url,PHP_URL_HOST),$hosts,true)?$url:null;
+}
 function cm_pay_open(int $sale,int $customer):string {
     $p=cm_tx(function()use($sale,$customer){
         $o=cm_order($sale,$customer);
         cm_require($o['payment']==='pending'&&$o['total']>0&&cm_ready_payment($o['method']),'Проверьте статус и способ оплаты.');
         $p=q_one("SELECT * FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$sale]);
         if($p){
-            cm_require($p['url']||time()-$p['created']<82800,'Счёт не подтверждён. Уточните оплату у менеджера.');
+            cm_require($p['state']==='pending'&&$p['url'],'Магазин проверяет создание счёта. Дождитесь сверки перед повторной оплатой.');
             return $p;
         }
         $id=q_ins('cm_payment',['sale'=>$sale,'gateway'=>$o['method'],'nonce'=>cm_id(),'amount'=>$o['total'],'state'=>'opening','created'=>time()]);
+        // The attempt and its reconciliation must survive a crash before the bank replies.
+        cm_queue('payment',"payment:$id",compact('id'),90);
         return q_one('SELECT * FROM cm_payment WHERE id=?',[$id]);
     });
     if($p['url'])return $p['url'];
+    try{
+        [$external,$url]=cm_create_invoice($p);
+    }catch(CmRequestRejected $e){
+        // An adapter error can still mask a successful downstream charge.
+        if($p['gateway']==='ozon')throw $e;
+        cm_tx(function()use($p){
+            if(q("UPDATE cm_payment SET state='cancelled' WHERE id=? AND state='opening'",[$p['id']])->rowCount())
+                q("UPDATE cm_job SET state='done',updated=? WHERE uniq=?",[time(),'payment:'.$p['id']]);
+        });
+        throw $e;
+    }
+    cm_require(is_scalar($external)&&(string)$external!=='','Сервис не вернул номер счёта. Магазин проверит оплату.');
+    // Keep the bank ID even when its redirect cannot be used.
+    $payable=cm_tx(function()use($p,$external,$url){
+        $active=cm_order($p['sale'])['payment']==='pending';
+        return q("UPDATE cm_payment SET external=?,url=COALESCE(url,?),state='pending'
+            WHERE id=? AND (state='opening' OR (state='pending' AND external=?))",
+            [$external,$active?$url:null,$p['id'],$external])->rowCount()&&$active;
+    });
+    cm_require($payable&&$url,'Не удалось открыть счёт. Проверьте статус заказа в кабинете.');
+    return $url;
+}
+function cm_create_invoice(array $p):array {
+    $sale=$p['sale'];
     $method=$p['gateway'];$g=cm_payment_config($method);
     $return=site_url('/account/orders?check='.$p['id']);
     $amount=cm_decimal($p['amount']);$nonce=$p['nonce'];
@@ -79,32 +116,30 @@ function cm_pay_open(int $sale,int $customer):string {
             'confirmation'=>['type'=>'redirect','return_url'=>$return],'description'=>"AVTO-M, заказ №$sale",'metadata'=>['nonce'=>$nonce,'sale'=>(string)$sale]];
         $r=cm_http('POST','https://api.yookassa.ru/v3/payments',['Authorization: Basic '.base64_encode($g['shop'].':'.$g['secret']),'Idempotence-Key: '.$nonce],$req);
         $url=$r['confirmation']['confirmation_url']??'';$external=$r['id']??'';
-        $hosts=$g['hosts']??['yoomoney.ru','yookassa.ru','payment.yandex.net','qr.nspk.ru'];
     }elseif($method==='yandex'){
         $base=!empty($g['sandbox'])?'https://sandbox.pay.yandex.ru':'https://pay.yandex.ru';
         $r=cm_http('POST',$base.'/api/merchant/v1/orders',['Authorization: Api-Key '.$g['key'],'X-Request-Id: '.$nonce],
             ['orderId'=>$nonce,'currencyCode'=>'RUB','merchantId'=>$g['merchant'],'availablePaymentMethods'=>['CARD'],
             'cart'=>['items'=>[['productId'=>(string)$sale,'title'=>"Заказ AVTO-M №$sale",'quantity'=>['count'=>'1'],'total'=>$amount]],
                 'total'=>['amount'=>$amount]],'redirectUrls'=>['onSuccess'=>$return,'onError'=>$return,'onAbort'=>$return]]);
-        $url=$r['data']['paymentUrl']??'';$external=$nonce;$hosts=['pay.yandex.ru','sandbox.pay.yandex.ru'];
+        $url=$r['data']['paymentUrl']??'';$external=$nonce;
     }else{
         $r=cm_bridge($g,'payment.create',compact('nonce','amount','sale','return')+['currency'=>'RUB']);
-        $url=$r['url']??'';$external=$r['id']??'';$hosts=$g['hosts'];
+        $url=$r['url']??'';$external=$r['id']??'';
     }
-    cm_require($external!==''&&preg_match('~^https://[a-zA-Z0-9.-]+/~D',$url)&&in_array(parse_url($url,PHP_URL_HOST),$hosts,true),'Не получили безопасную ссылку оплаты. Проверьте счёт в кабинете.');
-    q("UPDATE cm_payment SET external=?,url=?,state='pending' WHERE id=? AND state='opening'",[$external,$url,$p['id']]);
-    cm_queue('payment','payment:'.$p['id'],['id'=>$p['id']],90);
-    return $url;
+    return [$external,cm_invoice_url($method,$g,$url)];
 }
-function cm_verify_payment(int $id,?int $customer=null):string {
+function cm_verify_payment(int $id,?int $customer=null,?string $candidate=null):string {
     $p=q_one('SELECT * FROM cm_payment WHERE id=?',[$id]);
-    cm_require($p&&$p['external'],'Счёт не найден.');
+    cm_require($p,'Счёт не найден.');
     cm_order($p['sale'],$customer);
-    if($p['state']==='paid')return 'paid';
-    $method=$p['gateway'];$g=cm_payment_config($method);$external=$p['external'];
+    if(in_array($p['state'],['paid','cancelled'],true))return $p['state'];
+    $method=$p['gateway'];$g=cm_payment_config($method);
+    $external=$p['external']??($method==='yandex'?$p['nonce']:$candidate);
+    cm_require($external,"Заказ №{$p['sale']} — откройте сверку платежа в заказе и укажите номер операции банка.");
     if(in_array($method,['yoo','sbp'],true)){
         $r=cm_http('GET','https://api.yookassa.ru/v3/payments/'.rawurlencode($external),['Authorization: Basic '.base64_encode($g['shop'].':'.$g['secret'])]);
-        cm_require(($r['id']??'')===$external&&($r['metadata']['nonce']??'')===$p['nonce']&&($r['amount']['currency']??'')==='RUB'&&cm_cents($r['amount']['value'])===$p['amount']
+        cm_require(($r['id']??'')===$external&&($r['metadata']['nonce']??'')===$p['nonce']&&($r['metadata']['sale']??'')===(string)$p['sale']&&($r['amount']['currency']??'')==='RUB'&&cm_cents($r['amount']['value'])===$p['amount']
             &&(string)($r['recipient']['account_id']??'')===(string)$g['shop']&&(!($r['test']??false)||!empty($g['sandbox'])),'Реквизиты платежа не совпадают. Обратитесь к специалисту.');
         $paid=($r['status']??'')==='succeeded'&&($r['paid']??false)===true;
         $void=($r['status']??'')==='canceled';
@@ -118,12 +153,49 @@ function cm_verify_payment(int $id,?int $customer=null):string {
         cm_require(($r['id']??'')===$external&&($r['nonce']??'')===$p['nonce']&&($r['currency']??'')==='RUB'&&cm_cents($r['amount']??'')===$p['amount'],'Проверьте реквизиты Ozon Pay.');
         $paid=$r['status']==='paid';$void=$r['status']==='cancelled';
     }
-    return cm_tx(function()use($p,$paid,$void){
-        if($paid) cm_paid($p['sale'],$p['amount'],$p['external']);
+    $url=cm_invoice_url($method,$g,match($method){
+        'yoo','sbp'=>$r['confirmation']['confirmation_url']??null,
+        'yandex'=>$r['paymentUrl']??null,
+        default=>$r['url']??null
+    });
+    return cm_tx(function()use($p,$paid,$void,$external,$url){
+        $now=q_one('SELECT state,external FROM cm_payment WHERE id=?',[$p['id']]);
+        cm_require(!$now['external']||$now['external']===$external,'Уже привязана другая операция. Обновите заказ.');
+        if(in_array($now['state'],['paid','cancelled'],true))return $now['state'];
+        cm_require(!q_val('SELECT id FROM cm_payment WHERE external=? AND id<>?',[$external,$p['id']]),'Этот номер уже привязан к другому счёту.');
         $state=$paid?'paid':($void?'cancelled':'pending');
-        q("UPDATE cm_payment SET state=? WHERE id=? AND state='pending'",[$state,$p['id']]);
+        q("UPDATE cm_payment SET external=?,state=?,url=COALESCE(url,?) WHERE id=?",[$external,$state,$state==='pending'?$url:null,$p['id']]);
+        if($paid)cm_paid($p['sale'],$p['amount'],$external);
+        $id=$p['id'];
+        if($state==='pending'){
+            cm_queue('payment',"payment:$id",compact('id'),90);
+            q("UPDATE cm_job SET state='pending',next=?,updated=?,attempts=0,error='',payload=? WHERE uniq=? AND state IN ('review','done')",
+                [time()+90,time(),cm_json(compact('id')),"payment:$id"]);
+        }else q("UPDATE cm_job SET state='done',updated=?,error='' WHERE uniq=?",[time(),"payment:$id"]);
         return $state;
     });
+}
+function cm_reconcile_payment(int $sale,int $id,string $candidate,string $actor):string {
+    cm_require(is_owner()&&q_val('SELECT id FROM cm_payment WHERE id=? AND sale=?',[$id,$sale]),'Счёт не найден.');
+    $state=cm_verify_payment($id,null,cm_text($candidate,180,true));
+    cm_log('Сверка платежа',"Заказ №$sale, счёт №$id, $state",$actor);
+    return match($state){'paid'=>'Банк подтвердил оплату.','cancelled'=>'Банк подтвердил отмену счёта.',default=>'Платёж в обработке. Магазин проверит его повторно.'};
+}
+// A notification is only a hint. Never bind a bank ID or mark an order paid from its contents.
+function cm_payment_hint(array $event):void {
+    $ref=$event['object']['id']??$event['orderId']??null;
+    if(!is_string($ref)||$ref===''||strlen($ref)>180)return;
+    $id=q_val("SELECT id FROM cm_payment WHERE external=? AND state='pending'",[$ref]);
+    if(!$id){
+        $nonce=$event['object']['metadata']['nonce']??$event['orderId']??null;
+        if(!is_string($nonce)||!preg_match('/^[a-f0-9]{32}$/D',$nonce))return;
+        $id=q_val("SELECT id FROM cm_payment WHERE nonce=? AND state='opening' AND gateway IN ('yoo','sbp','yandex')",[$nonce]);
+    }
+    if(!$id)return;
+    $payload=['id'=>$id,'candidate'=>$ref];
+    cm_queue('payment',"payment:$id",$payload);
+    q("UPDATE cm_job SET state='pending',next=?,payload=? WHERE uniq=? AND state IN ('retry','pending','review')",
+        [time(),cm_json($payload),"payment:$id"]);
 }
 function cm_shipping(int $id):void {
     $o=cm_order($id);$g=cm_cfg('delivery',[])[$o['delivery']]??null;

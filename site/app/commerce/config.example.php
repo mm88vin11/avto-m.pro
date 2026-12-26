@@ -1,4 +1,6 @@
 <?php
+// Изменения из «Продажи → Подключения» имеют приоритет для редактируемых полей.
+// Адреса адаптеров, их коды и разрешённые домены задаются только здесь.
 // Шаблон. Скопируйте за пределы сайта и подключите из закрытого app/config.php.
 // В репозитории и в каталоге сайта секреты хранить не следует.
 if (!defined('AVTOM')) exit;
@@ -7,6 +9,8 @@ $off=['order'=>false,'question'=>false,'review'=>false,'reply'=>false,'stock'=>f
       'categories'=>[]]; // ID категории сайта => ['category'=>ID площадки,'type'=>ID типа Ozon,'defaults'=>[]]
 return [
     'storefront'=>false, // Включить после настройки канонического HTTPS, почты, фоновых задач и юридических страниц
+    // Включите блокировку на изолированной копии. Владелец не сможет снять её из панели.
+    'network_lock'=>false,
     'network'=>false,    // Только для нового модуля «Продажи»
     'mail'=>false,       // Использует существующее подключение SMTP
     'hold_minutes'=>0,   // 0 отключает снятие резерва. 15–10080 минут только для новых заказов без открытого счёта
@@ -31,7 +35,8 @@ return [
         'cdek'=>['driver'=>'bridge','label'=>'СДЭК','enabled'=>false,'price'=>0,'url'=>'','token'=>''],
     ],
     'suppliers'=>[
-        // 'warehouse'=>['label'=>'Склад поставщика','url'=>'https://supplier.example.invalid/api','token'=>''],
+        // Без rest используется адаптер. Пример прямого GET/POST и схема полей приведены в docs/CONNECTIONS.md.
+        // 'warehouse'=>['enabled'=>false,'label'=>'Склад поставщика','url'=>'https://supplier.example.invalid/api','token'=>''],
     ],
-    'ai'=>[], // ['url'=>'https://provider.example.invalid/v1/chat/completions','key'=>'','model'=>'']
+    'ai'=>[], // ['enabled'=>false,'url'=>'https://provider.example.invalid/v1/chat/completions','key'=>'','model'=>'']
 ];

@@ -27,12 +27,12 @@ with tempfile.TemporaryDirectory(prefix='avtom_test_') as temp:
     else:install(src,site)
     (site/'app/config.php').write_text("""<?php return ['data_dir'=>dirname(__DIR__,2).'/data','site_url'=>'https://merchant.example.invalid','dev'=>true,'commerce'=>['test'=>true]];""")
     if args.upgrade_from:
-        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(q_val('PRAGMA user_version')!==33)exit(2);
+        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(!in_array(q_val('PRAGMA user_version'),[33,34],true))exit(2);
 setting_save('upgrade_sentinel','keep');echo "Existing catalog ",q_val('SELECT count(*) FROM products'),PHP_EOL;"""],cwd=site,check=True)
         install(src,site)
     subprocess.run(php+[str(project/'tools/commerce-test.php'),'upgrade' if args.upgrade_from else 'clean'],cwd=site,check=True)
     subprocess.run(php+['app/jobs/commerce.php'],cwd=site,check=True)
-    assert b'"schema": 34' in subprocess.check_output(php+['app/jobs/commerce.php','--check'],cwd=site)
+    assert b'"schema": 35' in subprocess.check_output(php+['app/jobs/commerce.php','--check'],cwd=site)
 
 if args.browser:
     import secrets, socket, time
@@ -51,7 +51,8 @@ if args.browser:
         subprocess.run(php+['-r',"""require 'site/app/lib/bootstrap.php';require APP_DIR.'/commerce/core.php';
 if(!cfg('dev')||!cm_cfg('test'))exit(2);
 q_ins('users',['login'=>'test-ops','pass_hash'=>password_hash(trim(fgets(STDIN)),PASSWORD_DEFAULT),'role'=>'owner','name'=>'Менеджер']);
-cm_stock(1,20,0,179900,'Тест');"""],input=pwd.encode(),cwd=root,check=True)
+cm_stock(1,20,0,179900,'Тест');
+q("DELETE FROM settings WHERE key='seed.photos_pending'");"""],input=pwd.encode(),cwd=root,check=True)
         server=subprocess.Popen(php+['-S',address,'-t','site','tools/dev-router.php'],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             time.sleep(.4)

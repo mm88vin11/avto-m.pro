@@ -46,7 +46,7 @@ function cm_supplier_load(int $supplier,string $sku,string $brand):int {
     $key=q_val('SELECT connector FROM cm_supplier WHERE id=?',[$supplier]);
     $api=cm_cfg('suppliers',[])[$key]??null;
     cm_require($api,'У этого поставщика нет подключения. Введите цену вручную.');
-    $r=cm_bridge($api,'offer',compact('sku','brand'));
+    $r=isset($api['rest'])?cm_supplier_rest_offer($api,$sku,$brand):cm_bridge($api,'offer',compact('sku','brand'));
     cm_require(isset($r['sku'],$r['brand'],$r['title'],$r['cost'],$r['qty'],$r['days'])&&($r['currency']??'')==='RUB'&&cm_code($r['sku'])===$sku&&cm_code($r['brand'])===$brand,
         'Нет точного совпадения бренда, артикула и цены в рублях. Проверьте ответ поставщика.');
     return cm_offer($supplier,$r);
@@ -80,8 +80,18 @@ function cm_product_draft(int $offer):int {
 }
 function cm_part(int $product,int $offer,int $units):void {
     if(!$units) { q('DELETE FROM cm_part WHERE product=? AND offer=?',[$product,$offer]);return; }
+    cm_tx(function()use($product,$offer,$units){
     q('INSERT INTO cm_part(product,offer,units) VALUES(?,?,?) ON CONFLICT(product,offer) DO UPDATE SET units=excluded.units',
         [$product,$offer,cm_int($units,1,1000)]);
+    // A component changes the basis for all channels. Never fall back to a forgotten manual cost.
+    foreach(q_all('SELECT channel,fees FROM cm_price WHERE product=?',[$product]) as $p){
+        $fees=json_decode($p['fees'],true);
+        if(!empty($fees['cost'])){
+            $fees['cost']='';
+            cm_fin_store($product,$p['channel'],$fees,'Система','Перешли на закупку из состава');
+        }
+    }
+    });
 }
 function cm_cost(int $product):array {
     $rows=q_all('SELECT o.*,c.units,s.name FROM cm_part c JOIN cm_offer o ON o.id=c.offer JOIN cm_supplier s ON o.supplier=s.id WHERE c.product=?',[$product]);
@@ -92,23 +102,6 @@ function cm_cost(int $product):array {
         $stale=$stale||$p['updated']<time()-cm_cfg('offer_ttl',86400);
     }
     return compact('cost','capacity','stale','rows');
-}
-// Round expenses up. The target is a share of the sale price, markup a share of cost.
-function cm_margin(int $cost,int $price,array $fees,?int $median=null):array {
-    cm_require($cost>0&&$cost<=1000000000&&$price>=0&&$price<=1000000000,'Укажите себестоимость и проверьте цену.');
-    $rate=0;
-    foreach(['commission','acquiring','tax','other'] as $key) $rate+=cm_cents($fees[$key]??0,10000);
-    $fixed=cm_cents($fees['logistics']??0)+cm_cents($fees['packing']??0);
-    $target=cm_cents($fees['target']??0,10000);
-    $markup=cm_cents($fees['markup']??0,1000000);
-    cm_require($rate+$target<10000,'Сумма расходов в процентах и целевой маржи должна быть меньше 100%.');
-    $minPrice=intdiv(($cost+$fixed)*10000+(9999-$rate-$target),10000-$rate-$target);
-    $recommended=max($minPrice,cm_retail($cost,[0=>$markup]),$median??0);
-    if(!$price) $price=$recommended;
-    $expenses=$fixed+intdiv($price*$rate+9999,10000);
-    $profit=$price-$cost-$expenses;
-    $margin=round(100*$profit/$price,2);
-    return compact('cost','price','expenses','profit','margin','recommended','minPrice','median');
 }
 function cm_site_offer(int $product):?array {
     return products_all(false,true,[$product],false)[$product]['site_offer']??null;

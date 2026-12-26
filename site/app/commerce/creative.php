@@ -45,6 +45,10 @@ function cm_publication(int $product,string $m,int $shop,array $extra):array {
     $images=cm_pictures($product);
     $name=cm_text($p['name'],300);
     $sku=$p['sku'];$desc=trim(strip_tags((string)$p['description']));
+    if(!empty($extra['draft'])){
+        $b=cm_card_version($product,cm_int($extra['draft'],1,2147483647));
+        $desc=cm_text(trim(strip_tags((string)$b['description'])),8000);
+    }
     cm_require($desc!==''&&$p['brand']&&$p['category_id'],'Заполните описание, бренд и категорию в карточке.');
     $price=cm_cents($extra['price']??'');
     cm_require($price>0&&$images,'Укажите цену и загрузите хотя бы одно фото.');
@@ -79,6 +83,7 @@ function cm_publication(int $product,string $m,int $shop,array $extra):array {
     if($m==='ozon'){
         cm_require(isset($map['type'],$fields['attributes'],$fields['weight'],$fields['depth'],$fields['height'],$fields['width'],$fields['vat']),'Укажите тип Ozon, габариты, вес, НДС и характеристики.');
         $attrs=$fields['attributes'];
+        if(!empty($extra['draft']))$attrs=array_values(array_filter($attrs,fn($a)=>(int)$a['id']!==4191));
         foreach([85=>$p['brand'],4191=>$desc] as $id=>$val){
             if(!in_array($id,array_column($attrs,'id'))) $attrs[]=['id'=>$id,'complex_id'=>0,'values'=>[['value'=>$val]]];
         }
@@ -125,31 +130,81 @@ function cm_lines(string $text,string $font,int $size,int $max):array {
     if($line!=='')$lines[]=$line;
     return $lines;
 }
+function cm_card_version(int $product,int $draft):array {
+    $body=json_decode(q_val('SELECT body FROM cm_draft WHERE product=? AND id=?',[$product,$draft])?:'[]',true);
+    cm_require($body&&$body['facts']===cm_facts($product)&&$body['pictures']===cm_pictures($product),'Карточка или фотографии изменились. Соберите макеты заново.');
+    return $body;
+}
+function cm_card_edit(int $product,int $draft,array $v,string $actor):int {
+    return cm_tx(function()use($product,$draft,$v,$actor){
+        $body=cm_card_version($product,$draft);
+        $body['description']=cm_text(strip_tags((string)$v['description']),8000);
+        $next=[];
+        foreach($body['slides'] as $i=>$slide){
+            if(isset($v['drop'][$i]))continue;
+            $photo=cm_int($v['pic'][$i]??0,0,max(0,min(count($body['pictures']),7)-1));
+            $title=cm_text(strip_tags((string)($v['heading'][$i]??$slide['title'])),36);
+            $value=cm_text(strip_tags((string)($v['point'][$i]??$slide['value'])),110);
+            $pos=cm_int($v['pos'][$i]??($i+1),1,7);
+            $next[]=compact('title','value','photo','pos');
+        }
+        cm_require($next||!$body['slides'],'Оставьте хотя бы один макет.');
+        usort($next,fn($a,$b)=>$a['pos']<=>$b['pos']);
+        $body['slides']=$next;
+        cm_log('Правки макетов','Товар №'.$product.' · версия '.$draft,$actor);
+        return q_ins('cm_draft',['product'=>$product,'source'=>'Правки из версии №'.$draft,'body'=>cm_json($body),'created'=>time()]);
+    });
+}
+function cm_slide_photo(array $photos,array $slide,int $i):string {
+    $ph=$photos[($slide['photo']??$i)%max(1,count($photos))]??null;
+    cm_require($ph,'Добавьте хотя бы один снимок товара.');
+    cm_require($ph['ext']!=='cdn'||cm_cfg('network')===true||is_file(avito_photo_cache_path($ph)),'Загрузите снимок в галерею или разрешите чтение фотографий площадки.');
+    $photo=avito_photo_file($ph['id']);
+    cm_require($photo,'Фотография недоступна. Проверьте галерею.');
+    return $photo;
+}
+function cm_render_card(int $product,int $draft,int $i):never {
+    $body=cm_card_version($product,$draft);
+    cm_require(isset($body['slides'][$i]),'Откройте сохранённую версию макета.');
+    $photos=q_all('SELECT p.* FROM product_photos t JOIN photos p ON t.photo_id=p.id WHERE t.product_id=? ORDER BY t.sort,p.id LIMIT 7',[$product]);
+    $slide=$body['slides'][$i];
+    $jpeg=cm_slide($slide,cm_slide_photo($photos,$slide,$i),$i+1,count($body['slides']));
+    private_headers();header('Content-Type: image/jpeg');echo $jpeg;exit;
+}
 function cm_slide(array $slide,string $photo,int $index,int $total):string {
     $font=WEB_DIR.'/assets/fonts/Onest-SemiBold.ttf';
     cm_require(function_exists('imagettftext')&&is_file($font),'Для макетов нужны GD и шрифт Onest.');
     $im=imagecreatetruecolor(1080,1440);
     $bg=imagecolorallocate($im,255,255,255);$navy=imagecolorallocate($im,10,31,77);$blue=imagecolorallocate($im,10,92,255);
+    $pale=imagecolorallocate($im,164,200,255);
     imagefill($im,0,0,$bg);
-    imagettftext($im,26,0,64,84,$blue,$font,'AVTO-M');
-    imagettftext($im,24,0,900,84,$blue,$font,"$index / $total");
-    foreach(cm_lines(mb_substr($slide['title'],0,36),$font,40,950) as $j=>$line)imagettftext($im,40,0,62,175+$j*65,$navy,$font,$line);
-    $img=imagecreatefromjpeg($photo);
-    cm_require($img,'Проверьте исходную фотографию.');
-    $w=imagesx($img);$h=imagesy($img);
-    $scale=min(980/$w,760/$h);
-    $tw=(int)($w*$scale);$th=(int)($h*$scale);
-    imagecopyresampled($im,$img,intdiv(1080-$tw,2),270+intdiv(760-$th,2),0,0,$tw,$th,$w,$h);
-    imagefilledrectangle($im,0,1080,1080,1440,$navy);
-    $size=44;
+    $logo=WEB_DIR.'/assets/img/logo@2x.webp';
+    if(function_exists('imagecreatefromwebp')&&is_file($logo)&&($brand=imagecreatefromwebp($logo))){
+        $height=(int)round(206*imagesy($brand)/imagesx($brand));
+        imagecopyresampled($im,$brand,56,55-intdiv($height,2),0,0,206,$height,imagesx($brand),imagesy($brand));
+    }else imagettftext($im,26,0,64,72,$blue,$font,'AVTO-M');
+    for($k=0;$k<$total;$k++)imagefilledrectangle($im,1010-($total-$k)*39,54,1038-($total-$k)*39,60,$k===$index-1?$blue:$pale);
+    // Keep the entire photo on white, no up-cropping or invented part details.
+    $img=imagecreatefromjpeg($photo);cm_require($img,'Проверьте исходную фотографию.');
+    $w=imagesx($img);$h=imagesy($img);$scale=min(984/$w,838/$h);
+    $tw=max(1,(int)($w*$scale));$th=max(1,(int)($h*$scale));
+    imagecopyresampled($im,$img,intdiv(1080-$tw,2),114+intdiv(838-$th,2),0,0,$tw,$th,$w,$h);
+    $top=992;
+    imagefilledrectangle($im,0,$top,1079,1439,$navy);
+    imagefilledrectangle($im,0,$top,1079,$top+8,$blue);
+    $header=cm_lines(mb_substr($slide['title'],0,36),$font,26,942);
+    $y=$top+78;
+    foreach($header as $line){imagettftext($im,26,0,62,$y,$pale,$font,$line);$y+=45;}
+    $size=52;
     do{
-        $lines=cm_lines($slide['value'],$font,$size,950);
+        $lines=cm_lines($slide['value'],$font,$size,940);
         $step=(int)round($size*1.7);
-        if(count($lines)*$step<300)break;
+        if($y+count($lines)*$step<=1420)break;
         $size-=2;
-    }while($size>12);
-    foreach($lines as $j=>$line)imagettftext($im,$size,0,64,1260-intdiv(count($lines)*$step,2)+$step*($j+1)-10,$bg,$font,$line);
-    ob_start();imagejpeg($im,null,92);return ob_get_clean();
+    }while($size>=14);
+    $y+=(int)round($size*1.05);
+    foreach($lines as $line){imagettftext($im,$size,0,62,$y,$bg,$font,$line);$y+=$step;}
+    ob_start();imagejpeg($im,null,96);return ob_get_clean();
 }
 function cm_zip_slides(int $product,int $draft,string $file):void {
     $body=json_decode(q_val('SELECT body FROM cm_draft WHERE product=? AND id=?',[$product,$draft])?:'[]',true);
@@ -160,10 +215,7 @@ function cm_zip_slides(int $product,int $draft,string $file):void {
     cm_require($zip->open($file,ZipArchive::CREATE|ZipArchive::OVERWRITE)===true,'Нет места для архива.');
     try{
         foreach($body['slides'] as $i=>$slide){
-            $ph=$photos[$i%count($photos)];
-            cm_require($ph['ext']!=='cdn'||cm_cfg('network')===true||is_file(avito_photo_cache_path($ph)),'Загрузите снимок в галерею или разрешите чтение фотографий площадки.');
-            $photo=avito_photo_file($ph['id']);
-            cm_require($photo,'Фотография недоступна. Проверьте галерею.');
+            $photo=cm_slide_photo($photos,$slide,$i);
             $zip->addFromString(sprintf('slide-%02d.jpg',$i+1),cm_slide($slide,$photo,$i+1,count($body['slides'])));
         }
     }finally{$zip->close();}

@@ -1,19 +1,59 @@
 <?php
 if (!defined('AVTOM')) exit;
 
-if(!$pid){
-    $rows=q_all('SELECT s.*,p.sku,p.name,(SELECT COUNT(*) FROM cm_link l WHERE l.product=s.product AND l.enabled=1) channels FROM cm_stock s JOIN products p ON p.id=s.product ORDER BY (s.qty-s.buffer<=0) DESC, s.updated DESC LIMIT 100');
-    echo '<section class="cm-sheet"><h2>Остатки магазина</h2>';
-    if(!$rows)cm_empty('Найдите товар по артикулу. Укажите свободный остаток после вычета уже принятых заказов. Затем выберите, куда его передавать.');
-    foreach($rows as $s)echo '<div class="cm-row"><div><a href="?sku='.rawurlencode($s['sku']).'">'.h($s['sku']).'</a><small>'.h($s['name']).'</small></div><span>Каналов · '.$s['channels'].'</span><strong>'.($s['qty']<0?'Дефицит '.(-$s['qty']):'Доступно '.max(0,$s['qty']-$s['buffer'])).' шт.</strong></div>';
-    echo '</section>';return;
-}
+if(cm_wh_header('stock',$result))return;
+if(!$pid):
+    $f=cm_wh_filters('stock',$_GET);
+    [$sql,$args,$order]=cm_wh_sql('stock',$f);
+    $page=cm_wh_page($sql,$args,$order,$_GET);$channels=cm_wh_channels();
+    $links=[];
+    if($page['rows']){
+        $ids=array_column($page['rows'],'id');
+        foreach(q('SELECT * FROM cm_link WHERE product IN ('.implode(',',$ids).') ORDER BY id') as $link){
+            $key=$link['market'].'.'.$link['shop'];
+            $links[$link['product']][]=($channels[$key]??$key).($link['enabled']?'':' · выкл.');
+        }
+    }
+?>
+<section class="cm-sheet">
+<div class="cm-row"><h2>Остатки магазина · <?= $page['total'] ?></h2><div class="cm-actions">
+<?php if(admin_can('products')): ?><a href="/admin/products">Каталог</a><?php endif ?>
+<?php if(is_owner()): ?><a href="/admin/commerce/purchase">Закупки</a><a class="cm-button" href="<?= h(cm_wh_url('stock',$f+['wh_export'=>'list'])) ?>">Скачать CSV</a><?php endif ?>
+</div></div>
+<form method="get" class="cm-grid">
+<?= cm_field('q','Артикул, товар или бренд',$f['q'],'search',false).cm_select('status','Остаток',CM_WH_STOCK,$f['status']) ?>
+<?= cm_select('category','Категория',[0=>'Все категории']+array_column(q_all('SELECT id,name FROM categories ORDER BY name'),'name','id'),$f['category']) ?>
+<?= cm_select('brand_id','Бренд',[0=>'Все бренды']+array_column(q_all('SELECT id,name FROM brands ORDER BY name'),'name','id'),$f['brand_id']) ?>
+<?= cm_select('channel','Привязка',[''=>'Все каналы','none'=>'Нет активных','active'=>'Есть активные']+$channels,$f['channel']).cm_wh_size($page) ?>
+<div class="cm-actions"><?= cm_button('Найти') ?><a href="/admin/commerce/stock">Сбросить</a></div></form>
+<?php if(is_owner()){cm_wh_upload('stock');if($page['rows'])cm_wh_controls('stock',$f,$page,array_column(q_all('SELECT id,name FROM cm_supplier ORDER BY name'),'name','id'));} ?>
+<?php if($page['rows']): ?>
+<table class="wh-table"><thead><tr><?php if(is_owner()): ?><th class="wh-pick" aria-label="Выбор"></th><?php endif ?><th>Товар</th><th>Свободно</th><th>Запас</th><th>В продаже</th><th>Каналы</th><th>Обновлено</th></tr></thead>
+<tbody>
+<?php foreach($page['rows'] as $row): $url=rawurlencode($row['sku']); ?>
+<tr><?= is_owner()?cm_wh_check($row,'stock'):'' ?>
+<td data-title="Товар"><div><a href="?sku=<?= $url ?>"><b><?= h($row['sku']) ?></b></a> <?= h($row['brand']) ?><small><?= h($row['name']) ?><?= $row['published']?'':' · Черновик' ?></small>
+<?php if(is_owner()): ?><div class="cm-actions"><a href="/admin/commerce/cost?sku=<?= $url ?>">Цена</a><a href="/admin/commerce/suppliers?sku=<?= $url ?>">Поставщики</a></div><?php endif ?>
+</div></td>
+<td data-title="Свободно"><?= $row['qty']??'—' ?></td>
+<td data-title="Запас"><?= $row['buffer']??'—' ?></td>
+<td data-title="В продаже"><strong><?= !$row['revision']?'Без учёта':($row['qty']<0?'Дефицит '.(-$row['qty']):max(0,$row['qty']-$row['buffer'])) ?></strong></td>
+<td data-title="Каналы"><small><?= h(implode(', ',$links[$row['id']]??['Только сайт'])) ?></small></td>
+<td data-title="Обновлено"><small><?= $row['updated']?cm_time($row['updated']):'—' ?></small></td></tr>
+<?php endforeach ?>
+</tbody></table>
+<?php endif;cm_wh_pager('stock',$f,$page) ?>
+</section>
+<?php return;endif; ?>
+<div class="cm-actions"><a href="/admin/commerce/stock">Все остатки</a>
+<?php if(is_owner()): ?><a href="/admin/commerce/suppliers?sku=<?= rawurlencode($sku) ?>">Предложения поставщиков</a><a href="/admin/commerce/purchase?q=<?= rawurlencode($sku) ?>">Закупки товара</a><?php endif ?></div>
+<?php
 $s=q_one('SELECT * FROM cm_stock WHERE product=?',[$pid]);
 ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Остаток на складе</h2><strong><?= $s?'Для продажи '.max(0,$s['qty']-$s['buffer']).' шт.':'Учёт не начат' ?></strong></div>
 <p>Укажите свободное количество без уже принятых заказов. Страховой запас останется на складе. Новые заказы спишутся один раз.</p>
-<?= cm_form('stock',['id'=>$pid,'rev'=>$s['revision']??0]).cm_field('qty','Свободно, шт.',$s['qty']??'','number',true,'min="0"').cm_field('buffer','Страховой запас, шт.',$s['buffer']??0,'number',true,'min="0"') ?>
+<?= cm_form('stock',['id'=>$pid,'rev'=>$s['revision']??0]+(is_owner()?['seen_price'=>$s['price']??'']:[])).cm_field('qty','Свободно, шт.',$s['qty']??'','number',true,'min="0"').cm_field('buffer','Страховой запас, шт.',$s['buffer']??0,'number',true,'min="0"') ?>
 <?php if(is_owner())echo cm_field('price','Цена заказа, ₽',$s&&$s['price']?cm_decimal($s['price']):'','money',false,'placeholder="Из каталога"'); ?>
 <?= cm_end('Сохранить остаток') ?>
 <?php if(is_owner())cm_empty('Пустая цена берётся из каталога. Цены действующих объявлений при этом не меняются.'); ?>
@@ -24,8 +64,17 @@ if(!$links)cm_empty('Сейчас остаток учитывается толь
 foreach($links as $l){
     $enabled=$l['enabled'];$name=shop_list($l['market']==='avito'?'avito':'mp')[$l['shop']]??'';
     echo '<div class="cm-row"><strong>'.CM_MARKETS[$l['market']].' · '.h($name).'</strong><span>'.h($l['remote'].' / '.$l['warehouse']).'</span><b>'.($enabled?'Включено':'Отключено').'</b>';
-    if(is_owner())echo cm_form('toggle',['id'=>$l['id'],'enabled'=>(int)!$enabled],'').cm_end($enabled?'Отключить':'Включить',false);
+    if(is_owner())echo cm_form('wh_toggle',['id'=>$l['id'],'product'=>$pid,'binding_rev'=>$l['binding_rev']],'').cm_end($enabled?'Отключить':'Включить',false);
     echo '</div>';
+    if(is_owner()&&!$enabled){
+        echo '<details><summary>Исправить привязку · '.h(CM_MARKETS[$l['market']].' · '.$name).'</summary>';
+        cm_empty('Сначала проверьте открытые заказы и очередь. После замены включите передачу вручную.');
+        echo cm_form('wh_replace',['id'=>$l['id'],'product'=>$pid,'binding_rev'=>$l['binding_rev']])
+            .cm_field('remote','ID товара на площадке',$l['remote'])
+            .cm_field('warehouse','ID склада или кампании',$l['warehouse'],'text',$l['market']!=='avito')
+            .cm_check('checked','Проверил товар и склад',false,true).cm_end('Заменить привязку',false);
+        echo '</details>';
+    }
 }
 if(is_owner()): ?>
 <details <?= $links?'':'open' ?>><summary>Привязать товар к магазину</summary>

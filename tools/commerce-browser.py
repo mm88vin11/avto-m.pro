@@ -8,7 +8,7 @@ scr.mkdir(parents=True,exist_ok=True)
 email='buyer'+secrets.token_hex(3)+'@example.invalid'
 with sync_playwright() as pw:
  b=pw.chromium.launch(headless=True,args=['--no-sandbox'])
- p=b.new_page(viewport={'width':1440,'height':1000})
+ p=b.new_page(locale='ru-RU',viewport={'width':1440,'height':1000})
  p.set_default_timeout(18000)
  p.route('**/*',lambda r:r.continue_() if r.request.url.startswith((url,'data:','blob:')) else r.abort())
  errors=[]
@@ -34,7 +34,7 @@ with sync_playwright() as pw:
   inp('email',email);inp('password',pwd);send('login')
   print('login',p.url,flush=True)
   p.evaluate("localStorage.setItem('avtom-cart',JSON.stringify([{id:2,qty:3}]))")
-  goto('/checkout?buy=1');inp('coupon','NOT-A-VALID-COUPON')
+  goto('/checkout?buy=1');inp('phone','+79990000001');inp('coupon','NOT-A-VALID-COUPON')
   try:send('quote')
   except AssertionError:pass
   assert p.locator('.cm-warning[role=alert]').count()==1 and p.url.endswith('?buy=1')
@@ -48,13 +48,16 @@ with sync_playwright() as pw:
   p.set_viewport_size({'width':1440,'height':990});p.locator('[name=agreement]').check(force=True);send('buy')
   assert json.loads(p.evaluate("localStorage.getItem('avtom-cart')"))==[{'id':2,'qty':3}]
   p.evaluate("localStorage.setItem('avtom-cart',JSON.stringify([{id:1,qty:1}]))")
-  goto('/checkout');send('quote');shoot('quote');p.locator('[name=agreement]').check(force=True);send('buy');shoot('orders')
+  goto('/checkout');inp('phone','+79990000001');send('quote');shoot('quote');p.locator('[name=agreement]').check(force=True);send('buy');shoot('orders')
   assert 'Заказ №' in p.locator('.cm').inner_text()
   assert p.evaluate("localStorage.getItem('avtom-cart')")=='[]'
   goto('/account/garage');inp('model','Ford Focus II');inp('year',2010);inp('engine','1.6');send('car')
   p.set_viewport_size({'width':375,'height':850})
   for tab in ['garage','profile','returns','orders','balance']:
    goto('/account/'+tab);shoot('buyer-'+tab)
+   assert p.locator('main>#cookie').count()==1 and p.locator('.dock>#cookie').count()==0
+   if tab=='garage':
+    assert p.locator('.cm-public').evaluate("(v)=>v.getBoundingClientRect().top>=document.getElementById('cookie').getBoundingClientRect().bottom")
   p.set_viewport_size({'width':1440,'height':990})
   goto('/admin/login')
   inp('login','test-ops');inp('password',pwd)
@@ -85,12 +88,69 @@ with sync_playwright() as pw:
   with p.expect_navigation(wait_until='domcontentloaded'):
    f.locator('button[type=submit]').last.click(force=True)
   assert 'Рекомендуемая цена' in p.locator('.cm').inner_text()
+  assert p.locator('[data-sum=profit]').inner_text().replace('\\xa0',' ')=='333,22 ₽',p.locator('[data-sum=profit]').inner_text()
   shoot('admin-cost')
+  p.locator('[data-sum=recommended]').scroll_into_view_if_needed()
+  inp('price','1000')
+  assert p.locator('[data-sum=profit]').inner_text().startswith('-290')
+  inp('price','1799')
+  goto('/admin/commerce/cost?q=LAP-10488')
+  assert p.locator('[data-price-row]').count()==1,p.locator('.cm').inner_text()[:300]
+  p.locator('[data-price-all]').check()
+  send('fin_preview')
+  assert 'Изменения на сайте · 1' in p.locator('.cm').inner_text(),p.locator('.cm').inner_text()[:600]
+  p.locator('[name=confirm]').check()
+  send('fin_apply')
+  assert db.execute('select price from cm_stock where product=1').fetchone()[0]==178400
+  goto('/admin/commerce/cost?sku=LAP-10488');send('fin_undo')
+  assert db.execute('select price from cm_stock where product=1').fetchone()[0]==179900
+  goto('/admin/commerce/orders?id=1')
+  f=p.locator('[name=task][value=cash]').locator('..')
+  f.evaluate("f=>f.closest('details').open=true")
+  f.locator('[name=amount]').fill('1799')
+  p.once('dialog',lambda d:d.accept())
+  send('cash');send('state')
+  goto('/admin/commerce/finance?sale=1')
+  for k,v in dict(purchase='950',commission='0',tax='107.94',ads='0',other='10',acquiring='37',shipping='30',reference='Отчёт по смене').items(): inp(k,v)
+  p.locator('[name=checked]').check();send('fin_settle')
+  assert 'По документам' in p.locator('.cm').inner_text()
+  shoot('settle')
+  goto('/admin/commerce/finance')
+  p.locator('[data-expand]').click()
+  inp('note','Аренда места хранения');inp('amount','125');send('fin_expense')
+  assert '539,06' in p.locator('.cm').inner_text(),p.locator('.cm').inner_text()[-700:]
+  p.evaluate('window.scrollTo(0,0)');shoot('dashboard')
+  with p.expect_download() as down:p.get_by_text('Скачать CSV',exact=True).click()
+  assert '664.06' in down.value.path().read_text(encoding='utf-8-sig')
+  p.locator('#statement summary').click()
+  with p.expect_download() as down:p.get_by_text('Скачать шаблон сверки',exact=True).click()
+  template=down.value.path().read_text(encoding='utf-8-sig')
+  assert template.rstrip().endswith(';')
+  sheet=here/'statement.csv'
+  sheet.write_text(template.rstrip()+'Смена 11\n',encoding='utf-8-sig')
+  p.locator('input[name=sheet]').set_input_files(str(sheet))
+  send('fin_import')
+  assert 'Сверка по таблице · 1' in p.locator('.cm').inner_text()
+  shoot('verify-batch')
+  p.locator('[name=confirm]').first.check();send('fin_commit')
+  assert db.execute('select reference from cm_settlement where sale=1').fetchone()[0]=='Смена 11'
+  goto('/admin/commerce/finance')
+  p.locator('.a-help summary').first.click()
+  p.locator('.a-help [data-stour]').first.click()
+  assert p.locator('.a-tour-card').first.is_visible()
+  p.keyboard.press('Escape')
+  print('PASS pricing, preview, commit, undo, paid pickup, actual costs, operating expenses and CSV',flush=True)
   goto('/admin/commerce/cards?sku=LAP-10488')
   send('creative')
   assert p.locator('.cm-slide').count()==6
   with p.expect_download() as down: p.get_by_text('Скачать слайды ZIP').click(force=True)
-  down.value.save_as(str(here/'slides.zip'))
+  down.value.save_as(str(scr/'slides.zip'))
+  inp('description','Проверенный текст для маркетплейса')
+  send('card_edit')
+  assert p.locator('textarea[name=description]').input_value()=='Проверенный текст для маркетплейса'
+  assert db.execute('select count(*) from cm_draft').fetchone()[0]==2
+  r=p.request.get(url+p.get_by_text('Открыть готовый слайд 1',exact=True).get_attribute('href').replace('?','/admin/commerce/cards?',1))
+  assert r.headers['content-type'].startswith('image/jpeg') and len(r.body())>5000
   goto('/admin/commerce/stock?sku=LAP-10488')
   p.evaluate("document.documentElement.setAttribute('data-theme','dark')")
   shoot('stock-dark')
@@ -98,18 +158,18 @@ with sync_playwright() as pw:
    goto(route)
    assert 'Ошибка сервера' not in p.locator('body').inner_text()
    print('existing',route,flush=True)
-  for tab in ['orders','orders?id=1','stock?sku=LAP-10488','suppliers','returns','messages','crm','cost?sku=LAP-10488','cards?sku=LAP-10488','jobs']:
+  for tab in ['finance','cost','stock','purchase','connections','orders','orders?id=1','stock?sku=LAP-10488','suppliers','returns','messages','crm','cost?sku=LAP-10488','cards?sku=LAP-10488','jobs']:
    goto('/admin/commerce/'+tab)
    assert p.locator('.cm').count(),(tab,p.locator('body').inner_text()[:100])
    assert not p.locator('.cm [role=alert]').count(),p.locator('.cm [role=alert]').all_inner_texts()
-   if tab!='cost?sku=LAP-10488':shoot('admin-'+tab.split('?')[0]+('1' if 'id=' in tab else ''))
+   if tab!='cost?sku=LAP-10488':shoot('admin-'+tab.split('?')[0]+('1' if 'id=' in tab else ('-one' if 'sku=' in tab else '')))
    print(tab,p.locator('h1').first.inner_text(),flush=True)
   p.set_viewport_size({'width':375,'height':820})
-  for tab in ['stock?sku=LAP-10488','orders','cost?sku=LAP-10488','crm']:
+  for tab in ['finance','stock?sku=LAP-10488','orders','cost?sku=LAP-10488','crm']:
    goto('/admin/commerce/'+tab);shoot('mobile-'+tab.split('?')[0])
   for theme in ['light','dark']:
    p.context.add_cookies([{'url':url,'name':'avtom_theme','value':theme}])
-   for route in ['/admin/commerce/stock?sku=LAP-10488','/admin/commerce/orders','/account/login','/admin/commerce/cost?sku=LAP-10488','/admin/commerce/cards?sku=LAP-10488','/admin/commerce/suppliers','/admin/commerce/jobs','/admin/commerce/messages','/admin/commerce/crm']:
+   for route in ['/admin/commerce/finance','/admin/commerce/finance?sale=1','/admin/commerce/stock','/admin/commerce/purchase','/admin/commerce/cost','/admin/commerce/returns','/admin/commerce/connections','/admin/commerce/stock?sku=LAP-10488','/admin/commerce/orders','/account/login','/admin/commerce/cost?sku=LAP-10488','/admin/commerce/cards?sku=LAP-10488','/admin/commerce/suppliers','/admin/commerce/jobs','/admin/commerce/messages','/admin/commerce/crm']:
     goto(route)
     p.wait_for_load_state('load')
     assert p.locator('html').get_attribute('data-theme')==theme
@@ -118,12 +178,14 @@ with sync_playwright() as pw:
      p.wait_for_timeout(75)
      result=p.evaluate('''[document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll('.cm form,.cm section,.cm table,.cm nav,.cm label')).filter(v=>v.clientWidth&&v.scrollWidth>v.clientWidth+3).map(i=>i.tagName+i.className+':'+i.scrollWidth+'>'+i.clientWidth)]''')
      assert result==[0],(route,theme,w,result[:12])
+     if route=='/admin/commerce/finance':shoot('report-'+theme+'-'+str(w))
+     if route=='/admin/commerce/cost' and theme=='light' and w in [320,768]:shoot('prices-'+str(w))
      if w==1440 and theme=='dark' and 'stock' in route:shoot('stock-dark')
      if w==1440 and theme=='light' and 'orders' in route: shoot('admin-orders')
      if w==390 and theme=='dark' and 'orders' in route: shoot('mobile-dark')
      if w==390 and theme=='dark' and 'login' in route: shoot('login-dark')
   assert not errors,errors
-  print('PASS browser checkout, pickup, 72 layout checks and existing routes',flush=True)
+  print('PASS browser checkout, pickup, 128 layout checks and existing routes',flush=True)
  except Exception:
   print(p.url.split('?')[0],p.locator('body').inner_text()[:490])
   shoot('error')

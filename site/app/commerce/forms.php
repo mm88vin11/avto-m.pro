@@ -38,19 +38,57 @@ function cm_empty(string $text):void {echo '<p class="cm-quiet">'.h($text).'</p>
 function cm_customer_order(array $o):void {
     $id=$o['id'];
     echo '<article class="cm-sheet"><div class="cm-row"><h2>Заказ №'.$id.'</h2><span>'.cm_time($o['created']).'</span><b>'.CM_STATE[$o['state']].'</b></div>';
-    foreach(q_all('SELECT * FROM cm_line WHERE sale=?',[$id]) as $l){
+    if($o['recipient'])echo '<p>'.h($o['recipient'].' · '.$o['phone']).'</p>';
+    echo '<p>'.h(cm_destination($o)).'</p>';
+    foreach(q_all("SELECT l.*,qty-COALESCE((SELECT SUM(qty) FROM cm_return r WHERE r.line=l.id AND r.state<>'rejected'),0) available FROM cm_line l WHERE sale=?",[$id]) as $l){
         echo '<div class="cm-row"><div>'.h($l['title']).'<small>'.h($l['sku']).'</small></div><span>'.$l['qty'].' шт.</span><b>'.cm_rub($l['qty']*$l['price']).'</b></div>';
-        if($o['state']==='done'){
-            echo '<details><summary>Оформить возврат</summary>'.cm_form('return',['line'=>$l['id']]).cm_field('qty','Количество',1,'number',true,'min="1" max="'.$l['qty'].'"').cm_field('reason','Причина','','textarea').cm_end('Отправить заявку').'</details>';
+        if($o['state']==='done'&&$o['payment']==='paid'&&$l['available']>0){
+            echo '<details><summary>Оформить возврат</summary>'.cm_form('return',['line'=>$l['id']]).cm_field('qty','Количество',1,'number',true,'min="1" max="'.$l['available'].'"').cm_field('reason','Причина','','textarea').cm_end('Отправить заявку').'</details>';
         }
     }
-    echo '<div class="cm-row"><strong>Итого '.cm_rub($o['total']).'</strong><span>'.CM_PAY[$o['payment']].'</span><span>'.h(cm_delivery()[$o['delivery']]['label']??$o['delivery']).'</span></div>';
+    echo '<div class="cm-row"><strong>Итого '.cm_rub($o['total']).'</strong><span>'.CM_PAY[$o['payment']].'</span><span>'.h(cm_method_name($o['method'])).'</span></div>';
+    if($o['discount']||$o['bonus']||$o['freight'])cm_empty('Скидка '.cm_rub($o['discount']).' · Бонусы '.cm_rub($o['bonus']).' · Доставка '.cm_rub($o['freight']));
+    cm_refund_list($id);
+    cm_timeline($id);
     if($o['tracking'])echo '<p>Заявка на доставку №'.h($o['tracking']).'</p>';
     if($o['payment']==='pending'&&$o['method']!=='offline'){
-        echo cm_form('pay',['id'=>$id],'cm-row').cm_end('Оплатить '.cm_rub($o['total']));
-        if($pid=q_val("SELECT id FROM cm_payment WHERE sale=? AND state='pending'",[$id]))echo cm_form('check',['id'=>$pid],'cm-row').cm_end('Проверить оплату',false);
+        $invoice=q_one("SELECT id,state,url FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$id]);
+        if(!$invoice||$invoice['url'])echo cm_form('pay',['id'=>$id],'cm-row').cm_end('Оплатить '.cm_rub($o['total']));
+        else cm_empty('Магазин сверяет счёт с платёжной системой. Дождитесь подтверждения, прежде чем оплачивать заказ.');
+        if($invoice&&$invoice['state']==='pending')echo cm_form('check',['id'=>$invoice['id']],'cm-row').cm_end('Проверить оплату',false);
     }
     if($o['state']==='new'&&$o['payment']==='pending'&&!q_val("SELECT id FROM cm_payment WHERE sale=? AND state IN ('pending','opening')",[$id]))
         echo cm_form('cancel',['id'=>$id],'cm-row').cm_end('Отменить заказ',false,'data-confirm="Отменить заказ и освободить резерв?"');
     echo '</article>';
+}
+function cm_destination(array $o):string {
+    $label=cm_delivery_name($o);
+    if($o['address']==='')return $label;
+    return str_starts_with($o['address'],$label.' · ПВЗ ')?$o['address']:$label.' · '.$o['address'];
+}
+function cm_timeline(int $sale):void {
+    $events=q_all('SELECT * FROM cm_history WHERE sale=? ORDER BY id DESC',[$sale]);
+    if(!$events)return;
+    echo '<details><summary>История заказа · '.count($events).'</summary>';
+    foreach($events as $event){
+        echo '<div class="cm-row"><small>'.cm_time($event['created']).'</small><b>'.CM_STATE[$event['state']].'</b><span>'.CM_PAY[$event['payment']].' · '.cm_rub($event['total']).'</span>';
+        if($event['tracking'])echo '<span>Заявка №'.h($event['tracking']).'</span>';
+        echo '</div>';
+    }
+    echo '</details>';
+}
+function cm_comments(int $id,bool $profile=false):void {
+    $where=$profile?'customer':'sale';
+    $rows=q_all("SELECT * FROM cm_comment WHERE $where=? ORDER BY id DESC LIMIT 30",[$id]);
+    echo cm_form($profile?'fulfill_customer':'fulfill_note',compact('id'),'cm-stack').cm_field('body','Заметка для сотрудников','','textarea',true,'maxlength="1200"').cm_end('Добавить заметку',false);
+    foreach($rows as $r){
+        echo '<div class="cm-row"><div><small>'.h($r['actor']).' · '.cm_time($r['created']).'</small><p>'.nl2br(h($r['body'])).'</p></div>';
+        if($profile&&$r['sale'])echo '<a href="/admin/commerce/orders?id='.$r['sale'].'">Заказ №'.$r['sale'].'</a>';
+        echo '</div>';
+    }
+}
+function cm_refund_list(int $sale):void {
+    foreach(q_all('SELECT * FROM cm_refund WHERE sale=? ORDER BY id DESC',[$sale]) as $f){
+        echo '<div class="cm-row"><b>Возврат '.cm_rub($f['amount']).'</b><span>'.($f['claim']?'Заявка №'.$f['claim']:'Отмена заказа').'</span><small>Документ '.h($f['ref']).' · '.cm_time($f['created']).'</small></div>';
+    }
 }

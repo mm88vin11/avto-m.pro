@@ -50,6 +50,35 @@ function cm_external_lines(string $m,int $s,array $event):array {
     cm_require($lines,'Площадка не вернула позиции.');
     return $lines;
 }
+// Market returns a total per offer. Allocate remainder kopecks to individual units.
+function cm_market_amount(string $remote,int $warehouse,int $count,int $sum):array {
+    $base=intdiv($sum,$count);$remainder=$sum%$count;
+    $rows=[compact('remote','warehouse')+['qty'=>$count-$remainder,'price'=>$base]];
+    if($remainder)$rows[]=compact('remote','warehouse')+['qty'=>$remainder,'price'=>$base+1];
+    return $rows;
+}
+function cm_replay_order(array $data):bool {
+    $market=$data['market'];$shop=$data['shop'];$event=$data['event'];
+    return cm_tx(function()use($market,$shop,$event){
+        $cfg=cm_cfg('channels',[])["$market.$shop"]??[];
+        $since=(int)($cfg['since']??0);
+        $match=$market==='ym'?($cfg['campaign']??null):($cfg['warehouse']??null);
+        $existing=q_val('SELECT id FROM cm_order WHERE market=? AND shop=? AND remote=?',[$market,$shop,$event['id']]);
+        $reason='';
+        if(empty($cfg['order']))$reason='Импорт заказов выключен';
+        elseif(!$since||$since>time())$reason='Нет действующей даты сверки';
+        elseif(!$existing&&($event['created']??0)<$since)$reason='Заказ создан до сверки склада';
+        elseif(!$existing&&$match!==null){
+            foreach($event['items'] as $item)if(isset($item['warehouse'])&&(string)$item['warehouse']!==(string)$match)$reason='Магазин перешёл на другой склад';
+        }
+        if($reason!==''){
+            cm_log('Пропущен повтор заказа',"$market · $shop · ".$event['id'].' · '.$reason);
+            return false;
+        }
+        cm_external_order($market,$shop,$event);
+        return true;
+    });
+}
 function cm_page_orders(string $m,int $s,array $c,string $cursor,int $since,int $to):array {
     $events=[];$next='';
     if($m==='wb'){
@@ -100,7 +129,7 @@ function cm_page_orders(string $m,int $s,array $c,string $cursor,int $since,int 
                 $payment=$p['prices']['payment']??[];
                 cm_require(($payment['currencyId']??'RUR')==='RUR'||($payment['currencyId']??'')==='RUB','Проверьте валюту заказа Маркета.');
                 $sum=cm_cents($payment['value']??'')+cm_cents($p['prices']['cashback']['value']??0);
-                $items[]=['remote'=>$p['offerId'],'qty'=>$p['count'],'price'=>(int)round($sum/$p['count']),'warehouse'=>$campaign];
+                array_push($items,...cm_market_amount($p['offerId'],$campaign,cm_int($p['count'],1,1000000),$sum));
             }
             $state=match($o['status']){'CANCELLED'=>'cancelled','DELIVERED'=>'done','DELIVERY','PICKUP'=>'shipped',default=>'new'};
             $events[]=['id'=>(string)$o['orderId'],'created'=>strtotime($o['creationDate']),'version'=>strtotime($o['updateDate']),'state'=>$state,'items'=>$items];

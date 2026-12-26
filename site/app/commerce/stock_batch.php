@@ -1,24 +1,50 @@
 <?php
-if(!defined('AVTOM')||PHP_SAPI!=='cli')exit;
+if(!defined('AVTOM'))exit;
 
-// The file can only change listed stock rows. Product prices, channel links and permissions stay intact.
-function cm_stock_batch($stream,?string $approval=null):array {
+const CM_WH_HEADERS=['stock'=>['sku','revision','qty','buffer'],'suppliers'=>['sku','brand','title','cost','qty','days']];
+
+// Exported text that could start a spreadsheet formula is prefixed with a single quote.
+function cm_wh_escape(string $s):string {
+    return preg_match("/^(?:'|[\\s=+@＝＋＠－-])/u",$s)?"'".$s:$s;
+}
+function cm_wh_decode(string $s):string {
+    return str_starts_with($s,"'")&&cm_wh_escape(substr($s,1))===$s?substr($s,1):$s;
+}
+
+function cm_wh_csv($stream,string $tab):Generator {
     $headers=fgetcsv($stream,4096,';','"','');
     cm_require(is_array($headers),'Нет заголовка файла.');
-    $headers[0]=preg_replace('/^\xEF\xBB\xBF/','',$headers[0]);
-    cm_require($headers===['sku','revision','qty','buffer'],'Нужен заголовок sku;revision;qty;buffer');
-    $line=1;$records=[];
-    while(($r=fgetcsv($stream,4096,';','"',''))!==false){
+    $headers[0]=preg_replace('/^\xEF\xBB\xBF/','',(string)$headers[0]);
+    cm_require($headers===CM_WH_HEADERS[$tab],'Нужен заголовок '.implode(';',CM_WH_HEADERS[$tab]));
+    $line=1;$seen=[];$count=0;
+    while(($r=fgetcsv($stream,8192,';','"',''))!==false){
         $line++;
         if($r===[null])continue;
-        cm_require(count($r)===4&&$line<=10001,"Строка $line. Проверьте число полей и лимит 10 000 строк.");
         try{
-            $sku=cm_text($r[0],100);
-            cm_require(!isset($records[$sku]),'Повтор артикула.');
-            $records[$sku]=['sku'=>$sku,'rev'=>cm_int($r[1],0,2147483647),'qty'=>cm_int($r[2]),'buffer'=>cm_int($r[3])];
+            cm_require(count($r)===count($headers)&&count($seen)<10000,'Проверьте число полей и лимит 10 000 строк.');
+            cm_require(mb_check_encoding($r,'UTF-8')&&!str_contains(implode('',$r),"\0"),'Нужен текст UTF-8.');
+            $sku=cm_text(cm_wh_decode($r[0]),100);$key=strtoupper($sku);
+            if($tab==='stock'){
+                $rev=cm_int($r[1],0,2147483647);
+                if(!$rev&&$r[2]===''&&$r[3]==='0')$data=null;
+                else $data=compact('sku','rev')+['qty'=>cm_int($r[2]),'buffer'=>cm_int($r[3])];
+            }else{
+                $sku=cm_code($sku);$brand=cm_code(cm_wh_decode($r[1]));$key=$sku."\0".$brand;
+                $cost=cm_cents($r[3]);
+                cm_require($cost>0,'Закупочная цена должна быть положительной.');
+                $data=compact('sku','brand','cost')+['title'=>cm_text(cm_wh_decode($r[2]),300),'qty'=>cm_int($r[4]),'days'=>cm_int($r[5],0,365)];
+            }
+            cm_require(!isset($seen[$key]),'Повтор позиции.');
+            $seen[$key]=true;
+            if($data!==null){$count++;yield $data;}
         }catch(DomainException $e){throw new DomainException("Строка $line. ".$e->getMessage());}
     }
-    cm_require($records,'Файл пуст.');
+    cm_require(feof($stream)&&$count,'Нет строк для загрузки или чтение прервано.');
+}
+
+// CLI contract. Web requests also require an owner session, CSRF and one-time preview.
+function cm_stock_batch($stream,?string $approval=null):array {
+    $records=iterator_to_array(cm_wh_csv($stream,'stock'));
     return cm_tx(function()use($records,$approval){
         $updates=[];$channels=0;$sellable=0;
         foreach($records as $r){

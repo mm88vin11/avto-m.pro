@@ -3,6 +3,7 @@ if (!defined('AVTOM')) exit;
 
 if(!$pid){echo '<section class="cm-sheet"><h2>Создать карточку</h2><p>Откройте товар по артикулу или начните с предложения поставщика. Для новой запчасти можно собрать описание и инфографику перед отправкой.</p><div class="cm-actions"><a href="/admin/commerce/suppliers">По данным поставщика</a><a href="/admin/products/new">Заполнить вручную</a></div></section>';return;}
 $draft=q_one('SELECT * FROM cm_draft WHERE product=? ORDER BY id DESC LIMIT 1',[$pid]);
+if(isset($_GET['draft']))$draft=q_one('SELECT * FROM cm_draft WHERE product=? AND id=?',[$pid,(int)$_GET['draft']]);
 $site=cm_site_offer($pid);
 ?>
 <section class="cm-sheet">
@@ -12,21 +13,35 @@ $site=cm_site_offer($pid);
 <?php if(cm_cfg('ai'))echo cm_check('ai','Подготовить текст с ИИ');else cm_empty('Сейчас используются данные карточки. ИИ не подключён.'); ?>
 <?= cm_end('Собрать макеты') ?>
 <?php if($draft): $b=json_decode($draft['body'],true); ?>
-<div class="cm-row"><strong><?= h($draft['source']) ?> · <?= cm_time($draft['created']) ?></strong><button class="cm-button" data-copy>Скопировать описание</button></div>
-<?= cm_field('description','Черновик описания',$b['description'],'textarea',false) ?>
+<div class="cm-row"><strong>Версия №<?= $draft['id'] ?> · <?= h($draft['source']) ?> · <?= cm_time($draft['created']) ?></strong><button type="button" class="cm-button" data-copy>Скопировать описание</button></div>
+<details><summary>История версий</summary>
+<?php foreach(q_all('SELECT id,created,source FROM cm_draft WHERE product=? ORDER BY id DESC LIMIT 25',[$pid]) as $v)
+echo '<div class="cm-row"><a href="?sku='.rawurlencode($sku).'&amp;draft='.$v['id'].'">№'.$v['id'].' · '.h($v['source']).'</a><small>'.cm_time($v['created']).'</small></div>'; ?>
+</details>
+<?= cm_form('card_edit',['id'=>$pid,'draft'=>$draft['id']],'cm-stack').cm_field('description','Описание для площадок',$b['description'],'textarea',true,'maxlength="8000"') ?>
 <div class="cm-tiles">
-<?php foreach($b['slides'] as $i=>$slide): $url=$b['pictures']?$b['pictures'][$i%count($b['pictures'])]:null; ?>
-<article class="cm-slide"><strong><?= h($slide['title']) ?></strong>
-<?php if($url): ?><img loading="lazy" src="<?= h($url) ?>" alt="<?= h($p['name']) ?>"><?php endif ?>
-<p><?= h($slide['value']) ?></p></article>
+<?php $photos=array_slice($b['pictures'],0,7);
+foreach($b['slides'] as $i=>$slide): $pic=$photos?(($slide['photo']??$i)%count($photos)):0;$url=$photos[$pic]??null; ?>
+<div class="cm-stack">
+<article class="cm-slide">
+<?php if($url): ?><img loading="lazy" src="<?= h($url) ?>" alt="<?= h($p['name']) ?>"><?php else: ?><span>Нет фото</span><?php endif ?>
+<div><small><?= h($slide['title']) ?></small><b><?= h($slide['value']) ?></b></div></article>
+<?php if($url): ?><a href="?sku=<?= rawurlencode($sku) ?>&amp;draft=<?= $draft['id'] ?>&amp;render=<?= $i ?>" target="_blank" rel="noopener">Открыть готовый слайд <?= $i+1 ?></a><?php endif ?>
+<details><summary>Изменить слайд <?= $i+1 ?></summary>
+<?= cm_field("heading[$i]",'Заголовок',$slide['title'],'text',false,'maxlength="36"').cm_field("point[$i]",'Текст',$slide['value'],'textarea',false,'maxlength="110"') ?>
+<?php if($photos)echo cm_select("pic[$i]",'Фото из галереи',array_map(fn($n)=>'Фото '.($n+1),array_keys($photos)),$pic); ?>
+<?= cm_field("pos[$i]",'Позиция',$i+1,'number',false,'min="1" max="7"').cm_check("drop[$i]",'Убрать слайд') ?></details></div>
 <?php endforeach ?></div>
-<div class="cm-row"><a class="cm-button" href="?sku=<?= rawurlencode($sku) ?>&amp;slides=<?= $draft['id'] ?>">Скачать слайды ZIP</a><a href="/admin/products/<?= $pid ?>">Внести проверенный текст в карточку</a></div>
+<div class="cm-row"><small>Правки сохраняются отдельной версией. Описание витрины остаётся прежним.</small><?= cm_button('Сохранить новую версию') ?></div></form>
+<div class="cm-actions"><?php if($photos&&$b['slides']): ?><a class="cm-button" href="?sku=<?= rawurlencode($sku) ?>&amp;slides=<?= $draft['id'] ?>">Скачать слайды ZIP</a><?php endif ?><a href="/admin/products/<?= $pid ?>">Карточка сайта</a></div>
 <?php endif ?></section>
 <section class="cm-sheet"><h2>Размещение</h2>
 <p>На Авито сохранён выбор отдельных объявлений и полей. Для остальных площадок сначала проверьте состав данных.</p>
 <div class="cm-actions"><a href="/admin/avito?q=<?= rawurlencode($sku) ?>">Открыть Авито</a><a href="/admin/commerce/cost?sku=<?= rawurlencode($sku) ?>">Рассчитать цену</a></div>
 <?= cm_form('preview',['id'=>$pid],'cm-stack') ?><div class="cm-grid">
 <?= cm_select('market','Площадка',['wb'=>'Wildberries','ozon'=>'Ozon','ym'=>'Яндекс Маркет'],$_POST['market']??'').cm_select('shop','Магазин',shop_list('mp'),$_POST['shop']??0).cm_field('price','Цена, ₽',$_POST['price']??($site['current']??''),'money') ?></div>
+<?php if($draft)echo cm_select('draft','Описание для отправки',[0=>'Из карточки сайта',$draft['id']=>'Из сохранённой версии №'.$draft['id']],$_POST['draft']??0); ?>
+<p class="cm-quiet">На площадку отправятся фотографии галереи. Сохранённые макеты можно скачать и добавить в галерею перед размещением.</p>
 <h3>Упаковка для отгрузки</h3><div class="cm-grid">
 <?php foreach(['length'=>'Длина, мм','width'=>'Ширина, мм','height'=>'Высота, мм','weight'=>'Вес, г','barcode'=>'Штрихкод'] as $field=>$label)echo cm_field($field,$label,$_POST[$field]??'',$field==='barcode'?'text':'number',false); ?>
 <?= cm_select('vat','НДС для Ozon',[''=>'Из настроек категории','0'=>'Без НДС','0.05'=>'5%','0.07'=>'7%','0.1'=>'10%','0.2'=>'20%','0.22'=>'22%'],$_POST['vat']??'') ?>

@@ -1,6 +1,8 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+if(cm_wh_header('suppliers',$result))return;
+$f=cm_wh_filters('suppliers',$_GET);
 $all=q_all('SELECT * FROM cm_supplier ORDER BY name');
 $suppliers=array_column($all,'name','id');
 $edit=array_column($all,null,'id')[$id]??[];
@@ -11,7 +13,7 @@ if($edit){$tiers=[];foreach(json_decode($edit['tiers'],true) as $k=>$v)$tiers[]=
 ?>
 <section class="cm-sheet"><div class="cm-row"><h2>Поставщики и наценки</h2><?php if($edit): ?><a href="/admin/commerce/suppliers">Добавить поставщика</a><?php endif ?></div>
 <?php foreach($all as $r): ?>
-<div class="cm-row"><a href="?id=<?= $r['id'] ?>"><?= h($r['name']) ?></a><span><?= h($connectors[$r['connector']]??'Проверьте подключение') ?></span><span>Запас по сроку · <?= $r['delay'] ?> дн.</span><b><?= $r['visible']?'На витрине':'Скрыт' ?></b></div>
+<div class="cm-row"><a href="?supplier=<?= $r['id'] ?>"><?= h($r['name']) ?></a><a href="?id=<?= $r['id'] ?>">Условия</a><span><?= h($connectors[$r['connector']]??'Проверьте подключение') ?></span><span>Запас по сроку · <?= $r['delay'] ?> дн.</span><b><?= $r['visible']?'На витрине':'Скрыт' ?></b></div>
 <?php endforeach ?>
 <details <?= !$all||$edit?'open':'' ?>><summary><?= $edit?'Изменить условия':'Новый поставщик' ?></summary>
 <p>Укажите нижнюю границу цены и наценку в процентах. Например, 100=80 означает наценку 80% с 100 ₽ до следующей границы.</p>
@@ -19,18 +21,39 @@ if($edit){$tiers=[];foreach(json_decode($edit['tiers'],true) as $k=>$v)$tiers[]=
 </details></section>
 <?php if(!$suppliers)return; ?>
 <section class="cm-sheet"><h2>Найти у поставщика</h2>
-<?= cm_form('refresh').cm_select('supplier','Поставщик',$suppliers).cm_field('sku','Артикул',$sku).cm_field('brand','Бренд').cm_end('Запросить по API') ?>
+<?php cm_wh_upload('suppliers',$suppliers,$f['supplier']); ?>
+<details><summary>Запросить по API</summary>
+<?= cm_form('refresh').cm_select('supplier','Поставщик',$suppliers,$f['supplier']).cm_field('sku','Артикул',$sku).cm_field('brand','Бренд',$f['brand']).cm_end('Запросить по API') ?></details>
 <details><summary>Внести предложение вручную</summary>
-<?= cm_form('offer').cm_select('supplier','Поставщик',$suppliers).cm_field('sku','Артикул',$sku).cm_field('brand','Бренд').cm_field('title','Название').cm_field('cost','Закупка, ₽','','money').cm_field('qty','Остаток, шт.','','number').cm_field('days','Поставка, дней','','number').cm_field('description','Описание','','textarea',false).cm_end('Сохранить предложение',false) ?>
+<?= cm_form('offer').cm_select('supplier','Поставщик',$suppliers,$f['supplier']).cm_field('sku','Артикул',$sku).cm_field('brand','Бренд',$f['brand']).cm_field('title','Название').cm_field('cost','Закупка, ₽','','money').cm_field('qty','Остаток, шт.','','number').cm_field('days','Поставка, дней','','number').cm_field('description','Описание','','textarea',false).cm_end('Сохранить предложение',false) ?>
 </details></section>
-<section class="cm-sheet"><div class="cm-row"><h2>Предложения</h2><form method="get" class="cm-actions"><?= cm_field('sku','Артикул',$sku,'text',false).cm_button('Найти',false) ?></form></div>
 <?php
-$offers=q_all('SELECT o.*,s.name,s.tiers,s.delay FROM cm_offer o JOIN cm_supplier s ON s.id=o.supplier '.($sku?'WHERE o.sku=? ':'').'ORDER BY o.updated DESC LIMIT 100',$sku?[mb_strtoupper($sku)]:[]);
-if(!$offers)cm_empty('Здесь будут закупочные цены, доступное количество и срок поставки.');
-foreach($offers as $o){$url=rawurlencode($o['sku']);$old=$o['updated']<time()-cm_cfg('offer_ttl',86400);
-echo '<div class="cm-row"><div><strong>'.h($o['brand'].' · '.$o['sku']).'</strong><small>'.h($o['name'].' · '.$o['title']).'</small></div><span>'.cm_rub($o['cost']).' → '.cm_rub(cm_retail($o['cost'],json_decode($o['tiers'],true))).'</span><span>'.$o['qty'].' шт. · '.($o['days']+$o['delay']).' дн.</span><small>'.($old?'Обновите цену · ':'').cm_time($o['updated']).'</small>';
-if(q_val('SELECT id FROM products WHERE sku=?',[$o['sku']]))echo '<a href="/admin/commerce/cost?sku='.$url.'">Рассчитать цену</a>';
-else echo cm_form('draft',['id'=>$o['id']],'').cm_end('Создать черновик',false);
-echo '</div>';
-}
-?></section>
+[$sql,$args,$order]=cm_wh_sql('suppliers',$f);
+$page=cm_wh_page($sql,$args,$order,$_GET);
+?>
+<section class="cm-sheet">
+<div class="cm-row"><h2>Предложения · <?= $page['total'] ?></h2><div class="cm-actions"><a href="/admin/commerce/purchase">Закупки</a>
+<a class="cm-button" href="<?= h(cm_wh_url('suppliers',$f+['wh_export'=>'list'])) ?>"><?= $f['supplier']?'Скачать прайс CSV':'Скачать сводку CSV' ?></a></div></div>
+<form method="get" class="cm-grid">
+<?= cm_field('q','Найти в прайсах',$f['q'],'search',false).cm_select('supplier','Поставщик',[0=>'Все поставщики']+$suppliers,$f['supplier']).cm_field('sku','Точный артикул',$f['sku'],'text',false).cm_field('brand','Точный бренд',$f['brand'],'text',false) ?>
+<?= cm_select('status','Предложения',CM_WH_OFFER,$f['status']).cm_wh_size($page) ?>
+<div class="cm-actions"><?= cm_button('Найти') ?><a href="/admin/commerce/suppliers">Сбросить</a></div></form>
+<?php if($page['rows']): cm_wh_controls('suppliers',$f,$page,$suppliers); ?>
+<table class="wh-table"><thead><tr><th class="wh-pick" aria-label="Выбор"></th><th>Товар</th><th>Закупка</th><th>Розница</th><th>Остаток</th><th>Срок</th><th>Обновлено</th></tr></thead><tbody>
+<?php foreach($page['rows'] as $o): $url=rawurlencode($o['product_sku']??$o['sku']);$stale=$o['updated']<cm_wh_cutoff(); ?>
+<tr><?= cm_wh_check($o,'suppliers') ?>
+<td data-title="Товар"><div><b><?= h($o['brand'].' · '.$o['sku']) ?></b><small><?= h($o['name'].' · '.$o['title']) ?></small>
+<?php if($o['product']): ?>
+<div class="cm-actions"><a href="/admin/commerce/stock?sku=<?= $url ?>">Склад</a><a href="/admin/commerce/cost?sku=<?= $url ?>">Расчёт цены</a></div>
+<?php elseif(q_val('SELECT id FROM products WHERE sku=?',[$o['sku']])): ?><small>Сверьте бренд в каталоге</small>
+<?php else: echo cm_form('draft',['id'=>$o['id']],'').cm_end('Создать черновик',false);endif ?>
+</div></td>
+<td data-title="Закупка"><?= cm_rub($o['cost']) ?></td>
+<td data-title="Розница"><?= $stale?'—':cm_rub(cm_retail($o['cost'],json_decode($o['tiers'],true))) ?></td>
+<td data-title="Остаток"><?= $o['qty'] ?> шт.</td>
+<td data-title="Срок"><?= $o['days']+$o['delay'] ?> дн.</td>
+<td data-title="Обновлено"><div><?= $stale?'<strong>Обновите цену</strong>':'' ?><small><?= cm_time($o['updated']) ?></small></div></td></tr>
+<?php endforeach ?>
+</tbody></table>
+<?php endif;cm_wh_pager('suppliers',$f,$page) ?>
+</section>

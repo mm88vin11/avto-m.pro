@@ -17,7 +17,7 @@ function reject(callable $f){
     try{$f();}catch(DomainException $e){check(true);return;}
     throw new Exception('Did not reject line '.debug_backtrace()[0]['line']);
 }
-check(q_val('PRAGMA user_version')===34);
+check(q_val('PRAGMA user_version')===35);
 if(($argv[1]??'')==='upgrade')check(setting_global('upgrade_sentinel')==='keep');
 check(q_val('SELECT count(*) FROM products')>100);
 check(q_val('PRAGMA integrity_check')==='ok');
@@ -30,7 +30,7 @@ reject(fn()=>cm_tiers('1=5'));
 reject(fn()=>cm_cents('9.989'));
 reject(fn()=>cm_cents('-1'));
 $a=cm_margin(10000,20000,['commission'=>10,'logistics'=>20,'target'=>20,'markup'=>70],18000);
-check($a['profit']===6000&&$a['margin']==30&&$a['minPrice']===17143&&$a['recommended']===18000);
+check($a['profit']===6000&&$a['margin']==30&&$a['minPrice']===17144&&$a['recommended']===18000);
 reject(fn()=>cm_margin(100,200,['tax'=>55,'target'=>45]));
 $sp=cm_supplier(['name'=>'Warehouse','tiers'=>'0=200;100=100','delay'=>2,'visible'=>1]);
 $row=['brand'=>'ABC','sku'=>'EF/AB1','title'=>'Oil filter','cost'=>'139,40','qty'=>8,'days'=>1,'description'=>'<b>ABC</b>'];
@@ -277,6 +277,10 @@ $extra=['price'=>'123.00','package'=>['length'=>150,'height'=>50,'width'=>100,'w
 foreach(['ozon','ym','wb'] as $m){
     $cfg['channels']["$m.0"]['categories'][$prod['category_id']]=['category'=>123,'type'=>350,'defaults'=>['attributes'=>[],'characteristics'=>[]]];
     $cfg['channels']["$m.0"]['publish']=true;
+    $version=cm_card_edit($pid,$d,['description'=>'Channel description','point'=>[0=>'Updated'],'pos'=>[0=>2]],'QA');
+    check(str_contains(cm_json(cm_publication($pid,$m,0,['draft'=>$version]+$extra)),'Channel description'));
+    check(cm_item($pid)['description']==='Verified description'&&cm_card_version($pid,$version)['slides'][0]['value']==='Updated');
+    reject(fn()=>cm_card_version($pid+1,$version));
     $payload=cm_publication($pid,$m,0,$extra);
     check(str_contains(cm_json($payload),$sku));
     $job=['market'=>$m,'shop'=>0,'product'=>$pid,'input'=>$extra,'digest'=>hash('sha256',cm_json($payload))];
@@ -309,7 +313,7 @@ $aid=cm_creative($pid,true,5);
 check($aid>0&&cm_item($pid)['description']==='Verified description');
 $cfg['network']=false;
 
-require APP_DIR.'/commerce/stock_batch.php';
+require_once APP_DIR.'/commerce/stock_batch.php';
 function batch(string $lines,?string $key=null):array{
     $f=fopen('php://memory','w+');
     fwrite($f,"sku;revision;qty;buffer\n".$lines);
@@ -333,16 +337,30 @@ $priceInfo=mp_calculation_inputs([],cm_item($pid),$manual);
 check($priceInfo['median']==1200&&$priceInfo['count']===3);
 $priceInfo=mp_calculation_inputs([],cm_item($pid),$manual,['markets'=>['wb','ozon']]);
 check($priceInfo['median']==1100&&$priceInfo['count']===2);
-require APP_DIR.'/commerce/preflight.php';
+$rows=cm_market_amount('TEST',1,3,10000);
+check(array_sum(array_map(fn($r)=>$r['qty']*$r['price'],$rows))===10000&&array_sum(array_column($rows,'qty'))===3);
+$beforeQty=qty();$oldWB=$cfg['channels']['wb.0'];
+$replay=['market'=>'wb','shop'=>0,'event'=>['id'=>'OLD-REPLAY','created'=>1,'version'=>2,'state'=>'new','items'=>[['remote'=>'404','warehouse'=>100,'qty'=>1,'price'=>10]]]];
+check(!cm_replay_order($replay)&&qty()===$beforeQty);
+$replay['event']['created']=time();$cfg['channels']['wb.0']['warehouse']=999;
+check(!cm_replay_order($replay)&&qty()===$beforeQty);
+$cfg['channels']['wb.0']['order']=false;
+check(!cm_replay_order($replay)&&qty()===$beforeQty);
+$cfg['channels']['wb.0']=$oldWB;
+require_once APP_DIR.'/commerce/preflight.php';
 $before=q_val('SELECT COUNT(*) FROM cm_job');
 $info=cm_preflight();
-check($info['schema']===34&&in_array('Внешние операции продаж отключены',$info['notes'],true));
+check($info['schema']===35&&in_array('Внешние операции продаж отключены',$info['notes'],true));
 check(!str_contains(cm_json($info),'fixture')&&!str_contains(cm_json($info),'Bearer '));
 check($before===q_val('SELECT COUNT(*) FROM cm_job'));
 $cfg['channels']['wb.0']['warehouse']=999;
 $link=q_val("SELECT id FROM cm_link WHERE market='wb' AND product=?",[$pid]);
 reject(fn()=>cm_stock_send(['link'=>$link,'revision'=>q_val('SELECT revision FROM cm_stock WHERE product=?',[$pid])]));
 reject(fn()=>cm_link($pid,'wb',0,'0','0',true));
+foreach(['finance','connections','warehouse','fulfill','pay'] as $suite){
+    $module=__DIR__.'/test-'.$suite.'.php';
+    if(is_file($module))(static function($path){require $path;})($module);
+}
 check(q_all('PRAGMA foreign_key_check')===[]);
 check(q_val('PRAGMA integrity_check')==='ok');
 echo "PASS $checks checks, ".$argv[1]." install. No external requests.\n";
