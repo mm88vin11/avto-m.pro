@@ -28,7 +28,7 @@ if(!defined('AVTOM'))exit;
 <?php foreach($data['orders'] as $sale=>$o): ?>
 <section><h2>Заказ №<?= $sale ?> · <?= CM_MARKETS[$o['market']] ?><?= $o['market']==='site'?'':' · '.h($o['remote']) ?></h2>
 <?php foreach($data['groups'] as $g): if($g['sale']!==$sale)continue; ?>
-<div class="cm-row"><div><strong><?= h($g['sku']) ?></strong><small><?= h($g['title']) ?></small></div>
+<div class="cm-row"><div><strong><?= h($g['sku']) ?></strong><small><?= h($g['title']) ?></small><?= cm_package_note($g['lines'][0]['id'],$g['qty']) ?></div>
 <b><?= $g['picked']===$g['qty']?'Собрано':'Проверено' ?> <?= $g['picked'] ?> из <?= $g['qty'] ?> шт.</b><span>Сверил __________</span></div>
 <?php endforeach ?>
 </section>

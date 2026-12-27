@@ -104,7 +104,7 @@ function cm_repeat_catalog(int $cid,int $sale):array {
     cm_require($old&&count($old)<=100,'Для этого заказа выберите детали заново в каталоге.');
     $ids=array_unique(array_column($old,'product'));$s=implode(',',array_map('intval',$ids));
     $products=products_all(false,true,$ids,false);
-    $stock=array_column(q_all("SELECT * FROM cm_stock WHERE product IN ($s)"),null,'product');
+    $stock=array_column(q_all("SELECT * FROM cm_sale_stock WHERE product IN ($s)"),null,'product');
     $result=[];
     foreach($old as $l){
         $id=$l['product'];$p=$products[$id]??null;$r=$stock[$id]??null;

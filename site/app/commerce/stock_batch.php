@@ -49,10 +49,12 @@ function cm_stock_batch($stream,?string $approval=null):array {
         $updates=[];$channels=0;$sellable=0;
         foreach($records as $r){
             $id=cm_product($r['sku']);
+            cm_package_physical($id);
             $old=q_one('SELECT * FROM cm_stock WHERE product=?',[$id]);
             cm_require($r['rev']===($old['revision']??0),'Изменились остатки по артикулу '.$r['sku'].'. Проверьте версию.');
             if($old&&$old['qty']===$r['qty']&&$old['buffer']===$r['buffer'])continue;
             $links=q_all('SELECT id,market,shop,warehouse,remote FROM cm_link WHERE product=? AND enabled=1 ORDER BY id',[$id]);
+            $links=array_merge($links,cm_package_destinations($id));
             $channels+=count($links);
             $sellable+=max(0,$r['qty']-$r['buffer']);
             $updates[$id]=$r+['price'=>$old['price']??null,'links'=>$links];

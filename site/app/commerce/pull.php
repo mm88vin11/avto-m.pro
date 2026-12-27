@@ -30,13 +30,14 @@ function cm_external_order(string $m,int $s,array $event):int {
             return $id;
         }
         $lines=cm_external_lines($m,$s,$event);
+        if($state!=='cancelled')cm_package_external($lines,(int)$event['created'],$remote);
         $total=0;foreach($lines as $l)$total+=$l['qty']*$l['price'];
         $id=q_ins('cm_order',compact('remote','state','version','total')+['market'=>$m,'shop'=>$s,'payment'=>'external','method'=>'market',
             'delivery'=>'market','address'=>'','subtotal'=>$total,'created'=>$event['created'],'updated'=>time()]);
         cm_report_identify($id,$m,$s,$event);
         foreach($lines as $line){
-            q_ins('cm_line',$line+['sale'=>$id]);
-            if($state!=='cancelled')cm_move($line['product'],-$line['qty'],"Заказ №$id",CM_MARKETS[$m],true);
+            $row=q_ins('cm_line',$line+['sale'=>$id]);
+            if($state!=='cancelled')cm_package_reserve($row,$line,$id,CM_MARKETS[$m],true);
         }
         return $id;
     });

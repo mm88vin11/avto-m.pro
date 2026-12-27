@@ -2,6 +2,7 @@
 if (!defined('AVTOM')) exit;
 
 function cm_enqueue_stock(int $product):void {
+    shop_sale_reset();
     $rev=q_val('SELECT revision FROM cm_stock WHERE product=?',[$product]);
     if(!$rev) return;
     foreach(q_all('SELECT * FROM cm_link WHERE product=? AND enabled=1',[$product]) as $link){
@@ -48,6 +49,7 @@ function cm_stock(int $product,int $qty,int $buffer,?int $price,string $actor,?i
     cm_int($qty);cm_int($buffer);
     if($price!==null)cm_int($price,1,1000000000);
     cm_tx(function()use($product,$qty,$buffer,$price,$actor,$expected){
+        cm_package_physical($product);
         $old=q_one('SELECT * FROM cm_stock WHERE product=?',[$product]);
         cm_require($expected===null||$expected===($old['revision']??0),'Пока вы редактировали остаток, он изменился. Сверьте количество и сохраните ещё раз.');
         q('INSERT INTO cm_stock(product,qty,buffer,price,revision,updated) VALUES(?,?,?,?,1,?)
@@ -55,10 +57,12 @@ function cm_stock(int $product,int $qty,int $buffer,?int $price,string $actor,?i
             [$product,$qty,$buffer,$price,time()]);
         q_ins('cm_movement',compact('product','actor','qty')+['reason'=>'Установка остатка','delta'=>$qty-($old['qty']??0),'created'=>time()]);
         cm_enqueue_stock($product);
+        if(!$old||$old['qty']!==$qty||$old['buffer']!==$buffer)cm_package_dependents($product);
     });
 }
 // Negative quantity is an external oversale. Keep the debt for correct compensation, publish zero.
 function cm_move(int $product,int $delta,string $reason,string $actor,bool $external=false):void {
+    cm_package_physical($product);
     $s=q_one('SELECT * FROM cm_stock WHERE product=?',[$product]);
     cm_require($s,'Остаток ещё не задан. Откройте раздел «Остатки».');
     $qty=$s['qty']+$delta;
@@ -66,6 +70,7 @@ function cm_move(int $product,int $delta,string $reason,string $actor,bool $exte
     q('UPDATE cm_stock SET qty=?,revision=revision+1,updated=? WHERE product=?',[$qty,time(),$product]);
     q_ins('cm_movement',compact('product','delta','qty','reason','actor')+['created'=>time()]);
     cm_enqueue_stock($product);
+    if($delta)cm_package_dependents($product);
 }
 function cm_balance(int $customer):array {
     return q_one('SELECT COALESCE(SUM(amount),0) money,COALESCE(SUM(bonus),0) points FROM cm_ledger WHERE customer=?',[$customer]);
@@ -100,17 +105,19 @@ function cm_quote(int $customer,array $in,?array $verified=null):array {
     }
     ksort($items);
     $all=products_all(false,true,array_keys($items),false);
-    $lines=[];$subtotal=0;
+    $lines=[];$subtotal=0;$packages=[];
     foreach($items as $product=>$qty){
         $p=$all[$product]??null;
         cm_require($p&&$p['published'],'Товар недоступен. Вернитесь в корзину и проверьте список.');
-        $s=q_one('SELECT * FROM cm_stock WHERE product=?',[$product]);
+        $s=q_one('SELECT * FROM cm_sale_stock WHERE product=?',[$product]);
+        if(!empty($s['package_version']))$packages[$product]=$s['package_version'];
         $price=$s['price']??(int)round(100*($p['site_offer']['current']??0));
         cm_require($price>0&&$s&&$qty<=$s['qty']-$s['buffer'],'По артикулу '.$p['sku'].' нужно уточнить цену или наличие. Уменьшите количество или оставьте заявку в корзине.');
         if(isset($in['supply']))$price=cm_supply_price($customer,$in,$product,$qty);
         $lines[]=compact('product','qty','price')+['sku'=>$p['sku'],'title'=>$p['name']];
         $subtotal+=$price*$qty;
     }
+    if($packages)cm_package_cart($items,$packages);
     cm_require($subtotal<=1000000000,'Разделите заказ на несколько частей.');
     $delivery=cm_text($in['delivery']??'pickup',80);$method=cm_text($in['method']??'offline',40);
     // Older internal callers can still generate a quote without submitting a contact form.
@@ -142,6 +149,7 @@ function cm_quote(int $customer,array $in,?array $verified=null):array {
     cm_require($bonus<=min($subtotal-$discount,cm_balance($customer)['points']),'Проверьте сумму списания бонусов.');
     $total=$subtotal-$discount-$bonus+$freight;
     $quote=compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','shipping_postcode','freight','method','total');
+    if($packages)$quote['packages']=$packages;
     if($chosen)$quote=cm_point_rate($customer,$quote,$in,$route,$chosen,$verified);
     if($method!=='offline'&&$quote['total']>0)cm_billing_basket($quote+compact('customer'),cm_payment_config($method));
     return $quote;
@@ -167,12 +175,12 @@ function cm_checkout(int $customer,array $input,string $nonce,string $check):int
         cm_conn_read(true);
         $quote=cm_quote($customer,$input,$verified);
         cm_require(hash_equals(hash('sha256',cm_json($quote)),$check),'Данные заказа изменились. Сверьте получателя, товары и итог ещё раз.');
-        $lines=$quote['lines'];unset($quote['lines']);
+        $lines=$quote['lines'];unset($quote['lines'],$quote['packages']);
         $sale=q_ins('cm_order',$quote+compact('remote','customer')+['market'=>'site','shop'=>0,'state'=>'new','version'=>1,
             'payment'=>$quote['total']?'pending':'paid','created'=>time(),'updated'=>time()]);
         foreach($lines as $l){
-            q_ins('cm_line',['sale'=>$sale]+$l);
-            cm_move($l['product'],-$l['qty'],"Заказ №$sale",'Сайт');
+            $line=q_ins('cm_line',['sale'=>$sale]+$l);
+            cm_package_reserve($line,$l,$sale,'Сайт');
         }
         if($code=$quote['coupon']){
             cm_require(q('UPDATE cm_coupon SET quota=quota-1 WHERE code=? AND quota>0',[$code])->rowCount(),'Лимит промокода исчерпан.');
@@ -205,7 +213,7 @@ function cm_paid(int $sale,int $amount,string $ref):void {
 function cm_cancel(array $o,string $actor):void {
     if($o['state']==='cancelled')return;
     $sale=$o['id'];
-    foreach(q_all('SELECT * FROM cm_line WHERE sale=?',[$sale]) as $l) cm_move($l['product'],$l['qty'],"Отмена №$sale",$actor);
+    foreach(q_all('SELECT * FROM cm_line WHERE sale=?',[$sale]) as $l) cm_package_restore($l,$l['qty'],"Отмена №$sale",$actor);
     if($o['coupon']){
         q('DELETE FROM cm_use WHERE sale=?',[$sale]);
         q('UPDATE cm_coupon SET quota=quota+1 WHERE code=?',[$o['coupon']]);

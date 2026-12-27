@@ -48,8 +48,8 @@ function cm_wh_sql(string $tab,array $f):array {
     cm_wh_register();
     $args=[];$where=['1=1'];
     if($tab==='stock'){
-        $select="SELECT p.id,p.name,p.sku,p.published,b.name brand,s.qty,s.buffer,s.price,s.revision,s.updated
-            FROM products p LEFT JOIN brands b ON p.brand_id=b.id LEFT JOIN cm_stock s ON s.product=p.id";
+        $select="SELECT p.id,p.name,p.sku,p.published,b.name brand,s.qty,s.buffer,s.price,s.revision,s.updated,s.package_version
+            FROM products p LEFT JOIN brands b ON p.brand_id=b.id LEFT JOIN cm_sale_stock s ON s.product=p.id";
         $search="p.sku||' '||p.name||' '||coalesce(b.name,'')";
         $order='s.updated DESC,p.sku,p.id';
         $where[]=match($f['status']){
@@ -170,7 +170,7 @@ function cm_wh_csv_data(array $input):Generator {
         foreach(cm_wh_csv($stream,$input['tab']) as $r){
             if($input['tab']==='stock'){
                 $id=cm_product($r['sku']);
-                $old=q_one('SELECT p.id,p.sku,s.qty,s.buffer,s.price,s.revision FROM products p LEFT JOIN cm_stock s ON s.product=p.id WHERE p.id=?',[$id]);
+                $old=q_one('SELECT p.id,p.sku,s.qty,s.buffer,s.price,s.revision,s.package_version FROM products p LEFT JOIN cm_sale_stock s ON s.product=p.id WHERE p.id=?',[$id]);
                 cm_require(($old['revision']??0)===$r['rev'],'Изменился остаток '.$r['sku'].'. Выгрузите свежий файл.');
                 yield [$old,$r];
             }else yield $r;
@@ -198,7 +198,8 @@ function cm_wh_stock_changes(array $input,HashContext $hash):Generator {
             if($enabled)$channels[]=$bindings[$channel]??$channel;
         }
         $skip='';
-        if($mode!=='keep'&&!$bound)$skip='Нет выбранной привязки';
+        if(!empty($row['package_version'])&&($qty!==$row['qty']||$buffer!==$row['buffer']))$skip='Комплект · меняйте остатки деталей';
+        elseif($mode!=='keep'&&!$bound)$skip='Нет выбранной привязки';
         elseif($qty===null)$skip='Сначала задайте количество';
         elseif($qty<0&&$buffer!==$row['buffer'])$skip='Сначала проверьте дефицит';
         elseif(!$toggle&&$qty===$row['qty']&&$buffer===$row['buffer'])$skip='Без изменений';
@@ -209,6 +210,11 @@ function cm_wh_stock_changes(array $input,HashContext $hash):Generator {
         $next=$qty.' / '.$buffer.' · в продаже '.max(0,$qty-$buffer);
         $info=$channels?implode(', ',$channels):'Только сайт';
         $data=$skip?null:compact('id','rev','qty','buffer','toggle')+['price'=>$row['price'],'stock'=>$row['qty']!==$qty||$row['buffer']!==$buffer,'tasks'=>count($channels)];
+        if(!empty($data['stock'])&&($destinations=cm_package_destinations($id))){
+            hash_update($hash,cm_json($destinations));
+            $data['tasks']+=count($destinations);
+            $info.=' · привязок комплектов '.count($destinations);
+        }
         yield [$sku,$was,$skip?'—':$next,$skip?:$info,$data];
     }
 }
@@ -231,9 +237,10 @@ function cm_wh_offer_changes(array $input,HashContext $hash):Generator {
 function cm_wh_demand(int $days):array {
     cm_require(in_array($days,[7,14,30,60,90],true),'Выберите число дней покрытия.');
     // Ordered quantities already removed from the available warehouse stock. Only observed sales drive demand.
-    $r=q_all("SELECT l.product,sum(l.qty-coalesce((SELECT sum(r.qty) FROM cm_return r WHERE r.line=l.id AND r.state IN ('received','closed')),0)) sold
-        FROM cm_order o JOIN cm_line l ON l.sale=o.id
-        WHERE o.state='done' AND o.created>=? GROUP BY l.product",[time()-30*86400]);
+    $r=q_all("SELECT coalesce(a.component,l.product) product,
+            sum(coalesce(a.units,1)*(l.qty-coalesce((SELECT sum(r.qty) FROM cm_return r WHERE r.line=l.id AND r.state IN ('received','closed')),0))) sold
+        FROM cm_order o JOIN cm_line l ON l.sale=o.id LEFT JOIN cm_package_snapshot a ON a.line=l.id
+        WHERE o.state='done' AND o.created>=? GROUP BY coalesce(a.component,l.product)",[time()-30*86400]);
     $result=[];
     foreach($r as $row)$result[$row['product']]=intdiv(max(0,$row['sold'])*$days+29,30);
     return $result;
@@ -275,6 +282,9 @@ function cm_wh_purchase_changes(array $input,HashContext $hash):Generator {
             $product=$r['product'];$stock=$r['stock']??0;
             if(!$product){yield [$label,'—','—','Нет точной пары в каталоге',null];continue;}
             $offers=[$r];
+        }
+        if(q_val('SELECT 1 FROM cm_package_parts WHERE product=? LIMIT 1',[$product])){
+            yield [$label,'—','—','Комплект · пополняйте детали',null];continue;
         }
         $rest=$pending[$product]??0;
         $target=max($input['target'],$demand[$product]??0);
@@ -549,6 +559,7 @@ function cm_warehouse_download(string $tab):void {
     foreach($rows as $r){
         if($type==='plan')$data=[$r[0],$r[1],$r[2],$r[3],$r[4]?'Да':'Нет'];
         elseif($tab==='purchase')$data=[$id,$r['name'],$r['brand'],$r['sku'],$r['title'],$r['qty'],cm_decimal($r['cost']),cm_decimal($r['cost']*$r['qty']),$r['days'],$r['received']];
+        elseif($tab==='stock'&&!empty($r['package_version']))continue;
         elseif($tab==='stock')$data=[$r['sku'],$r['revision']??0,$r['qty']??'',$r['buffer']??0];
         else{
             $data=[$r['sku'],$r['brand'],$r['title'],cm_decimal($r['cost']),$r['qty'],$r['days']];

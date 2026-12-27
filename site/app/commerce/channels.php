@@ -38,7 +38,7 @@ function cm_api(string $m,int $shop,string $method,string $path,?array $data=nul
     return $r;
 }
 function cm_stock_send(array $job):bool {
-    $l=q_one('SELECT l.*,s.qty,s.buffer,s.revision,p.sku FROM cm_link l JOIN cm_stock s ON s.product=l.product JOIN products p ON p.id=l.product WHERE l.id=?',[$job['link']]);
+    $l=q_one('SELECT l.*,s.qty,s.buffer,s.revision,p.sku FROM cm_link l JOIN cm_sale_stock s ON s.product=l.product JOIN products p ON p.id=l.product WHERE l.id=?',[$job['link']]);
     if(!$l||!$l['enabled']||$l['revision']!==$job['revision'])return false;
     if(isset($job['inventory'])&&!cm_inventory_guard($job,$l))return false;
     $qty=max(0,$l['qty']-$l['buffer']);$wh=(int)$l['warehouse'];$remote=$l['remote'];$m=$l['market'];$shop=$l['shop'];

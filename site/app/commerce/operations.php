@@ -48,7 +48,7 @@ function cm_business_links(array $tabs,string $tab,array $params):array {
     $sections=[
         'Обзор'=>['overview'=>'Обзор'],
         'Заказы'=>['orders'=>'Все заказы','requests'=>'Запросы поставки','fbo'=>'Склады площадок','returns'=>'Возвраты'],
-        'Товары и склад'=>['stock'=>'Остатки','inventory'=>'Сверка остатков','purchase'=>'Закупки','suppliers'=>'Поставщики','cards'=>'Карточки'],
+        'Товары и склад'=>['stock'=>'Остатки','inventory'=>'Сверка остатков','packages'=>'Комплекты','purchase'=>'Закупки','suppliers'=>'Поставщики','cards'=>'Карточки'],
         'Клиенты'=>['messages'=>'Переписка','crm'=>'Клиенты и акции','crm?marketing=history'=>'Рассылки'],
         'Финансы'=>['finance'=>'Доходы и расходы','cost'=>'Цены и маржа','finance?compare=1'=>'Динамика прибыли','finance?report=0'=>'Отчёты площадок'],
         'Обмен данными'=>['connections'=>'Подключения','jobs'=>'Очередь'],

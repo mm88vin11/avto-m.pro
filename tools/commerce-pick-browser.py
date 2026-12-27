@@ -28,7 +28,10 @@ q_upd('products',['published'=>1],$other);
 cm_stock($other,4,0,4050,'QA');
 $in=['items'=>[['id'=>$other,'qty'=>2]]];
 $single=cm_checkout($cid,$in,cm_id(),hash('sha256',cm_json(cm_quote($cid,$in))));
-echo cm_json(compact('orders','product','single'));"""
+$kit=cm_product_draft(cm_offer($source,['sku'=>'PACK-SET1','brand'=>'Подбор','title'=>'Комплект креплений','qty'=>10,'days'=>2,'cost'=>'110']));
+q_upd('products',['published'=>1],$kit);
+cm_stock($kit,0,0,22300,'QA');
+echo cm_json(compact('orders','product','single','kit'));"""
 data=json.loads(subprocess.check_output(php+['-r',seed],cwd=here))
 db=sqlite3.connect(here/'data/avtom.sqlite')
 layouts=0
@@ -155,8 +158,71 @@ with sync_playwright() as pw:
         assert db.execute('SELECT picked FROM cm_line WHERE sale=?',(data['single'],)).fetchone()==(2,)
         follow(page.get_by_text('Завершить сборку',exact=True))
         assert db.execute('SELECT state FROM cm_order WHERE id=?',(data['single'],)).fetchone()==('packed',)
+        assert page.goto(url+'/admin/commerce/packages',wait_until='domcontentloaded').status==404
+        page.context.clear_cookies()
+        go('/admin/login')
+        page.locator('[name=login]').first.fill('test-ops')
+        page.locator('[name=password]').first.fill(pwd)
+        follow(page.locator('button[type=submit]').first)
+        go('/admin/commerce/packages')
+        if skip.is_visible():
+            skip.click()
+            skip.wait_for(state='hidden')
+        verify('packages')
+        page.locator('.cm [name=sku]').first.fill('PACK-SET1')
+        follow(page.get_by_text('Открыть товар',exact=True))
+        verify('package-form')
+        page.locator('[name="parts[0][sku]"]').fill('00-PICK/78')
+        page.locator('[name="parts[0][units]"]').fill('2')
+        follow(page.get_by_text('Проверить состав',exact=True))
+        verify('package-plan')
+        assert 'После подтверждения 4 шт.' in page.locator('.cm').inner_text()
+        kit=(data['kit'],)
+        def available():
+            return db.execute("SELECT qty FROM cm_sale_stock WHERE product=?",kit).fetchone()[0]
+        assert available()==0
+        control(page.locator('.cm [name=confirm]')).check()
+        follow(page.get_by_text('Подтвердить сборку по деталям',exact=True))
+        assert available()==4
+        go('/admin/commerce/stock?sku=PACK-SET1')
+        verify('package-stock')
+        assert 'Для продажи 4 шт.' in page.locator('.cm').inner_text()
+        assert not page.locator('.cm [name=qty]').count()
+        # Two independent buyers see enough pieces before either reservation starts.
+        contender='''require 'site/app/lib/bootstrap.php'; require APP_DIR.'/commerce/core.php';
+if(!cfg('dev')||!cm_cfg('test')||!str_starts_with(basename(getcwd()),'avtom_test_'))exit(2);
+$customer=q_val("SELECT id FROM cm_customer WHERE email='pack@example.invalid'");
+$id=cm_product("PACK-SET1"); $in=['items'=>[['id'=>$id,'qty'=>3]]];
+$check=hash('sha256',cm_json(cm_quote($customer,$in)));
+echo "ready",PHP_EOL; fflush(STDOUT);
+if(trim(fgets(STDIN))!=="buy")exit(2);
+try {echo cm_checkout($customer,$in,cm_id(),$check);}
+catch(DomainException $e){echo 0;}'''
+        processes=[subprocess.Popen(php+['-r',contender],cwd=here,stdin=subprocess.PIPE,stdout=subprocess.PIPE) for _ in range(2)]
+        try:
+            assert all(p.stdout.readline()==b'ready\n' for p in processes)
+            for p in processes:
+                p.stdin.write(b'buy\n')
+                p.stdin.flush()
+            results=sorted(int(p.communicate(timeout=20)[0]) for p in processes)
+            assert all(p.returncode==0 for p in processes)
+            assert results[0]==0 and results[1]>0 and available()==1
+            undo=contender.split('$customer=')[0]+'cm_state((int)$argv[1],"cancelled","QA");'
+            subprocess.run(php+['-r',undo,str(results[1])],cwd=here,check=True)
+            assert available()==4
+        finally:
+            for p in processes:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+        go('/admin/commerce/packages?sku=PACK-SET1')
+        control(page.get_by_text('Вернуть отдельный учёт',exact=True)).click()
+        follow(page.get_by_text('Проверить отключение',exact=True))
+        control(page.locator('.cm [name=confirm]')).check()
+        follow(page.get_by_text('Перейти на отдельный учёт',exact=True))
+        assert available()==0
         assert not errors,errors
-        print(f'PASS regular order, SKU, GTIN, corrections, paper quantities, PDF, print confirmation and {layouts} layout checks')
+        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, permissions and {layouts} layout checks')
     finally:
         browser.close()
         db.close()

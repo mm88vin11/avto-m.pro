@@ -175,13 +175,16 @@ function cm_verify_payment(int $id,?int $customer=null,?string $candidate=null):
         'yandex'=>$r['paymentUrl']??null,
         default=>$r['url']??null
     });
-    return cm_tx(function()use($p,$paid,$void,$external,$url){
+    // A receipt observation is independent of whether funds were captured.
+    $registration=in_array($method,['yoo','sbp'],true)?cm_receipt_observed($r):null;
+    return cm_tx(function()use($p,$paid,$void,$external,$url,$registration){
         $now=q_one('SELECT state,external FROM cm_payment WHERE id=?',[$p['id']]);
         cm_require(!$now['external']||$now['external']===$external,'Уже привязана другая операция. Обновите заказ.');
         if(in_array($now['state'],['paid','cancelled'],true))return $now['state'];
         cm_require(!q_val('SELECT id FROM cm_payment WHERE external=? AND id<>?',[$external,$p['id']]),'Этот номер уже привязан к другому счёту.');
         $state=$paid?'paid':($void?'cancelled':'pending');
-        q("UPDATE cm_payment SET external=?,state=?,url=COALESCE(url,?) WHERE id=?",[$external,$state,$state==='pending'?$url:null,$p['id']]);
+        q("UPDATE cm_payment SET external=?,state=?,url=COALESCE(url,?),receipt_registration=COALESCE(?,receipt_registration) WHERE id=?",
+            [$external,$state,$state==='pending'?$url:null,$registration,$p['id']]);
         if($paid)cm_paid($p['sale'],$p['amount'],$external);
         $id=$p['id'];
         if($state==='pending'){

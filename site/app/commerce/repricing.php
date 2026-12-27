@@ -45,6 +45,7 @@ function cm_fin_batch(array $ids):array {
 function cm_fin_replace(int $id,?int $old,?int $price,string $actor,string $kind,array $details):void {
     $ok=q('UPDATE cm_stock SET price=?,updated=? WHERE product=? AND price IS ?',[$price,time(),$id,$old]);
     cm_require($ok->rowCount()===1,'Цена успела измениться. Снова проверьте расчёт.');
+    shop_sale_reset();
     q_ins('cm_price_log',['product'=>$id,'channel'=>'site.0','actor'=>$actor,'kind'=>$kind,'before_price'=>$old,'after_price'=>$price,'details'=>cm_json($details),'created'=>time()]);
 }
 function cm_fin_action(array $v,string $actor):array {

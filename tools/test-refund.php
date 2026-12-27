@@ -75,7 +75,7 @@ try{
                     if($url===$base.'payments/'.$external)return ['id'=>$external,'paid'=>true,'status'=>'succeeded','refundable'=>$fault!=='nonrefundable',
                         'recipient'=>['account_id'=>$fault==='wrong-account'?'other':'fixture'],'amount'=>$rub($total),'refunded_amount'=>$rub($total-$voiced),
                         'test'=>$fault!=='wrong-mode','metadata'=>['nonce'=>$nonce,'sale'=>(string)$sale],'payment_method'=>['type'=>$method==='sbp'?'sbp':'bank_card']];
-                    foreach($ops as $op)if($url===$base.'refunds/'.$op['id'])return $op;
+                    foreach($ops as $op)if($url===$base.'refunds/'.$op['id'])return $op+['receipt_registration'=>'pending'];
                     throw new LogicException('Unexpected YooKassa path');
                 }
                 check($verb==='POST'&&$url===$base.'refunds'&&$body['payment_id']===$external);
@@ -196,6 +196,7 @@ try{
             reject(fn()=>cm_payback_poll($id));check(cm_payback_busy($sale)!==null);
             $fault='';$cfg['payments'][$key]['refund_api']=false;
             check(cm_job($job)&&!cm_payback_busy($sale)&&$checkJob($id)['state']==='done');
+            check(q_val('SELECT receipt_registration FROM cm_payback WHERE id=?',[$id])===($yoo?'pending':null));
             check(cm_payback_poll($id)==='succeeded'&&count($requests)===$attempts+1);
             $cfg['payments'][$key]=$g;reject(fn()=>$action($send));
             check(q_val('SELECT SUM(amount) FROM cm_refund WHERE sale=?',[$sale])===$due['prior']+$amount);

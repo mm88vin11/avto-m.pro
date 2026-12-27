@@ -55,8 +55,8 @@ function cm_inspect_return(int $id,int $restock,string $decision,string $actor):
         $decision=cm_text($decision,600,$restock===$r['qty']);
         $sale=$r['sale'];$o=cm_order($sale);
         ['amount'=>$amount,'bonus'=>$bonus]=cm_return_value($r);
-        $product=q_val('SELECT product FROM cm_line WHERE id=?',[$r['line']]);
-        if($restock)cm_move($product,$restock,"Возврат №$id по заказу №$sale",$actor);
+        if($restock)cm_package_restore(q_one('SELECT * FROM cm_line WHERE id=?',[$r['line']]),
+            $restock,"Возврат №$id по заказу №$sale",$actor);
         $unit_offset=q_val('SELECT COALESCE(SUM(qty),0) FROM cm_return WHERE line=? AND restock IS NOT NULL',[$r['line']]);
         q_upd('cm_return',compact('restock','amount','bonus','decision','unit_offset')+['inspected'=>time(),'inspector'=>$actor,'updated'=>time()],$id);
         if($amount)cm_entry($o['customer'],$sale,"К возврату по заявке №$id",$amount,0,"due:$id");

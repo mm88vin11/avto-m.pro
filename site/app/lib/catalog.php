@@ -900,11 +900,15 @@ function shop_checkout_open():bool {
     $smtp=mail_conf();
     return !empty($smtp['host'])&&!empty($smtp['from']);
 }
+function shop_sale_reset():void {
+    $GLOBALS['shop_stock_revision']=($GLOBALS['shop_stock_revision']??0)+1;
+}
 function shop_sale_view(array $p):array {
     if(defined('AVTOM_AUDIT_DB'))return $p;
-    static $items;
-    if(!isset($items)){
-        $items=array_column(q_all('SELECT product,qty,buffer,price FROM cm_stock'),null,'product');
+    static $items,$loaded;
+    if(!isset($items)||$loaded!==($GLOBALS['shop_stock_revision']??0)){
+        $loaded=$GLOBALS['shop_stock_revision']??0;
+        $items=array_column(q_all('SELECT product,qty,buffer,price FROM cm_sale_stock'),null,'product');
     }
     $s=$items[$p['id']]??null;
     if(!$s)return $p;

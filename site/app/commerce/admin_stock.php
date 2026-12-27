@@ -2,7 +2,7 @@
 if (!defined('AVTOM')) exit;
 
 if(cm_wh_header('stock',$result))return;
-if($pid&&is_owner())echo '<div class="cm-actions"><a href="/admin/commerce/inventory?sku='.rawurlencode($sku).'">Сверить остатки с площадками</a></div>';
+if($pid&&is_owner())echo '<div class="cm-actions"><a href="/admin/commerce/packages?sku='.rawurlencode($sku).'">Складской комплект</a><a href="/admin/commerce/inventory?sku='.rawurlencode($sku).'">Сверить остатки с площадками</a></div>';
 if(!$pid):
     $f=cm_wh_filters('stock',$_GET);
     [$sql,$args,$order]=cm_wh_sql('stock',$f);
@@ -19,7 +19,7 @@ if(!$pid):
 <section class="cm-sheet">
 <div class="cm-row"><h2>Остатки магазина · <?= $page['total'] ?></h2><div class="cm-actions">
 <?php if(admin_can('products')): ?><a href="/admin/products">Каталог</a><?php endif ?>
-<?php if(is_owner()): ?><a href="/admin/commerce/inventory">Сверить с площадками</a><a href="/admin/commerce/purchase">Закупки</a><a class="cm-button" href="<?= h(cm_wh_url('stock',$f+['wh_export'=>'list'])) ?>">Скачать CSV</a><?php endif ?>
+<?php if(is_owner()): ?><a href="/admin/commerce/packages">Комплекты</a><a href="/admin/commerce/inventory">Сверить с площадками</a><a href="/admin/commerce/purchase">Закупки</a><a class="cm-button" href="<?= h(cm_wh_url('stock',$f+['wh_export'=>'list'])) ?>">Скачать CSV</a><?php endif ?>
 </div></div>
 <form method="get" class="cm-grid">
 <?= cm_field('q','Артикул, товар или бренд',$f['q'],'search',false).cm_select('status','Остаток',CM_WH_STOCK,$f['status']) ?>
@@ -36,8 +36,8 @@ if(!$pid):
 <td data-title="Товар"><div><a href="?sku=<?= $url ?>"><b><?= h($row['sku']) ?></b></a> <?= h($row['brand']) ?><small><?= h($row['name']) ?><?= $row['published']?'':' · Черновик' ?></small>
 <?php if(is_owner()): ?><div class="cm-actions"><a href="/admin/commerce/cost?sku=<?= $url ?>">Цена</a><a href="/admin/commerce/suppliers?sku=<?= $url ?>">Поставщики</a></div><?php endif ?>
 </div></td>
-<td data-title="Свободно"><?= $row['qty']??'—' ?></td>
-<td data-title="Запас"><?= $row['buffer']??'—' ?></td>
+<td data-title="Свободно"><?= !empty($row['package_version'])?'По деталям':($row['qty']??'—') ?></td>
+<td data-title="Запас"><?= !empty($row['package_version'])?'—':($row['buffer']??'—') ?></td>
 <td data-title="В продаже"><strong><?= !$row['revision']?'Без учёта':($row['qty']<0?'Дефицит '.(-$row['qty']):max(0,$row['qty']-$row['buffer'])) ?></strong></td>
 <td data-title="Каналы"><small><?= h(implode(', ',$links[$row['id']]??['Только сайт'])) ?></small></td>
 <td data-title="Обновлено"><small><?= $row['updated']?cm_time($row['updated']):'—' ?></small></td></tr>
@@ -49,15 +49,27 @@ if(!$pid):
 <div class="cm-actions"><a href="/admin/commerce/stock">Все остатки</a>
 <?php if(is_owner()): ?><a href="/admin/commerce/suppliers?sku=<?= rawurlencode($sku) ?>">Предложения поставщиков</a><a href="/admin/commerce/purchase?q=<?= rawurlencode($sku) ?>">Закупки товара</a><?php endif ?></div>
 <?php
-$s=q_one('SELECT * FROM cm_stock WHERE product=?',[$pid]);
+$s=q_one('SELECT * FROM cm_sale_stock WHERE product=?',[$pid]);
 ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Остаток на складе</h2><strong><?= $s?'Для продажи '.max(0,$s['qty']-$s['buffer']).' шт.':'Учёт не начат' ?></strong></div>
+<?php if(!empty($s['package_version'])): ?>
+<p>Сборка по деталям. Страховой запас учитывается у каждой детали. В CSV готовый комплект не входит.</p>
+<?php foreach(cm_package_parts($pid) as $part): ?>
+<div class="cm-row"><a href="?sku=<?= rawurlencode($part['sku']) ?>"><?= h($part['sku']) ?></a>
+<strong><?= $part['units'] ?> шт. на комплект</strong></div>
+<?php endforeach ?>
+<?php if(is_owner()): ?><a href="/admin/commerce/cost?sku=<?= rawurlencode($sku) ?>">Управление ценой</a><?php endif ?>
+<?php else: ?>
 <p>Укажите свободное количество без уже принятых заказов. Страховой запас останется на складе. Новые заказы спишутся один раз.</p>
 <?= cm_form('stock',['id'=>$pid,'rev'=>$s['revision']??0]+(is_owner()?['seen_price'=>$s['price']??'']:[])).cm_field('qty','Свободно, шт.',$s['qty']??'','number',true,'min="0"').cm_field('buffer','Страховой запас, шт.',$s['buffer']??0,'number',true,'min="0"') ?>
 <?php if(is_owner())echo cm_field('price','Цена заказа, ₽',$s&&$s['price']?cm_decimal($s['price']):'','money',false,'placeholder="Из каталога"'); ?>
 <?= cm_end('Сохранить остаток') ?>
 <?php if(is_owner())cm_empty('Пустая цена берётся из каталога. Цены действующих объявлений при этом не меняются.'); ?>
+<?php endif ?>
+<?php foreach(q_all('SELECT p.sku,i.units FROM cm_package_parts i JOIN products p ON p.id=i.product WHERE i.component=? ORDER BY p.sku',[$pid]) as $parent): ?>
+<div class="cm-row"><a href="?sku=<?= rawurlencode($parent['sku']) ?>">Входит в <?= h($parent['sku']) ?></a><span><?= $parent['units'] ?> шт. на комплект</span></div>
+<?php endforeach ?>
 </section>
 <section class="cm-sheet"><h2>Куда передавать количество</h2>
 <?php $links=q_all('SELECT * FROM cm_link WHERE product=?',[$pid]);

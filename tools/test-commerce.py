@@ -32,12 +32,12 @@ with tempfile.TemporaryDirectory(prefix='avtom_test_') as temp:
     else:install(src,site)
     (site/'app/config.php').write_text("""<?php return ['data_dir'=>dirname(__DIR__,2).'/data','site_url'=>'https://merchant.example.invalid','dev'=>true,'commerce'=>['test'=>true]];""")
     if args.upgrade_from:
-        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(!in_array(q_val('PRAGMA user_version'),[33,34,35,36,37,38],true))exit(2);
+        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(!in_array(q_val('PRAGMA user_version'),[33,34,35,36,37,38,39,40],true))exit(2);
 setting_save('upgrade_sentinel','keep');echo "Existing catalog ",q_val('SELECT count(*) FROM products'),PHP_EOL;"""],cwd=site,check=True)
         install(src,site)
     subprocess.run(php+[str(project/'tools/commerce-test.php'),'upgrade' if args.upgrade_from else 'clean'],cwd=site,check=True)
     subprocess.run(php+['app/jobs/commerce.php'],cwd=site,check=True)
-    assert b'"schema": 39' in subprocess.check_output(php+['app/jobs/commerce.php','--check'],cwd=site)
+    assert b'"schema": 41' in subprocess.check_output(php+['app/jobs/commerce.php','--check'],cwd=site)
 
 if args.browser or args.supply_browser or args.pick_browser or args.listing_browser or args.crm_browser or args.buyer_browser:
     import secrets, socket, time

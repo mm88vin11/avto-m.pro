@@ -4,6 +4,7 @@ if (!defined('AVTOM')) exit;
 require_once APP_DIR.'/lib/marketplace.php';
 require_once __DIR__.'/catalog.php';
 require_once __DIR__.'/orders.php';
+require_once __DIR__.'/packages.php';
 require_once __DIR__.'/gateway.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/marketing.php';
@@ -30,6 +31,7 @@ require_once __DIR__.'/delivery_points.php';
 require_once __DIR__.'/performance.php';
 require_once __DIR__.'/phone.php';
 require_once __DIR__.'/refund_api.php';
+require_once __DIR__.'/receipt_review.php';
 require_once __DIR__.'/supplier_requests.php';
 
 const CM_MARKETS=['site'=>'Сайт','wb'=>'Wildberries','ozon'=>'Ozon','ym'=>'Яндекс Маркет','avito'=>'Авито'];

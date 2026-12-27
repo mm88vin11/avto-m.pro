@@ -5,7 +5,7 @@ require_once __DIR__.'/core.php';
 require_once __DIR__.'/forms.php';
 require_once __DIR__.'/admin_actions.php';
 $tabs=['orders'=>'Заказы','requests'=>'Запросы поставки','fbo'=>'Склады площадок','stock'=>'Остатки','messages'=>'Вопросы, отзывы и чаты','returns'=>'Возвраты'];
-if(is_owner())$tabs=['overview'=>'Рабочий день','finance'=>'Финансы','cost'=>'Цены и маржа']+$tabs+['inventory'=>'Сверить остатки','suppliers'=>'Поставщики','purchase'=>'Закупки','cards'=>'Карточки','crm'=>'Клиенты и акции','jobs'=>'Очередь','connections'=>'Подключения'];
+if(is_owner())$tabs=['overview'=>'Рабочий день','finance'=>'Финансы','cost'=>'Цены и маржа']+$tabs+['inventory'=>'Сверить остатки','packages'=>'Складские комплекты','suppliers'=>'Поставщики','purchase'=>'Закупки','cards'=>'Карточки','crm'=>'Клиенты и акции','jobs'=>'Очередь','connections'=>'Подключения'];
 $tab=$a[1]??array_key_first($tabs);
 if(!isset($tabs[$tab])||count($a)>2)not_found();
 $actor=admin_user()['name'].' · №'.admin_user()['id'];

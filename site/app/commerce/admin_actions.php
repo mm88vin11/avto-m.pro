@@ -8,6 +8,8 @@ function cm_admin_action(array $v,string $actor):array {
     if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
     if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','return','parcel'],true),'Это действие доступно владельцу.');
+    if($op==='receipt_review')return cm_receipt_action($v,$actor);
+    if(str_starts_with($op,'package_'))return cm_package_action($v,$actor);
     if(str_starts_with($op,'supplier_rest_'))return cm_supplier_rest_action($v,$actor);
     if($op==='preview'&&isset($v['search_option'])){
         $v['task']='listing_options';$v['attribute']=cm_listing_id($v['search_option']);

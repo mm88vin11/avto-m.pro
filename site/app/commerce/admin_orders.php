@@ -87,7 +87,7 @@ $work=!$batch&&!$partial&&in_array($o['state'],['new','packing'],true);
 if(is_owner()&&$o['state']==='done')echo '<a href="/admin/commerce/finance?sale='.$id.'">Расчёт прибыли</a>';
 if($n=q_val('SELECT count(*) FROM cm_return WHERE sale=?',[$id]))echo '<a href="/admin/commerce/returns?sale='.$id.'">Заявки на возврат · '.$n.'</a>'; ?></div>
 <div class="cm-row"><span>Товары <?= cm_rub($o['subtotal']) ?></span><span>Скидка <?= cm_rub($o['discount']) ?></span><span>Бонусы <?= cm_rub($o['bonus']) ?></span><span>Доставка <?= cm_rub($o['freight']) ?></span><strong>Итого <?= cm_rub($o['total']) ?></strong><b><?= CM_PAY[$o['payment']] ?></b></div>
-<?php cm_refund_list($id);cm_timeline($id); ?>
+<?php cm_refund_list($id);cm_timeline($id);if($siteOrder&&is_owner())cm_receipt_panel($id); ?>
 <?php
 $invoice=is_owner()&&$siteOrder?q_one("SELECT * FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$id]):null;
 if($invoice): ?>
@@ -125,7 +125,7 @@ if($invoice): ?>
 <?php endif ?>
 <?= cm_form('pick',['id'=>$id,'stamp'=>cm_pick_stamp($o)],'cm-stack') ?>
 <?php foreach($lines as $l): ?>
-<div class="cm-row"><div><a href="/admin/commerce/stock?sku=<?= rawurlencode($l['sku']) ?>"><?= h($l['sku']) ?></a><small><?= h($l['title']) ?></small></div>
+<div class="cm-row"><div><a href="/admin/commerce/stock?sku=<?= rawurlencode($l['sku']) ?>"><?= h($l['sku']) ?></a><small><?= h($l['title']) ?></small><?= cm_package_note($l['id'],$l['qty']) ?></div>
 <span><?= $l['qty'] ?> шт. × <?= cm_rub($l['price']) ?></span>
 <?= $work?cm_check('picked['.$l['id'].']','В сборке',$l['picked']===$l['qty']):($l['picked']?'Собрано '.$l['picked'].' шт.':'') ?></div>
 <?php endforeach ?>

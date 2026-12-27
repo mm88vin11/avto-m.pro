@@ -74,7 +74,7 @@ $complete=$d['qty']>0&&$d['qty']===$d['picked'];
 <?php if($blocked): ?><p class="cm-warning">Исключите заказ из подбора. Текущий статус · <?= CM_STATE[$o['state']] ?>. Проверьте артикулы и количество.</p><?php endif ?>
 <?php foreach($d['groups'] as $g): if($g['sale']!==$sale)continue; ?>
 <div class="cm-row">
-<div><strong><?= h($g['sku']) ?></strong><small><?= h($g['title']) ?></small><?php if($g['codes']): ?><small>Штрихкод · <?= h(implode(', ',$g['codes'])) ?></small><?php endif ?></div>
+<div><strong><?= h($g['sku']) ?></strong><small><?= h($g['title']) ?></small><?= cm_package_note($g['lines'][0]['id'],$g['qty']) ?><?php if($g['codes']): ?><small>Штрихкод · <?= h(implode(', ',$g['codes'])) ?></small><?php endif ?></div>
 <b><?= $g['picked']===$g['qty']?'Собрано':'Проверено' ?> <?= $g['picked'] ?> из <?= $g['qty'] ?> шт.</b>
 <?php if($mine&&$g['picked']&&!$d['blocked']): ?>
 <details><summary>Исправить</summary>

@@ -1,6 +1,6 @@
 <?php
 if(PHP_SAPI!=='cli'||!defined('AVTOM')||!cfg('dev')||!cm_cfg('test'))exit(2);
-$tabs=array_flip(['overview','orders','requests','stock','returns','inventory','cards','messages','fbo','crm','cost','finance','suppliers','purchase','jobs','connections']);
+$tabs=array_flip(['overview','orders','requests','stock','returns','inventory','packages','cards','messages','fbo','crm','cost','finance','suppliers','purchase','jobs','connections']);
 foreach($tabs as $tab=>$idx){
     $v=cm_business_links($tabs,$tab,[]);
     check(isset($v['nav'][$v['active']]));

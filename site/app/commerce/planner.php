@@ -49,7 +49,7 @@ function cm_plan_sale(array $r,array $params):array {
         }catch(DomainException $e){/* A very large profit goal can be out of range even when this sale is valid. */}
     }
     $safePrice=max($unit['safeFloor'],$unit['markupPrice'],!empty($fees['ignore_median'])?0:($r['median']??0));
-    $available=max(0,(int)($r['stock']['qty']??0)-(int)($r['stock']['buffer']??0));
+    $available=max(0,(int)($r['stock']['sale_qty']??$r['stock']['qty']??0)-(int)($r['stock']['buffer']??0));
     $short=isset($r['stock']['qty'])?max(0,$count-$available):null;
     $maxPct=$base>=$safePrice?intdiv(($base-$safePrice)*10000,$base):null;
     $meets=$profit>=$params['target'];

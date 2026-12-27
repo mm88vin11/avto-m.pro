@@ -12,7 +12,7 @@ $lines=q_all('SELECT * FROM cm_line WHERE sale=?',[$id]);
 <?php if($sale['recipient']): ?><p>Получатель · <?= h($sale['recipient'].' · '.$sale['phone']) ?></p><?php endif ?>
 <?php if($sale['market']!=='site'): ?><p>Номер площадки · <?= h($sale['remote']) ?></p><?php endif ?>
 <p><?= count($lines) ?> поз. · <?= array_sum(array_column($lines,'qty')) ?> шт. · <?= CM_PAY[$sale['payment']] ?></p>
-<?php foreach($lines as $l): ?><div class="cm-row"><?= cm_check('item',$l['sku'].' · '.$l['title'],$l['picked']===$l['qty']) ?><b><?= $l['qty'] ?> шт.</b></div><?php endforeach ?>
+<?php foreach($lines as $l): ?><div class="cm-row"><?= cm_check('item',$l['sku'].' · '.$l['title'],$l['picked']===$l['qty']) ?><b><?= $l['qty'] ?> шт.</b><?= cm_package_note($l['id'],$l['qty']) ?></div><?php endforeach ?>
 <p>Собрал ______________________ Дата ______________</p>
 <p>Проверил ____________________ Дата ______________</p>
 <?php else: foreach($lines as $l): for($i=1;$i<=min(500,$l['qty']);$i++): ?>

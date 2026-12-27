@@ -45,7 +45,7 @@ function cm_inventory_select(array $c,array $ids):array {
     foreach($ids as $key=>$rev){
         $id=cm_int($key,1,2147483647);
         $r=q_one('SELECT l.*,s.revision,s.qty,s.buffer,p.sku FROM cm_link l JOIN products p ON p.id=l.product
-            JOIN cm_stock s ON s.product=l.product WHERE l.id=? AND l.market=? AND l.shop=? AND l.enabled=1',[$id,$c['market'],$c['shop']]);
+            JOIN cm_sale_stock s ON s.product=l.product WHERE l.id=? AND l.market=? AND l.shop=? AND l.enabled=1',[$id,$c['market'],$c['shop']]);
         cm_require($r&&!isset($items[$id])&&$r['revision']>0&&$r['binding_rev']===cm_int($rev,1,2147483647),
             'Привязка изменилась, отключена или принадлежит другому магазину. Обновите список.');
         cm_link_values($r['market'],$r['shop'],$r['remote'],$r['warehouse']);

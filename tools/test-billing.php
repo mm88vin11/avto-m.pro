@@ -178,6 +178,7 @@ try{
                 'paymentStatus'=>$wrong==='refund'?'PARTIALLY_REFUNDED':'CAPTURED','orderAmount'=>cm_decimal($total+($wrong==='amount'?1:0)),
                 'paymentMethod'=>['methodType'=>$wrong==='method'?'SPLIT':'CARD']]+$request]];
             $r=['id'=>'qa-'.$method,'status'=>'succeeded','paid'=>true,'test'=>$wrong!=='test','metadata'=>$request['metadata'],
+                'receipt_registration'=>$method==='sbp'?'canceled':'succeeded',
                 'amount'=>$request['amount'],'recipient'=>['account_id'=>$account],'payment_method'=>$request['payment_method_data']];
             if($wrong==='method')$r['payment_method']['type']='cash';
             if($wrong==='refund')$r['refunded_amount']=['value'=>'0.01','currency'=>'RUB'];
@@ -206,9 +207,10 @@ try{
         $errors=['seller','amount','session','currency','method','refund'];
         if(!$ya)$errors=array_merge($errors,['test','missing','unpaid']);
         foreach($errors as $wrong){
-            reject(fn()=>cm_verify_payment($p['id']));check($invoice($id)['state']==='pending');
+            reject(fn()=>cm_verify_payment($p['id']));check($invoice($id)['state']==='pending'&&$invoice($id)['receipt_registration']===null);
         }
         check(cm_order($id)['payment']==='pending');$wrong=false;check(cm_verify_payment($p['id'])==='paid');
+        check($invoice($id)['receipt_registration']===($ya?null:($method==='sbp'?'canceled':'succeeded')));
     }
     $cfg['payments']['ozon']=['enabled'=>true,'url'=>'https://adapter.example.invalid/pay','token'=>'fixture','hosts'=>[$host]];
     check(!cm_billing_ready('ozon',['refund_api'=>true]+$cfg['payments']['ozon']));

@@ -121,15 +121,15 @@ function cm_payback_poll(int $id):string {
     $due=cm_payback_due($a['sale'],$a['claim']);$p=$due['p'];
     cm_require($p['id']===$a['payment']&&$due['amount']===$a['amount']&&$due['prior']===$a['prior'],'Расчёт возврата изменился. Проверьте заказ.');
     $g=cm_billing_config($p);
-    [$state,$external]=cm_payback_operation($a,$p,$g,false);
+    [$state,$external,$receipt_registration]=cm_payback_operation($a,$p,$g,false)+[2=>null];
     if($state==='pending')throw new CmTransient('Возврат ещё не подтверждён. Сверьте статус у оператора.');
     cm_payback_seen($a,$external);
-    return cm_tx(function()use($a,$id,$state,$external){
+    return cm_tx(function()use($a,$id,$state,$external,$receipt_registration){
         $now=q_one('SELECT * FROM cm_payback WHERE id=?',[$id]);
         if(in_array($now['state'],['succeeded','cancelled'],true))return $now['state'];
         cm_payback_seen($now,$external);
         cm_require(in_array($state,['succeeded','cancelled'],true),'Проверьте результат возврата.');
-        q_upd('cm_payback',compact('state','external')+['updated'=>time()],$id);
+        q_upd('cm_payback',compact('state','external','receipt_registration')+['updated'=>time()],$id);
         // Removing the pending lock, registering the document, the ledger and
         // the claim transition all commit together.
         if($state==='succeeded'){
@@ -238,7 +238,7 @@ function cm_payback_yoo(array $a,array $p,array $g,bool $before):array {
     cm_require(($payment['id']??null)===$p['external']&&($payment['status']??'')==='succeeded'
         &&(!$before||($payment['refundable']??null)===true),'Платёж ЮKassa недоступен для возврата.');
     cm_yoo_check($p,$g,$payment,$sum+($state==='succeeded'?$a['amount']:0));
-    return [$state,$found];
+    return [$state,$found,!$before&&$found?cm_receipt_observed($r):null];
 }
 
 // Ozon Pay Checkout. refundOrder's empty response is never treated as a

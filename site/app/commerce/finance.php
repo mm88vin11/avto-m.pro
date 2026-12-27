@@ -87,7 +87,7 @@ function cm_fin_catalog(array $products,string $channel='site.0'):array {
     $rules=mp_discount_rules();$default=mp_discount_default();
     $plans=array_column(q_all("SELECT * FROM cm_price WHERE product IN ($set) AND channel=?",[$channel]),null,'product');
     $parts=array_column(q_all("SELECT c.product, SUM(o.cost*c.units) cost, MIN(o.updated) oldest,MIN(CAST(o.qty/c.units AS INTEGER)) capacity FROM cm_part c JOIN cm_offer o ON o.id=c.offer WHERE c.product IN ($set) GROUP BY c.product"),null,'product');
-    $stock=array_column(q_all("SELECT product,price,qty,buffer,revision FROM cm_stock WHERE product IN ($set)"),null,'product');
+    $stock=array_column(q_all("SELECT s.product,s.price,s.qty,s.buffer,s.revision,t.qty sale_qty FROM cm_stock s JOIN cm_sale_stock t ON t.product=s.product WHERE s.product IN ($set)"),null,'product');
     $fixed=array_flip(array_column(q_all("SELECT substr(key,14) AS id FROM settings WHERE key LIKE 'manual_price.%' AND value='true'"),'id'));
     $ttl=(int)cm_cfg('offer_ttl',86400);
     $rows=[];

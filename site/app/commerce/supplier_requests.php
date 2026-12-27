@@ -75,7 +75,7 @@ function cm_supply_items(array $requests):array {
     cm_wh_register();
     $args=implode(',',array_fill(0,count($codes),'?'));
     $matches=q_all("SELECT p.id,p.name,p.sku,p.slug,p.published,b.name brand,s.revision,s.qty,s.buffer,s.price
-        FROM products p JOIN brands b ON b.id=p.brand_id LEFT JOIN cm_stock s ON s.product=p.id
+        FROM products p JOIN brands b ON b.id=p.brand_id LEFT JOIN cm_sale_stock s ON s.product=p.id
         WHERE wh_upper(p.sku) IN ($args)",$codes);
     $cards=$matches?products_all(false,true,array_column($matches,'id'),false):[];
     $byCode=[];$out=[];

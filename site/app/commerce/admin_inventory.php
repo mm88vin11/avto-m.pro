@@ -51,7 +51,7 @@ $condition=match($filter){
     'diff'=>'i.actual<>i.site','same'=>'i.actual=i.site','empty'=>'i.actual IS NULL','error'=>"i.error<>''",default=>'1=1'};
 $sql="SELECT l.*,p.sku,p.name,s.qty,s.buffer,s.revision,i.scope,i.actual,i.checked,i.started,i.target,i.error,i.site,i.job,
     j.state AS job_state,j.error AS job_error
-    FROM cm_link l JOIN products p ON p.id=l.product LEFT JOIN cm_stock s ON s.product=l.product
+    FROM cm_link l JOIN products p ON p.id=l.product LEFT JOIN cm_sale_stock s ON s.product=l.product
     LEFT JOIN cm_inventory i ON i.id=l.id LEFT JOIN cm_job j ON j.uniq=i.job
     WHERE l.market=? AND l.shop=? AND $condition";
 $args=[$market,$shop];
