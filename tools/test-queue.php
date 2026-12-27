@@ -1,0 +1,68 @@
+<?php
+if(PHP_SAPI!=='cli'||!defined('AVTOM')||!cfg('dev')||!cm_cfg('test'))exit(2);
+
+$before=$GLOBALS['CFG']['commerce'];
+$a=$GLOBALS['avtom_admin_user']??null;
+db()->beginTransaction();
+try{
+    $cfg=&$GLOBALS['CFG']['commerce'];
+    $cfg['network']=false;
+    $now=time();
+    check(cm_worker_health()['health']==='off');
+    $cfg['network']=true;
+    q('DELETE FROM cm_worker_run');
+    q("UPDATE cm_job SET state='skipped' WHERE state IN ('running','retry','pending')");
+    check(cm_worker_health()['health']==='new');
+    $r=cm_worker_begin();
+    check(cm_worker_health()['health']==='busy');
+    $b=cm_worker_begin();
+    check(q_val('SELECT stage FROM cm_worker_run WHERE id=?',[$r])==='stopped');
+    cm_worker_end($b,2,3,1);
+    check(cm_worker_health()['health']==='ok');
+    check(cm_worker_health($now+370)['health']==='late');
+    $ts=strtotime('2027-02-01 00:01:59 UTC');
+    foreach(['00'=>0,'60'=>60,'9999999999'=>86400,'-02'=>0,'1 minute'=>0,'19.03'=>0,'24 hrs'=>0,'02:25'=>0] as $given=>$want)
+        check(cm_retry_delay((string)$given,$ts)===$want);
+    for($i=-3;$i<=1100;$i+=10)
+        check(cm_retry_delay(gmdate('D, d M Y H:i:s \G\M\T',$ts+$i),$ts)===max(0,$i));
+    foreach([200,201,204,299] as $code)cm_http_result($code,true,10);
+    foreach([0,301,302,401,403,404,408,409,422,429,500,503] as $code)reject(fn()=>cm_http_result($code,true,123));
+    try{cm_http_result(429,true,270);}catch(CmServiceWait $e){$wait=$e;}
+    check(isset($wait)&&$wait->delay===270);
+    check(cm_job_delay(['kind'=>'stock','attempts'=>0],$wait)===270);
+    check(cm_job_delay(['kind'=>'stock','attempts'=>8],$wait)===3600);
+    $p=$GLOBALS['pid'];
+    $wb=(int)q_val("SELECT id FROM cm_link WHERE product=? AND market='wb' AND shop=0",[$p]);
+    $ym=(int)q_val("SELECT id FROM cm_link WHERE product=? AND market='ym' AND shop=0",[$p]);
+    check($wb>0&&$ym>0);
+    $rev=(int)q_val('SELECT revision FROM cm_stock WHERE product=?',[$p]);
+    $unique=fn($link,$n)=>"stock:$link:$n";
+    $stock=static function($id,$n)use($unique){cm_queue('stock',$unique($id,$n),['link'=>$id,'revision'=>$n]);};
+    $stock($wb,0);
+    $stock($wb,$rev+1);
+    $stock($ym,$rev+1);
+    cm_queue('stock','inventory:qa:1',['link'=>$wb,'revision'=>0,'inventory'=>'qa']);
+    cm_queue('payment','payment:qa:1',['id'=>$wb]);
+    $scheduled=fn($k)=>q_val('SELECT next FROM cm_job WHERE uniq=?',[$k]);
+    $pay=$scheduled('payment:qa:1');$other=$scheduled($unique($ym,$rev+1));
+    check(cm_stock_fold()===1);
+    check(q_val('SELECT state FROM cm_job WHERE uniq=?',[$unique($wb,0)])==='skipped');
+    check(q_val("SELECT state FROM cm_job WHERE uniq='inventory:qa:1'")==='pending');
+    cm_stock_gate_apply(['kind'=>'stock','payload'=>cm_json(['link'=>$wb])],$wait);
+    $stock($wb,$rev+2);
+    check($scheduled($unique($wb,$rev+1))>=$now+270);
+    check($scheduled($unique($wb,$rev+2))>=$now+270);
+    check(cm_stock_gate_delay('wb',0)>260&&cm_stock_gate_delay('wb',2)===0);
+    check($scheduled($unique($ym,$rev+1))===$other&&$scheduled('payment:qa:1')===$pay);
+    cm_stock_gate_apply(['kind'=>'stock','payload'=>cm_json(['link'=>$wb])],new CmServiceWait(60,429));
+    check(cm_stock_job_wait($wb)>260);
+    check(cm_stock_fold()===0);
+    q("UPDATE cm_job SET next=? WHERE uniq='payment:qa:1'",[$now-640]);
+    check(cm_worker_health()['health']==='backlog');
+    q("UPDATE cm_job SET state='running',updated=? WHERE uniq='payment:qa:1'",[$now-940]);
+    check(cm_worker_health()['health']==='stuck');
+}finally{
+    db()->rollBack();
+    $GLOBALS['CFG']['commerce']=$before;
+    $GLOBALS['avtom_admin_user']=$a;
+}

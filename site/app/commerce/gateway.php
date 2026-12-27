@@ -14,8 +14,15 @@ function cm_http(string $verb,string $url,array $headers=[],?array $body=null,bo
         $headers[]='Content-Type: '.($form?'application/x-www-form-urlencoded':'application/json');
         curl_setopt($ch,CURLOPT_POSTFIELDS,$form?http_build_query($body,'','&'):cm_json($body));
     }
+    $retry=0;
     curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>$verb,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
         CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>18,CURLOPT_HTTPHEADER=>$headers,
+        CURLOPT_HEADERFUNCTION=>static function($c,$line)use(&$retry){
+            if(str_starts_with($line,'HTTP/'))$retry=0;
+            elseif(preg_match('/^(?:Retry-After|X-Ratelimit-Retry):(.+)$/iD',rtrim($line),$m))
+                $retry=max($retry,cm_retry_delay($m[1],time()));
+            return strlen($line);
+        },
         CURLOPT_WRITEFUNCTION=>static function($c,$chunk)use(&$raw,$max){
             if(strlen($raw)+strlen($chunk)>$max)return 0;
             $raw.=$chunk;return strlen($chunk);
@@ -34,10 +41,7 @@ function cm_http(string $verb,string $url,array $headers=[],?array $body=null,bo
             &&!parse_url($location,PHP_URL_USER),'Служба доставки вернула другой адрес запроса.');
         curl_setopt($ch,CURLOPT_URL,$location);
     }
-    if(!$success||$code>=500||in_array($code,[408,429],true))throw new CmTransient("Сервис временно недоступен ($code). Проверьте статус операции.");
-    if(in_array($code,[400,401,403,422],true))
-        throw new CmRequestRejected("Сервис отклонил запрос ($code). Проверьте реквизиты и обязательные поля.");
-    cm_require($code>=200&&$code<300,in_array($code,[401,403])?"Нет доступа ($code). Проверьте ключ, права и тариф.":"Сервис отклонил запрос ($code). Сверьте обязательные поля.");
+    cm_http_result($code,(bool)$success,$retry);
     if($binary)return $raw;
     if(trim($raw)==='')return [];
     $r=json_decode($raw,true);

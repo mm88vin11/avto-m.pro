@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 41;
+const DB_SCHEMA_VERSION = 42;
 
 function db() {
   static $pdo = null;
@@ -483,6 +483,13 @@ SQL);
   }
   if ($from<41) {
     foreach (['receipt_review'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<42) {
+    foreach (['queue'] as $module) {
       $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
       if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
       $pdo->exec($schema);

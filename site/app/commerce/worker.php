@@ -49,11 +49,11 @@ function cm_work(int $max=12,int $seconds=25):int {
         $n++;$err='';$delay=0;
         try{$state=cm_job($job)?'done':'skipped';}
         catch(Throwable $e){
+            if($e instanceof CmServiceWait)cm_stock_gate_apply($job,$e);
             $err=cm_safe($e);
             $retry=$e instanceof CmTransient&&in_array($job['kind'],$safe,true)&&$job['attempts']<match($job['kind']){'payment','refund_status'=>14,'ozon_import'=>10,'lookup'=>1,default=>5};
             $state=$retry?'retry':'review';
-            $delay=min(3600,30*(2**min(7,$job['attempts'])));
-            if($job['kind']==='accruals')$delay=max(65,$delay);
+            $delay=cm_job_delay($job,$e);
         }
         if($job['kind']==='accruals'&&$state==='review'){
             $input=json_decode($job['payload'],true);
@@ -144,7 +144,8 @@ function cm_retry_job(int $id,string $actor):void {
                 'По этому магазину уже есть более свежий запрос. Проверьте отчёты площадок.');
             q("UPDATE cm_charge_run SET state=?,reason='',updated=? WHERE id=?",[$r['pages']?'running':'queued',time(),$r['id']]);
         }
-        q("UPDATE cm_job SET state='pending',next=?,updated=?,error='',attempts=0 WHERE id=? AND state='review'",[time(),time(),$id]);
+        $wait=$job['kind']==='stock'?cm_stock_job_wait((int)(json_decode($job['payload'],true)['link']??0)):0;
+        q("UPDATE cm_job SET state='pending',next=?,updated=?,error='',attempts=0 WHERE id=? AND state='review'",[time()+$wait,time(),$id]);
         cm_log('Повтор операции','Задание №'.$id,$actor);
     });
 }

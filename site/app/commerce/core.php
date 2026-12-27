@@ -6,6 +6,7 @@ require_once __DIR__.'/catalog.php';
 require_once __DIR__.'/orders.php';
 require_once __DIR__.'/packages.php';
 require_once __DIR__.'/gateway.php';
+require_once __DIR__.'/queue.php';
 require_once __DIR__.'/billing.php';
 require_once __DIR__.'/marketing.php';
 require_once __DIR__.'/planner.php';
@@ -78,6 +79,7 @@ function cm_log(string $event,string $target,string $actor='Система'):voi
     q_ins('cm_event',compact('actor','event','target')+['created'=>time()]);
 }
 function cm_queue(string $kind,string $uniq,array $payload,int $delay=0):void {
+    if($kind==='stock'&&isset($payload['link']))$delay=max($delay,cm_stock_job_wait($payload['link']));
     q("INSERT INTO cm_job(kind,uniq,payload,state,next,created,updated) VALUES(?,?,?,'pending',?,?,?) ON CONFLICT(uniq) DO NOTHING",
         [$kind,$uniq,cm_json($payload),time()+$delay,time(),time()]);
 }

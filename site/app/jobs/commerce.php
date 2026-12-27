@@ -14,9 +14,20 @@ if(cm_cfg('network')!==true){
 }
 $lock=fopen(cfg('data_dir').'/commerce.lock','c');
 if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))exit;
+$run=null;$n=$m=$folded=0;$error=null;
 try{
     db();
+    $run=cm_worker_begin();
     $n=cm_sync_cycle(20);
+    $folded=cm_stock_fold();
+    q_upd('cm_worker_run',['stage'=>'queue','received'=>$n,'folded'=>$folded],$run);
     $m=cm_work(20,20);
     echo "Получено $n, обработано заданий $m\n";
-} finally {flock($lock,LOCK_UN);fclose($lock);}
+} catch(Throwable $e){
+    $error=$e;
+    fwrite(STDERR,"Обмен прервался. Проверьте состояние в разделе «Продажи → Очередь».\n");
+} finally {
+    if($run)cm_worker_end($run,$n,$m,$folded,$error);
+    flock($lock,LOCK_UN);fclose($lock);
+}
+if($error)exit(1);
