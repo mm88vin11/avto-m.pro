@@ -103,10 +103,13 @@ try{
         if($path==='orders/'.$uuid){
             check($method==='GET'&&!$body);
             if($mode==='waiting')return ['entity'=>['uuid'=>$uuid],'requests'=>[['type'=>'CREATE','state'=>'WAITING']]];
+            if(str_starts_with($mode,'invalid-'))return ['entity'=>['uuid'=>$uuid,'number'=>$mode==='invalid-number'?'wrong':"avtom-$id"],
+                'requests'=>[['type'=>'CREATE','state'=>'INVALID','date_time'=>$mode==='invalid-future'?'2099-01-05T01:00:00Z':'2026-01-05T01:00:00Z']]];
             $events=[['code'=>'CREATED','name'=>'Создано','date_time'=>'2026-01-05T00:00:00+0300']];
             if($mode==='done')$events[]=['code'=>'ACCEPTED_AT_PICK_UP_POINT','name'=>'Доступно для выдачи','date_time'=>'2026-01-05T00:00:00Z'];
             if($mode==='done')$events[]=['code'=>'DELIVERED','name'=>'Доставлено','date_time'=>'2026-01-05T04:00:00Z'];
-            return ['entity'=>['uuid'=>$uuid,'number'=>$mode==='wrong'?'other':"avtom-$id",'cdek_number'=>$point?'5555666':'5555444','statuses'=>$events]];
+            return ['entity'=>['uuid'=>$uuid,'number'=>$mode==='wrong'?'other':"avtom-$id",'cdek_number'=>$point?'5555666':'5555444',
+                'is_client_return'=>$mode==='client-return','statuses'=>$events]];
         }
         if($path==='print/barcodes'){
             check(cm_shipment($id)['print_requested']>0);
@@ -134,7 +137,10 @@ try{
     q('UPDATE cm_shipment SET next_check=0 WHERE sale=?',[$id]);cm_shipping_cycle();cm_shipping_cycle();
     $job=q_one('SELECT * FROM cm_job WHERE uniq=?',["shipping_status:$id"]);
     check($job['kind']==='shipping_status');
-    $mode='wrong';reject(fn()=>cm_job($job));$mode='waiting';reject(fn()=>cm_job($job));$mode='';check(cm_job($job));
+    foreach(['wrong','waiting','invalid-number','invalid-future','client-return'] as $mode){
+        reject(fn()=>cm_job($job));check(!cm_order($id)['tracking']&&!cm_shipment($id)['status']);
+    }
+    $mode='';check(cm_job($job));
     check(cm_order($id)['tracking']==='5555444'&&cm_shipment($id)['status']==='CREATED');
     $push=['type'=>'ORDER_STATUS','uuid'=>$uuid,'attributes'=>['number'=>"avtom-$id",'is_return'=>false,'cdek_number'=>'5555444',
         'code'=>'DELIVERED','status_date_time'=>'2026-01-05T04:00:00Z']];
@@ -214,6 +220,11 @@ try{
     $mode='error';reject(fn()=>cm_shipping_quote($id));$mode='limit';reject(fn()=>cm_shipping_quote($id));$mode='';
     check(cm_shipping_quote($id)['price']===35850);
     cm_shipping($id);reject(fn()=>cm_shipping($id));check(cm_order($id)['tracking']==='POST-2'&&$createCount===1);
+    foreach(['forming_failed','not_accepted_to_delivery'] as $blocked){
+        q('UPDATE cm_shipment SET status=? WHERE sale=?',[$blocked,$id]);
+        reject(fn()=>cm_state($id,'shipped','QA'));
+    }
+    q("UPDATE cm_shipment SET status='' WHERE sale=?",[$id]);
     reject(fn()=>cm_shipping_label($id));$mode='wrong';reject(fn()=>cm_shipping_status($id));$mode='';
     $mode='history-timeout';cm_shipping_status($id);
     check(cm_shipment($id)['history_errors']===1&&cm_shipment($id)['status']==='ready_for_shipping');

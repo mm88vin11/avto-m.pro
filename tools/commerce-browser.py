@@ -140,16 +140,27 @@ with sync_playwright() as pw:
   assert p.locator('.a-tour-card').first.is_visible()
   p.keyboard.press('Escape')
   print('PASS pricing, preview, commit, undo, paid pickup, actual costs, operating expenses and CSV',flush=True)
+  goto('/admin/commerce/finance?mix=1')
+  assert p.locator('.biz-mix').count()==1
+  p.get_by_text('Рассчитать акцию',exact=True).click()
+  inp('discount',5);inp('growth',10);inp('budget',50)
+  with p.expect_navigation(wait_until='domcontentloaded'):p.get_by_role('button',name='Рассчитать акцию',exact=True).click()
+  assert p.locator('#forecast').is_visible()
+  shoot('campaign')
+  goto('/admin/commerce/finance?mix=1')
+  p.locator('.biz-mix-detail summary').first.click()
+  p.get_by_text('Заказы и расходы',exact=True).first.click()
+  assert p.get_by_text('Открыть сверку №1',exact=True).count()==1
   goto('/admin/commerce/cards?sku=LAP-10488')
   send('creative')
-  assert p.locator('.cm-slide').count()==6
-  with p.expect_download() as down: p.get_by_text('Скачать слайды ZIP').click(force=True)
+  assert p.locator('.studio-slide').count()==6
+  with p.expect_download() as down: p.get_by_text('Скачать ZIP версии №').click(force=True)
   down.value.save_as(str(scr/'slides.zip'))
   inp('description','Проверенный текст для маркетплейса')
   send('card_edit')
   assert p.locator('textarea[name=description]').input_value()=='Проверенный текст для маркетплейса'
   assert db.execute('select count(*) from cm_draft').fetchone()[0]==2
-  r=p.request.get(url+p.get_by_text('Открыть готовый слайд 1',exact=True).get_attribute('href').replace('?','/admin/commerce/cards?',1))
+  r=p.request.get(url+p.locator('.studio-slide .studio-preview').first.get_attribute('href').replace('?','/admin/commerce/cards?',1))
   assert r.headers['content-type'].startswith('image/jpeg') and len(r.body())>5000
   goto('/admin/commerce/stock?sku=LAP-10488')
   p.evaluate("document.documentElement.setAttribute('data-theme','dark')")
@@ -182,7 +193,7 @@ with sync_playwright() as pw:
    goto(route)
    assert 'Ошибка сервера' not in p.locator('body').inner_text()
    print('existing',route,flush=True)
-  for tab in ['overview','fbo','inventory','finance','cost','stock','purchase','connections','orders','orders?id=1','stock?sku=LAP-10488','suppliers','returns','messages','crm','cost?sku=LAP-10488','cards?sku=LAP-10488','jobs']:
+  for tab in ['overview','fbo','inventory','finance','finance?mix=1','finance?mix=1&promo=1','finance?compare=1','cost','stock','purchase','connections','orders','orders?id=1','stock?sku=LAP-10488','suppliers','returns','messages','crm','cost?sku=LAP-10488','cards?sku=LAP-10488','jobs']:
    goto('/admin/commerce/'+tab)
    assert p.locator('.cm').count(),(tab,p.locator('body').inner_text()[:100])
    assert not p.locator('.cm [role=alert]').count(),p.locator('.cm [role=alert]').all_inner_texts()

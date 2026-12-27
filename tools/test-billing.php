@@ -31,6 +31,10 @@ try{
     reject(fn()=>$save($fiscal+$profile));reject(fn()=>$save(['receipt_confirm'=>1,'vat'=>'bad']+$fiscal+$profile));
     $save(['receipt_confirm'=>1]+$fiscal+$profile);
     check(cm_ready_payment($api)&&isset(cm_methods()[$api]));
+    $effective=cm_cfg('payments')[$api];
+    foreach(['enabled','sandbox','sbp','receipt','receipt_confirm','refund_api','refund_confirm'] as $flag)
+        check(!cm_billing_ready($api,[$flag=>'false']+$effective));
+    $cfg['network']='false';check(!cm_ready_payment($api));$cfg['network']=true;
     check(!str_contains(cm_json(cm_preflight()),'fixture-'));
     $GLOBALS['CFG']['dev']=false;
     foreach(['yoo','sbp','yandex','ozon-checkout'] as $method)check(!cm_billing_mode($method,['sandbox'=>true]));
@@ -114,6 +118,9 @@ try{
     $sign=hash('sha256',implode('|',[$credentials['access'],$p['external'],34,$p['nonce'],$total,'643',$credentials['notification_secret']]));
     cm_payment_hint(['requestSign'=>$sign]+$event);
     check($job($p['id'])['next']<=time()&&cm_order($id)['payment']==='pending');
+    q("UPDATE cm_job SET next=?,state='retry' WHERE uniq=?",[time()+600,'payment:'.$p['id']]);
+    cm_payment_hint(['requestSign'=>$sign]+$event);
+    check($job($p['id'])['state']==='retry'&&$job($p['id'])['next']>time()&&$invoice($id)['hint_received']>0);
     $result='STATUS_PAID';check(cm_job($job($p['id']))&&cm_order($id)['payment']==='paid');
     check(cm_verify_payment($p['id'])==='paid'&&q_val("SELECT count(*) FROM cm_ledger WHERE sale=? AND amount>0",[$id])===1);
     $mode='timeout';$id=$sale($api);reject(fn()=>cm_pay_open($id,$buyer));reject(fn()=>cm_pay_open($id,$buyer));
@@ -182,6 +189,20 @@ try{
             return $r;
         };
         cm_pay_open($id,$buyer);$p=$invoice($id);
+        $meta=['sale'=>(string)$id,'nonce'=>$p['nonce']];
+        $event=['event'=>'payment.succeeded','object'=>['id'=>$p['external'],'metadata'=>$meta,'paid'=>true]];
+        cm_payment_hint(['orderId'=>$p['external']]);
+        cm_payment_hint(['event'=>'refund.succeeded']+$event);
+        foreach([['id'=>'..'],['id'=>'other'],['id'=>[]],['metadata'=>['sale'=>'9999']+$meta],['metadata'=>['nonce'=>cm_id()]+$meta]] as $bad)
+            cm_payment_hint(['object'=>$bad+$event['object']]+$event);
+        check($invoice($id)['hint_received']===0&&$job($p['id'])['next']>time());
+        $cfg['network_lock']=true;cm_payment_hint($event);unset($cfg['network_lock']);
+        check($invoice($id)['hint_received']===0);
+        cm_payment_hint($event);
+        check(($invoice($id)['hint_received']>0)===!$ya&&($job($p['id'])['next']<=time())===!$ya);
+        check(cm_order($id)['payment']==='pending'&&json_decode($job($p['id'])['payload'],true)===['id'=>$p['id']]);
+        q("UPDATE cm_job SET next=? WHERE uniq=?",[time()+600,'payment:'.$p['id']]);
+        cm_payment_hint($event);check($job($p['id'])['next']>time());
         $errors=['seller','amount','session','currency','method','refund'];
         if(!$ya)$errors=array_merge($errors,['test','missing','unpaid']);
         foreach($errors as $wrong){
@@ -189,6 +210,23 @@ try{
         }
         check(cm_order($id)['payment']==='pending');$wrong=false;check(cm_verify_payment($p['id'])==='paid');
     }
+    $cfg['payments']['ozon']=['enabled'=>true,'url'=>'https://adapter.example.invalid/pay','token'=>'fixture','hosts'=>[$host]];
+    check(!cm_billing_ready('ozon',['refund_api'=>true]+$cfg['payments']['ozon']));
+    $id=$sale('ozon');$result='pending';$sent=[];
+    $cfg['http']=static function($verb,$url,$headers,$body)use(&$sent,&$result,$host){
+        check($verb==='POST'&&$url==='https://adapter.example.invalid/pay'&&$headers===['Authorization: Bearer fixture']);
+        if($body['action']==='payment.create'){
+            $sent=$body['data'];return ['ok'=>true,'result'=>['id'=>'contract-adapter','url'=>'https://'.$host.'/pay']];
+        }
+        check($body===['action'=>'payment.get','data'=>['id'=>'contract-adapter']]);
+        return ['ok'=>true,'result'=>['id'=>'contract-adapter','status'=>$result]+$sent];
+    };
+    check(cm_pay_open($id,$buyer)==='https://'.$host.'/pay');$p=$invoice($id);
+    foreach(['unknown','refunded','processing',null] as $result){
+        reject(fn()=>cm_verify_payment($p['id']));check($invoice($id)['state']==='pending');
+    }
+    $result='pending';check(cm_verify_payment($p['id'])==='pending');
+    $result='cancelled';check(cm_verify_payment($p['id'])==='cancelled'&&cm_order($id)['payment']==='pending');
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$saved;$GLOBALS['CFG']['dev']=$dev;$GLOBALS['avtom_admin_user']=$staff;unset($GLOBALS['cm_conn_cache']);

@@ -11,6 +11,8 @@ require_once __DIR__.'/planner.php';
 require_once __DIR__.'/channels.php';
 require_once __DIR__.'/worker.php';
 require_once __DIR__.'/customer.php';
+require_once __DIR__.'/client_history.php';
+require_once __DIR__.'/garage.php';
 require_once __DIR__.'/connections.php';
 require_once __DIR__.'/warehouse.php';
 require_once __DIR__.'/fulfill.php';

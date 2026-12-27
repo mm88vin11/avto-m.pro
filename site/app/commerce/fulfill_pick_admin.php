@@ -27,7 +27,9 @@ $log=q_all('SELECT * FROM cm_pick_action WHERE batch=? ORDER BY revision DESC LI
 $orders=$d['orders'];
 $saleOptions=[0=>'Определить по коду'];
 foreach($orders as $sale=>$o)$saleOptions[$sale]='№'.$sale.' · '.CM_MARKETS[$o['market']];
-$selected=cm_int($_GET['sale']??0,0,2147483647);
+$retry=($_POST['task']??'')==='fulfill_pick_scan'&&($_POST['stamp']??null)===$d['stamp'];
+$selected=$retry?($_POST['sale']??0):($_GET['sale']??0);
+if(!is_scalar($selected)||!isset($saleOptions[$selected]))$selected=0;
 $complete=$d['qty']>0&&$d['qty']===$d['picked'];
 ?>
 <section class="cm-sheet">
@@ -45,14 +47,14 @@ $complete=$d['qty']>0&&$d['qty']===$d['picked'];
 <div class="cm-row" id="scan"><strong>Собрано <?= $d['picked'] ?> из <?= $d['qty'] ?> шт.</strong>
 <?php if($mine): ?><a href="?pick_print=<?= $batchId ?>">Печать группы</a><?php endif ?>
 </div>
-<?php $last=$log[0]??null;if($last&&in_array($last['kind'],['scan','reduce'],true)): ?>
+<?php $last=$log[0]??null;if(empty($why)&&$last&&in_array($last['kind'],['scan','reduce'],true)): ?>
 <p class="cm-notice" role="status"><?= CM_PICK_ACTION[$last['kind']] ?> · заказ №<?= $last['sale'] ?> · <?= h($last['code']) ?> · <?= $last['qty'] ?> шт.</p>
 <?php endif ?>
 <?php if($mine&&!$complete): ?>
 <?= cm_form('fulfill_pick_scan',$fields,'cm-grid',$path) ?>
 <?= cm_select('sale','Заказ',$saleOptions,$selected) ?>
 <?= cm_field('qty','Количество за один раз',1,'number',true,'min="1" max="1000000" inputmode="numeric"') ?>
-<?= cm_field('code','Штрихкод или артикул','','text',true,'maxlength="100" autocomplete="off" spellcheck="false" enterkeyhint="done"'.(($last['kind']??'')==='scan'&&!$why?' autofocus':'')) ?>
+<?= cm_field('code','Штрихкод или артикул','','text',true,'maxlength="100" autocomplete="off" spellcheck="false" enterkeyhint="done"'.(($last['kind']??'')==='scan'&&empty($why)?' autofocus':'')) ?>
 <?= cm_end('Проверить и добавить') ?>
 <small>Введите код с упаковки или отсканируйте его в поле и нажмите Enter. Для одинаковых деталей в разных заказах сначала выберите заказ.</small>
 <?php elseif($mine): ?>

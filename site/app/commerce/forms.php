@@ -59,7 +59,10 @@ function cm_customer_order(array $o):void {
     }
     if($o['state']==='new'&&$o['payment']==='pending'&&!q_val("SELECT id FROM cm_payment WHERE sale=? AND state IN ('pending','opening')",[$id]))
         echo cm_form('cancel',['id'=>$id],'cm-row').cm_end('Отменить заказ',false,'data-confirm="Отменить заказ и освободить резерв?"');
-    echo '</article>';
+    echo '<div class="cm-actions"><a href="/account/balance?sale='.$id.'">Платежи и бонусы</a>';
+    if($o['market']==='site'&&in_array($o['state'],['done','cancelled'],true))
+        echo '<a class="cm-button" href="/checkout?repeat='.$id.'">Повторить заказ</a>';
+    echo '</div></article>';
 }
 function cm_destination(array $o):string {
     $label=cm_delivery_name($o);

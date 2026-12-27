@@ -1,0 +1,162 @@
+"""Check scanner input and paper picking lists. Run only via test-commerce.py --pick-browser."""
+import json
+import sqlite3
+import subprocess
+from playwright.sync_api import sync_playwright
+
+if not globals().get('isolated') or not here.name.startswith('avtom_test_') or not url.startswith('http://127.0.0.1:'):
+    raise SystemExit(2)
+scr.mkdir(parents=True,exist_ok=True)
+seed="""require 'site/app/lib/bootstrap.php';require APP_DIR.'/commerce/core.php';
+if(!cfg('dev')||!cm_cfg('test')||!str_starts_with(basename(getcwd()),'avtom_test_'))exit(2);
+$pass=q_val("SELECT pass_hash FROM users WHERE login='test-ops'");
+q_ins('users',['login'=>'pick-staff','pass_hash'=>$pass,'role'=>'manager','permissions'=>cm_json(['commerce']),'name'=>'Сборщик']);
+$cid=q_ins('cm_customer',['name'=>'Николай Петров','email'=>'pack@example.invalid','password'=>$pass,'verified'=>1,'created'=>time()]);
+$source=cm_supplier(['name'=>'Тест подбора','delay'=>0,'tiers'=>'0=20']);
+$offer=cm_offer($source,['sku'=>'00-PICK/78','brand'=>'Подбор','title'=>'Набор креплений капота','qty'=>12,'days'=>3,'cost'=>'100']);
+$product=cm_product_draft($offer);
+q_upd('products',['published'=>1],$product);
+q_ins('product_attrs',['product_id'=>$product,'attribute_id'=>q_val("SELECT id FROM attributes WHERE code='trade-ean'"),'value_text'=>'4006381333931']);
+cm_stock($product,12,1,13900,'QA');
+$orders=[];
+foreach([2,1] as $qty){
+    $in=['items'=>[['id'=>$product,'qty'=>$qty]]];
+    $orders[]=cm_checkout($cid,$in,cm_id(),hash('sha256',cm_json(cm_quote($cid,$in))));
+}
+$other=cm_product_draft(cm_offer($source,['sku'=>'SINGLE-PCK-12','brand'=>'Подбор','title'=>'Накладка','qty'=>8,'days'=>2,'cost'=>'20']));
+q_upd('products',['published'=>1],$other);
+cm_stock($other,4,0,4050,'QA');
+$in=['items'=>[['id'=>$other,'qty'=>2]]];
+$single=cm_checkout($cid,$in,cm_id(),hash('sha256',cm_json(cm_quote($cid,$in))));
+echo cm_json(compact('orders','product','single'));"""
+data=json.loads(subprocess.check_output(php+['-r',seed],cwd=here))
+db=sqlite3.connect(here/'data/avtom.sqlite')
+layouts=0
+errors=[]
+
+
+def go(path):
+    response=page.goto(url+path,wait_until='domcontentloaded')
+    assert response.status==200,(path,response.status)
+
+
+def verify(screen):
+    global layouts
+    page.evaluate('document.fonts.ready')
+    for width in (1440,768,320,375):
+        page.set_viewport_size({'width':width,'height':850})
+        overflow=page.evaluate('''[document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll('.cm form,.cm section,.cm table,.cm nav,.cm label')).filter(v=>v.clientWidth&&v.scrollWidth>v.clientWidth+3).map(i=>i.tagName+i.className+':'+i.scrollWidth+'>'+i.clientWidth)]''')
+        assert overflow[0]<=0 and len(overflow)==1,(screen,width,overflow)
+        layouts+=1
+        if width in (1440,375):
+            page.screenshot(path=scr/f'pick-{screen}-{width}.png',full_page=True)
+
+
+def form(task):
+    return page.locator('form').filter(has=page.locator('input[name=task][value=fulfill_pick_'+task+']'))
+
+
+def control(locator):
+    locator.evaluate("a=>a.scrollIntoView({block:'center',behavior:'instant'})")
+    return locator
+
+
+def follow(element):
+    with page.expect_navigation(wait_until='domcontentloaded'):
+        control(element).click()
+    assert not page.locator('.cm-warning[role=alert]').count(),page.locator('.cm-warning[role=alert]').all_inner_texts()
+
+
+def post(task):
+    target=form(task).first
+    if target.locator('[name=confirm]').count():
+        control(target.locator('[name=confirm]')).check()
+    follow(target.locator('button[type=submit]').first)
+
+
+def scan(code,sale=0,qty=1,error=''):
+    scanner=form('scan')
+    scanner.locator('[name=sale]').select_option(str(sale))
+    scanner.locator('[name=qty]').fill(str(qty))
+    field=scanner.locator('[name=code]')
+    field.fill(code)
+    with page.expect_navigation(wait_until='domcontentloaded'):
+        field.press('Enter')
+    alerts=page.locator('.cm-warning[role=alert]').all_inner_texts()
+    assert (error in ' '.join(alerts)) if error else not alerts,alerts
+
+
+def quantities():
+    return [r[0] for r in db.execute('SELECT picked FROM cm_line WHERE product=? ORDER BY sale',(data['product'],))]
+
+
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+    page=browser.new_page(locale='ru-RU',viewport={'width':375,'height':850},reduced_motion='reduce')
+    page.set_default_timeout(12000)
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith((url+'/','data:','blob:')) else r.abort())
+    page.on('pageerror',lambda err:errors.append(str(err)[:135]))
+    try:
+        first,second=data['orders']
+        go('/admin/login')
+        page.locator('[name=login]').first.fill('pick-staff')
+        page.locator('[name=password]').first.fill(pwd)
+        follow(page.locator('button[type=submit]').first)
+        go('/admin/commerce/orders?q=00-PICK%2F78')
+        skip=page.get_by_text('Пропустить',exact=True).first
+        if skip.is_visible():
+            skip.click()
+            skip.wait_for(state='hidden')
+        verify('orders')
+        for sale in data['orders']:
+            control(form('start').locator(f'[name="sales[{sale}]"]')).check()
+        post('start')
+        assert '?batch=' in page.url
+        group=page.url
+        verify('scan')
+        scan('4006381333931',error='нескольких заказах')
+        scan('UNKNOWN',first,error='Код не найден')
+        scan('00-PICK/78',second,2,error='Превышено количество')
+        assert quantities()==[0,0]
+        scan('4006381333931',first)
+        assert quantities()==[1,0]
+        follow(page.get_by_text('Печать группы',exact=True))
+        verify('print')
+        assert 'Проверено 1 из 2 шт.' in page.locator('main').inner_text()
+        assert 'Николай Петров' not in page.locator('main').inner_text()
+        page.emulate_media(media='print')
+        assert page.locator('[data-print]').is_hidden() and form('printed').is_hidden()
+        assert len(page.pdf(path=scr/'pick.pdf',format='A4'))>5000
+        page.emulate_media(media='screen')
+        assert db.execute("SELECT count(*) FROM cm_print WHERE sale IN (?,?)",data['orders']).fetchone()==(0,)
+        post('printed')
+        assert db.execute("SELECT count(*) FROM cm_print WHERE sale IN (?,?)",data['orders']).fetchone()==(2,)
+        scan('00-pick/78',first)
+        scan('4006381333931',second)
+        verify('complete')
+        control(page.get_by_text('Исправить',exact=True).first).click()
+        post('reduce')
+        assert quantities()==[1,1]
+        scan('00-PICK/78',first)
+        post('done')
+        assert quantities()==[2,1]
+        assert db.execute("SELECT count(*) FROM cm_order WHERE id IN (?,?) AND state='packed'",data['orders']).fetchone()==(2,)
+        assert db.execute('SELECT qty FROM cm_stock WHERE product=?',(data['product'],)).fetchone()==(9,)
+        assert page.url==group and not form('scan').count()
+        verify('history')
+        follow(page.get_by_text('Все группы',exact=True))
+        verify('list')
+        # A regular order may still be completed through the original whole-line checkboxes.
+        go('/admin/commerce/orders?id='+str(data['single']))
+        verify('single')
+        single=page.locator('form').filter(has=page.locator('input[name=task][value=pick]'))
+        control(single.locator('input[type=checkbox]')).check()
+        follow(single.locator('button[type=submit]'))
+        assert db.execute('SELECT picked FROM cm_line WHERE sale=?',(data['single'],)).fetchone()==(2,)
+        follow(page.get_by_text('Завершить сборку',exact=True))
+        assert db.execute('SELECT state FROM cm_order WHERE id=?',(data['single'],)).fetchone()==('packed',)
+        assert not errors,errors
+        print(f'PASS regular order, SKU, GTIN, corrections, paper quantities, PDF, print confirmation and {layouts} layout checks')
+    finally:
+        browser.close()
+        db.close()

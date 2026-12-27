@@ -45,6 +45,7 @@ $items=q_all("SELECT m.*,c.name,c.email FROM cm_mkt_status m JOIN cm_customer c 
 <div class="biz-report"><div>Получателей<strong><?= $record['audience'] ?></strong></div>
 <div>Бюджет бонусов<strong><?= cm_rub($record['audience']*$record['bonus']) ?></strong></div>
 <div>Начислено<strong><?= cm_rub($credited) ?></strong></div></div>
+<details><summary>Условия отбора получателей</summary><p><?= h(cm_crm_segment_text(json_decode($record['segment'],true)?:[])) ?></p></details>
 <p><?= nl2br(h($record['body'])) ?></p>
 <?php if($record['cancelled']): ?>
 <p class="cm-notice">Отменил <?= h($record['cancelled_by']) ?> · <?= cm_time($record['cancelled']) ?></p>
@@ -95,6 +96,7 @@ $input=$view['input']; ?>
 </div>
 <div class="cm-row"><strong><?= h($input['subject']) ?></strong>
 <span><?= $input['starts']?'Запуск '.cm_time($input['starts']).' по Москве':'Запуск после подтверждения' ?></span></div>
+<p><strong>Условия отбора</strong><br><?= h(cm_crm_segment_text($input['segment'])) ?></p>
 <p><?= nl2br(h($view['body'])) ?></p>
 <small>В конце письма будет личная ссылка для отписки. Перед отправкой ещё раз проверим согласие, выбранные условия и доступность промокода.</small>
 <?php if($view['coupon'])cm_empty('У промокода осталось применений — '.$view['coupon']['quota'].'. Применения не резервируются.');
@@ -184,9 +186,9 @@ foreach(q_all('SELECT * FROM cm_coupon WHERE quota>0 AND expires>=? ORDER BY exp
     cm_field('purchases_to','Покупок до',$values['purchases_to']??'','number',false,'min="0"').
     cm_field('bought_sku','Артикул в полученном заказе',$values['bought_sku']??'','text',false,'maxlength="120"') ?>
 </div>
-<div class="biz-fields">
-<?= cm_select('previous','Аудитория принятого почтой письма',$previous,$values['previous']??'').
-    cm_field('quiet_days','Без писем об акциях за последние дни',$values['quiet_days']??'','number',false,'min="0" max="365"') ?>
+<div class="cm-grid">
+<?= cm_select('previous','Получатели прошлой рассылки',$previous,$values['previous']??'').
+    cm_field('quiet_days','Перерыв между письмами, дней',$values['quiet_days']??'','number',false,'min="0" max="365"') ?>
 </div>
 <small>Учитываются полученные заказы сайта с положительной суммой после вычета возвратов. Артикул ищем целиком в составе такого заказа. Оборот включает доставку. При ограничении частоты также пропускаем начатые отправки с неизвестным результатом.</small>
 <h3>Содержание и запуск</h3>

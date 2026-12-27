@@ -39,15 +39,18 @@ function cm_pick_event(int $batch,int $revision,string $actor,string $kind,?int 
 }
 
 // Use catalog GTIN fields only. Marketplace IDs, seller codes and size IDs are not barcodes.
-function cm_pick_codes(?array $products):array {
+function cm_pick_codes(?array $products,?string $needle=null):array {
     if($products===[])return [];
     $ids=[];
     foreach(q_all('SELECT id,code,name FROM attributes') as $a)if(product_trade_code_group($a)==='trade-ean')$ids[]=$a['id'];
     if(!$ids)return [];
     $where='attribute_id IN ('.implode(',',$ids).')';
     if($products!==null)$where.=' AND product_id IN ('.implode(',',array_map('intval',$products)).')';
+    // Each valid GTIN-8/12/13/14 spelling has the same last eight digits. Decode only possible collisions.
+    $params=[];
+    if($needle!==null){$where.=' AND instr(value_text,?)>0';$params[]=substr($needle,-8);}
     $out=[];
-    foreach(q('SELECT product_id,value_text FROM product_attrs WHERE '.$where.' ORDER BY product_id,attribute_id') as $attr){
+    foreach(q('SELECT product_id,value_text FROM product_attrs WHERE '.$where.' ORDER BY product_id,attribute_id',$params) as $attr){
         foreach(preg_split('/[,;\s]+/u',(string)$attr['value_text'],-1,PREG_SPLIT_NO_EMPTY) as $value){
             $gtin=mp_verified_gtins([$value])[0]??null;
             if($gtin!==null)$out[$attr['product_id']][$gtin]=$value;
@@ -66,7 +69,7 @@ function cm_pick_identify(string $code,array $groups):int {
     // Also reject collisions with another product outside the selected orders.
     cm_wh_register();
     foreach(q('SELECT id FROM products WHERE wh_upper(sku)=?',[$code]) as $p)$matches[$p['id']]=true;
-    if($gtin!==null)foreach(cm_pick_codes(null) as $product=>$codes)if(isset($codes[$gtin]))$matches[$product]=true;
+    if($gtin!==null)foreach(cm_pick_codes(null,$gtin) as $product=>$codes)if(isset($codes[$gtin]))$matches[$product]=true;
     cm_require(count($matches)===1,'Один код относится к нескольким товарам. Проверьте точный артикул и исправьте штрихкоды в каталоге.');
     return (int)array_key_first($matches);
 }

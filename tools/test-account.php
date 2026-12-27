@@ -1,0 +1,77 @@
+<?php
+if(PHP_SAPI!=='cli'||!defined('AVTOM')||!cfg('dev')||!cm_cfg('test'))exit(2);
+
+db()->beginTransaction();
+try{
+    $u=q_ins('cm_customer',['name'=>'Покупатель','email'=>'buyer-own@example.invalid','password'=>'invalid','verified'=>1,'created'=>time()]);
+    $v=q_ins('cm_customer',['name'=>'Второй','email'=>'buyer-else@example.invalid','password'=>'invalid','verified'=>1,'created'=>time()]);
+    $prod=$GLOBALS['pid'];
+    cm_stock($prod,12,1,23598,'QA');
+    $in=['items'=>[['id'=>$prod,'qty'=>3]],'method'=>'offline','delivery'=>'pickup','phone'=>'+79990000001','recipient'=>'Покупатель'];
+    $quote=cm_quote($u,$in);
+    $sale=cm_checkout($u,$in,cm_id(),hash('sha256',cm_json($quote)));
+    reject(fn()=>cm_repeat_catalog($u,$sale));
+    cm_paid($sale,$quote['total'],'qa-repeat');
+    cm_paid($sale,$quote['total'],'qa-repeat');
+    cm_state($sale,'cancelled','QA');
+    cm_entry($u,$sale,'Выплата',-$quote['total'],0,"refund:$sale");
+    cm_entry($u,$sale,'Начислено',0,200,'buyer:give');
+    cm_entry($u,$sale,'Потрачено',0,-180,'buyer:use');
+    cm_entry($v,null,'Другой',0,200,'buyer:foreign');
+    $report=cm_wallet_report($u,['days'=>30,'sale'=>$sale]);
+    check($report['total']===6&&count($report['lines'][$sale])===1);
+    foreach(['incoming','spent','refunded'] as $name)check($report['totals'][$name]===$quote['total'],$name);
+    check($report['totals']['added']===200&&$report['totals']['used']===180);
+    foreach(['in'=>1,'out'=>1,'paid'=>1,'due'=>1,'bonus'=>2] as $type=>$n)check(cm_wallet_report($u,['flow'=>$type])['total']===$n);
+    reject(fn()=>cm_wallet_report($v,['sale'=>$sale]));
+    reject(fn()=>cm_wallet_report($u,['days'=>-5]));
+    reject(fn()=>cm_wallet_report($u,['flow'=>['out']]));
+    reject(fn()=>cm_client_list($v,['state'=>'wrong']));
+    check(cm_client_list($v,['id'=>$sale])['total']===0);
+    check(cm_client_list($u,['query'=>'№'.$sale])['total']===1);
+    q("UPDATE cm_line SET title='Пружина ШУРОВ',sku='АбВ-А1/2' WHERE sale=?",[$sale]);
+    foreach(['шуров','ПРУЖИНА','абв-А1/2'] as $needle){
+        check(cm_client_list($u,['query'=>$needle,'state'=>'cancelled'])['total']===1);
+        check(cm_client_list($u,['query'=>$needle,'state'=>'work'])['total']===0);
+        check(cm_client_list($v,['query'=>$needle])['total']===0);
+    }
+    check(cm_repeat_catalog($u,$sale)[$prod]['available']===11);
+    $again=['again'=>[$prod=>'1'],'pieces'=>[$prod=>3]];
+    check(cm_repeat_items($u,$sale,$again)===$in['items']);
+    reject(fn()=>cm_repeat_items($v,$sale,$again));
+    reject(fn()=>cm_repeat_items($u,$sale,['again'=>[$prod+1=>'1']]+$again));
+    reject(fn()=>cm_repeat_items($u,$sale,['pieces'=>[$prod=>12]]+$again));
+    reject(fn()=>cm_repeat_items($u,$sale,['again'=>[]]+$again));
+    cm_stock($prod,2,2,49990,'QA');
+    reject(fn()=>cm_repeat_items($u,$sale,$again));
+    check(cm_repeat_catalog($u,$sale)[$prod]['available']===0);
+    $all=car_tree();$make=$all[0];$model=$make['models'][0];
+    $ref=['make'=>$make['slug'],'model'=>$model['slug'],'engine'=>'1,6','year'=>'2010','body'=>'седан'];
+    $data=cm_garage_prefill($ref);
+    check(!empty($data['model_id']));
+    cm_garage_action($u,'car',$data);
+    $car=q_one('SELECT * FROM cm_car WHERE customer=?',[$u]);
+    check($car['model_id']===$data['model_id']&&$car['chosen']===1);
+    $dest=cm_garage_destination($u,$car['id']);
+    parse_str(parse_url($dest,PHP_URL_QUERY),$params);
+    check($params['engine']==='1.6'&&$params['year']==='2010'&&$params['body']==='седан');
+    check(car_from_query($params)['model']===$ref['model']);
+    reject(fn()=>cm_garage_action($u,'car',['engine'=>'1.6 л']+$data));
+    reject(fn()=>cm_garage_action($u,'car',['year'=>'xyz']+$data));
+    reject(fn()=>cm_garage_action($v,'car',$car));
+    reject(fn()=>cm_garage_action($v,'removeCar',$car));
+    reject(fn()=>cm_garage_destination($v,$car['id']));
+    cm_garage_action($u,'car',['engine'=>'J20A']+$car);
+    check(!str_contains(cm_garage_destination($u,$car['id']),'engine'));
+    reject(fn()=>cm_garage_action($u,'removeCar',$car));
+    cm_garage_action($u,'car',['model'=>'Моя новая модель','year'=>2011]);
+    $manual=q_one('SELECT * FROM cm_car WHERE customer=? AND chosen=0',[$u]);
+    check($manual['model_id']===null);
+    reject(fn()=>cm_garage_destination($u,$manual['id']));
+    cm_garage_action($u,'chooseCar',$manual);
+    reject(fn()=>cm_garage_action($u,'removeCar',$manual));
+    cm_garage_action($u,'removeCar',cm_garage_record($u,$manual['id']));
+    check(cm_garage_record($u,$car['id'])['chosen']===1);
+    check(cm_garage_reference(['make'=>['x']]+$ref)===[]);
+    foreach(['1,6 л'=>'1.6','2.0L'=>'2.0','1.8 turbo'=>'','0'=>'','J24B'=>'','2000 см³'=>''] as $v=>$expected)check(cm_garage_volume((string)$v)===$expected);
+}finally{db()->rollBack();}

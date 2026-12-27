@@ -101,3 +101,29 @@ function cm_crm_response(int $campaign):array {
     $left=q_val("SELECT COUNT(DISTINCT customer) FROM cm_crm_consent WHERE source='letter' AND campaign=? AND active=0",[$campaign]);
     return $sales+$mail+['left'=>$left];
 }
+
+function cm_crm_segment_text(array $segment):string {
+    $parts=[];
+    $garage=$segment['garage']??'';
+    $history=$segment['history']??'';
+    if($garage!=='')$parts[]=CM_MKT_GARAGE[$garage]??'';
+    if(($segment['model']??'')!=='')$parts[]='Модель «'.$segment['model'].'»';
+    if($history!=='')$parts[]=$history==='yes'?'Есть полученные заказы':'Нет полученных заказов';
+    foreach(['year'=>'Год выпуска','received'=>'Последнее получение','purchases'=>'Покупок','turnover'=>'Оборот','points'=>'Бонусы'] as $key=>$name){
+        $range=[];
+        foreach(['from'=>'от','to'=>'до'] as $edge=>$label){
+            if(!isset($segment[$key.'_'.$edge]))continue;
+            $n=(int)$segment[$key.'_'.$edge];
+            $range[]=$label.' '.match($key){
+                'received'=>date('d.m.Y',$n),
+                'turnover','points'=>cm_rub($n),
+                default=>$n,
+            };
+        }
+        if($range)$parts[]=$name.' '.implode(' ',$range);
+    }
+    if(($segment['bought_sku']??'')!=='')$parts[]='Артикул '.$segment['bought_sku'];
+    if(!empty($segment['previous']))$parts[]='Получатели письма №'.$segment['previous'];
+    if(!empty($segment['quiet_days']))$parts[]='Перерыв между письмами от '.$segment['quiet_days'].' дн.';
+    return implode(' · ',$parts)?:'Все подписчики с подтверждённой почтой';
+}

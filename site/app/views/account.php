@@ -60,27 +60,9 @@ echo cm_end(['login'=>'Войти','register'=>'Создать аккаунт','
 <div class="cm-row"><?php if($section==='login'): ?><a href="/account/register">Создать аккаунт</a><a href="/account/forgot">Забыли пароль?</a><?php else: ?><a href="/account/login">Вернуться ко входу</a><?php endif ?></div>
 <?php endif ?>
 </section>
-<?php elseif($section==='orders'): ?>
-<?php if($payUrl): ?><section class="cm-sheet"><h2>Счёт готов</h2><a rel="noopener noreferrer" class="cm-button cm-primary" href="<?= h($payUrl) ?>">Перейти на страницу оплаты</a></section><?php endif ?>
-<?php
-$offset=max(0,((int)($_GET['page']??1)-1))*20;
-$orders=q_all("SELECT * FROM cm_order WHERE customer=? ORDER BY id DESC LIMIT 21 OFFSET $offset",[$cid]);
-if(!$orders)echo '<section class="cm-sheet"><h2>У вас пока нет заказов</h2><p>Выберите детали и перейдите к оформлению из корзины.</p><a class="cm-button cm-primary" href="/catalog">Открыть каталог</a></section>';
-foreach(array_slice($orders,0,20) as $o)cm_customer_order($o);
-if(count($orders)>20)echo '<a href="?page='.($offset/20+2).'">Следующие заказы</a>';
-if(q_val('SELECT 1 FROM cm_request WHERE customer=? LIMIT 1',[$cid]))echo '<p><a href="/account/requests">Мои запросы поставки</a></p>';
-?>
+<?php elseif($section==='orders'): require APP_DIR.'/commerce/client_orders.php'; ?>
 <?php elseif($section==='requests'): require APP_DIR.'/commerce/client_requests.php'; ?>
-<?php elseif($section==='garage'): ?>
-<section class="cm-sheet">
-<?php $cars=q_all('SELECT * FROM cm_car WHERE customer=? ORDER BY id DESC',[$cid]);
-foreach($cars as $car){
-    echo '<div class="cm-row"><strong>'.h($car['model'].' · '.$car['year'].' '.$car['engine']).'</strong><a href="/search?q='.rawurlencode($car['model']).'">Подобрать детали</a>'.cm_form('removeCar',['id'=>$car['id']],'').cm_end('Удалить',false,'data-confirm="Удалить автомобиль из гаража?"').'</div>';
-}
-?>
-<h2>Добавить автомобиль</h2>
-<?= cm_form('car').cm_field('model','Марка и модель').cm_field('year','Год выпуска','','number',true,'min="1900"').cm_field('engine','Двигатель или модификация','','text',false).cm_end('Сохранить автомобиль') ?>
-</section>
+<?php elseif($section==='garage'): require APP_DIR.'/commerce/client_garage.php'; ?>
 <?php elseif($section==='profile'): ?>
 <section class="cm-sheet"><h2><?= h($client['email']) ?></h2>
 <?php if(!$client['verified'])echo cm_form('resend',[],'cm-row').cm_end('Отправить письмо повторно'); ?>
@@ -124,19 +106,13 @@ foreach($cars as $car){
 <?php endif ?>
 </section>
 <?php endif ?>
-<?php elseif($section==='balance'): $b=cm_balance($cid); ?>
-<section class="cm-sheet"><div class="cm-row"><h2>Бонусы на <?= cm_rub($b['points']) ?></h2><strong>К выплате магазином <?= cm_rub($b['money']) ?></strong></div>
-<?php $entries=q_all('SELECT * FROM cm_ledger WHERE customer=? ORDER BY id DESC LIMIT 200',[$cid]);
-if(!$entries)cm_empty('Здесь будут отражены оплаты заказов, возвраты и бонусы.');
-foreach($entries as $e): ?>
-<div class="cm-row"><span><?= cm_time($e['created']) ?></span><strong><?= h($e['kind']) ?></strong><span><?= $e['sale']?'Заказ №'.$e['sale']:'' ?></span><b><?= cm_rub($e['amount']?:$e['bonus']) ?></b></div>
-<?php endforeach ?></section>
+<?php elseif($section==='balance'): require APP_DIR.'/commerce/client_wallet.php'; ?>
 <?php elseif($section==='returns'): ?>
 <section class="cm-sheet">
 <?php $returns=q_all('SELECT r.*,l.title,f.ref,f.created payout FROM cm_return r JOIN cm_order o ON r.sale=o.id JOIN cm_line l ON r.line=l.id LEFT JOIN cm_refund f ON f.claim=r.id WHERE o.customer=? ORDER BY r.id DESC',[$cid]);
 if(!$returns)cm_empty('Заявок пока нет. Чтобы оформить возврат, найдите товар в полученном заказе.');
 foreach($returns as $r): ?>
-<div class="cm-row"><div><strong>Заявка №<?= $r['id'] ?> · заказ №<?= $r['sale'] ?></strong>
+<div class="cm-row"><div><strong>Заявка №<?= $r['id'] ?> · <a href="/account/orders?id=<?= $r['sale'] ?>">заказ №<?= $r['sale'] ?></a></strong>
 <small><?= h($r['title']).' · '.$r['qty'].' шт. · '.cm_time($r['created']) ?></small>
 <p><?= nl2br(h($r['reason'])) ?></p>
 <?php if($r['amount']!==null): ?>
@@ -180,8 +156,15 @@ foreach(cm_delivery() as $key=>$d){
 <?php if($supply!==null)try{$terms=cm_supply_terms($cid,$supply,$buy);}catch(Throwable $e){
     cm_empty(cm_safe($e));echo '<a href="/account/requests">Мои запросы</a></section></div>';return;
 } ?>
+<?php if($repeat!==null)try{
+    $againRows=cm_repeat_catalog($cid,$repeat);
+    cm_require(array_sum(array_column($againRows,'available'))>0,'Сейчас нет доступных позиций для повтора заказа. Выберите детали в каталоге.');
+}catch(DomainException $e){
+    cm_empty($e->getMessage());echo '<div class="cm-actions"><a href="/catalog">В каталог</a><a href="/account/orders">Мои заказы</a></div></section></div>';return;
+} ?>
 <?= cm_form('quote',[],'cm-stack',$checkoutPath) ?>
-<?php if($buy!==null): ?>
+<?php if($repeat!==null): require APP_DIR.'/commerce/client_repeat.php'; ?>
+<?php elseif($buy!==null): ?>
 <div class="cm-row"><div><strong><?= h($direct['name']??'Товар недоступен') ?></strong><small><?= h($direct['sku']??'') ?></small></div>
 <?php if($supply!==null): ?>
 <input type="hidden" name="qty" value="<?= (int)$terms['qty'] ?>"><span><?= (int)$terms['qty'] ?> шт. по <?= cm_rub($terms['price']) ?></span>
@@ -233,7 +216,7 @@ foreach(cm_delivery() as $key=>$d){
 <?= cm_field('coupon','Промокод',$values['coupon']??'','text',false,'maxlength="32"') ?>
 <?= cm_field('bonus','Списать бонусы, ₽ (до '.cm_rub(cm_balance($cid)['points']).')',$values['bonus']??'','money',false) ?>
 </div>
-<div class="cm-row"><a href="/cart">В корзину</a><?= cm_button('Проверить заказ') ?></div></form>
+<div class="cm-row"><?php if($repeat): ?><a href="/account/orders">К заказам</a><?php else: ?><a href="/cart">В корзину</a><?php endif ?><?= cm_button('Проверить заказ') ?></div></form>
 <?php else: ?>
 <h2>Проверьте заказ</h2>
 <div class="cm-row"><strong><?= h($quote['recipient']) ?></strong><span><?= h($quote['phone']) ?></span></div>

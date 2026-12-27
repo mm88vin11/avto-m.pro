@@ -31,6 +31,11 @@ function cm_billing_mode(string $method,array $g):bool {
     return true;
 }
 function cm_billing_ready(string $method,array $g):bool {
+    // In a private PHP configuration the literal string "false" is truthy.
+    // Require boolean switches, including the separate contract confirmations.
+    foreach(['enabled','sandbox','sbp','receipt','receipt_confirm','refund_api','refund_confirm'] as $key)
+        if(array_key_exists($key,$g)&&!is_bool($g[$key]))return false;
+    if($method==='ozon'&&(!empty($g['receipt'])||!empty($g['refund_api'])))return false;
     if(!cm_billing_mode($method,$g))return false;
     if(!empty($g['receipt'])){
         $codes=cm_billing_vats($method);
@@ -82,6 +87,9 @@ function cm_billing_rows(array $o,array $lines):array {
     if($o['freight'])$rows[]=['id'=>'freight','name'=>'Доставка','price'=>$o['freight'],'original'=>$o['freight'],'qty'=>1,'service'=>true];
     return $rows;
 }
+function cm_billing_name(string $title):string {
+    return mb_substr(trim(preg_replace('/\s+/u',' ',$title)),0,128);
+}
 function cm_billing_basket(array $o,array $g):array {
     $method=$o['method'];$receipt=!empty($g['receipt']);
     if(!$receipt&&$method!=='yandex')return [];
@@ -94,7 +102,7 @@ function cm_billing_basket(array $o,array $g):array {
         ['id'=>$id,'name'=>$title,'price'=>$unit,'qty'=>$qty,'service'=>$service]=$row;
         cm_require($unit>0,'После скидок есть позиции с нулевой ценой. Уменьшите списание бонусов или выберите другой способ оплаты.');
         $vat=$g[$service?'delivery_vat':'vat']??'';
-        $name=mb_substr(trim(preg_replace('/\s+/u',' ',$title)),0,128);
+        $name=cm_billing_name($title);
         cm_require($name!=='','Проверьте названия товаров в заказе.');
         if($method==='yandex'){
             $item=['productId'=>$id,'title'=>$name,'quantity'=>['count'=>(string)$qty],'unitPrice'=>cm_decimal($row['original']),
@@ -200,7 +208,24 @@ function cm_ozon_checkout_hint(array $event):void {
     $id=q_val("SELECT id FROM cm_payment WHERE nonce=? AND gateway='ozon-checkout' AND state IN ('pending','opening')
         AND amount=? AND account_ref=? AND (external IS NULL OR external=?)",
         [$nonce,$event['amount'],cm_billing_account('ozon-checkout',$g),$event['orderID']]);
-    if(!$id)return;
-    cm_queue('payment',"payment:$id",compact('id'));
-    q("UPDATE cm_job SET state='pending',next=? WHERE uniq=? AND state IN ('pending','retry','review')",[time(),"payment:$id"]);
+    if($id)cm_billing_hint_job($id);
+}
+// Each invoice has one durable, rate-limited status check. No notification
+// may overwrite a running job, attach a payment ID or change the amount.
+function cm_billing_hint_job(int $id,?string $candidate=null):void {
+    cm_tx(function()use($id,$candidate){
+        $p=q_one("SELECT * FROM cm_payment WHERE id=? AND state IN ('opening','pending')",[$id]);
+        if(!$p||$p['hint_received']>time()-30)return;
+        try{cm_billing_config($p);}catch(DomainException){return;}
+        $payload=compact('id');
+        if($candidate!==null){
+            if($p['external']!==null&&$p['external']!==$candidate)return;
+            if($p['external']===null)$payload['candidate']=$candidate;
+        }
+        $key="payment:$id";$now=time();
+        cm_queue('payment',$key,$payload);
+        if(q("UPDATE cm_job SET state='pending',next=?,updated=?,payload=? WHERE uniq=? AND state IN ('pending','retry','review')",
+            [$now,$now,cm_json($payload),$key])->rowCount())
+            q("UPDATE cm_payment SET hint_received=? WHERE id=?",[$now,$id]);
+    });
 }

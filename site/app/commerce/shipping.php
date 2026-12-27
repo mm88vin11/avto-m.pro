@@ -51,7 +51,12 @@ function cm_shipping_transition(array $o,string $state):void {
     if($s['driver']==='bridge')return;
     $void=in_array($s['status'],['INVALID','REMOVED','CANCELED','canceled','cancelled','cancelled_by_taxi','cancelled_with_payment','returned_finish','failed'],true);
     if($state==='cancelled')cm_require($void,'Сначала отмените отправление в кабинете перевозчика и обновите статус доставки.');
-    else cm_require(!$void&&$s['tracking'],'Сверьте номер и статус отправления перед передачей товара.');
+    else{
+        $blocked=in_array($s['status'],['forming_failed','not_accepted_to_delivery','estimating_failed','performer_not_found',
+            'cancelled_with_items_on_hands','returning','return_arrived','ready_for_return_confirmation','returned'],true);
+        cm_require(!$void&&!$blocked&&$s['tracking']&&$s['tracking']===$o['tracking'],
+            'Сверьте номер и статус отправления перед передачей товара.');
+    }
 }
 function cm_shipping_route(array $o,?string $driver=null):array {
     $api=cm_cfg('delivery',[])[$o['delivery']]??[];
@@ -373,12 +378,14 @@ function cm_shipping_remote_status(array $s,array $headers,string $candidate):ar
         $remote=cm_shipping_identifier($remote??$candidate,true);
         $r=cm_http('GET',CM_CDEK.'orders/'.$remote,$headers);
         $entity=$r['entity']??[];
-        cm_require(($entity['uuid']??'')===$remote&&empty($entity['is_return']),$mismatch);
+        cm_require(($entity['uuid']??'')===$remote&&empty($entity['is_return'])&&empty($entity['is_reverse'])
+            &&empty($entity['is_client_return'])&&($entity['number']??$ref)===$ref,$mismatch);
         foreach($r['requests']??[] as $request){
             if(($request['type']??'')!=='CREATE')continue;
             if(($request['state']??'')==='INVALID'&&$s['remote']&&empty($entity['cdek_number'])){
-                return ['remote'=>$remote,'tracking'=>null,'status'=>'INVALID','title'=>'Регистрация отклонена СДЭК',
-                    'at'=>cm_shipping_timestamp($request['date_time']??''),'terminal'=>true];
+                $at=cm_shipping_timestamp($request['date_time']??'');
+                cm_require(!$s['tracking']&&$at<=(time()+300)*1000000,'Проверьте отказ в регистрации заказа СДЭК.');
+                return ['remote'=>$remote,'tracking'=>null,'status'=>'INVALID','title'=>'Регистрация отклонена СДЭК','at'=>$at,'terminal'=>true];
             }
             if(in_array($request['state']??'',['ACCEPTED','WAITING'],true)&&empty($entity['cdek_number']))
                 throw new CmTransient('СДЭК ещё регистрирует заказ. Повторите проверку позднее.');
@@ -412,7 +419,7 @@ function cm_shipping_remote_status(array $s,array $headers,string $candidate):ar
         $r=cm_http('POST',CM_YANDEX_CLAIMS.'info?claim_id='.rawurlencode($remote),$headers);
         cm_require(($r['id']??'')===$remote,$mismatch);
         $destination=array_values(array_filter($r['route_points']??[],static fn($p)=>($p['type']??'')==='destination'));
-        cm_require(($destination[0]['external_order_id']??($s['remote']?$ref:''))===$ref,$mismatch);
+        cm_require(count($destination)<=1&&($destination[0]['external_order_id']??($s['remote']?$ref:''))===$ref,$mismatch);
         $status=$r['status']??'';$title=CM_YANDEX_SHIPPING_STATUS[$status]??'';
         $at=cm_shipping_timestamp($r['updated_ts']??'');
         $terminal=in_array($status,['cancelled','cancelled_by_taxi','cancelled_with_payment','cancelled_with_items_on_hands','failed','delivered_finish','returned_finish'],true);

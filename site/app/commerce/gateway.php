@@ -53,7 +53,7 @@ function cm_bridge(array $api,string $action,array $data):array {
 }
 function cm_ready_payment(string $method):bool {
     $g=cm_cfg('payments',[])[$method==='sbp'?'yoo':$method]??[];
-    if((!cfg('dev')&&(!CM_CANONICAL||!empty($g['sandbox'])))||empty($g['enabled'])||!cm_cfg('network'))return false;
+    if((!cfg('dev')&&(!CM_CANONICAL||!empty($g['sandbox'])))||($g['enabled']??false)!==true||cm_cfg('network')!==true)return false;
     if($method==='sbp'&&!($g['sbp']??false))return false;
     return cm_billing_ready($method,$g);
 }
@@ -165,7 +165,9 @@ function cm_verify_payment(int $id,?int $customer=null,?string $candidate=null):
         $r=['url'=>$link];
     }else{
         $r=cm_bridge($g,'payment.get',['id'=>$external]);
-        cm_require(($r['id']??'')===$external&&($r['nonce']??'')===$p['nonce']&&($r['currency']??'')==='RUB'&&cm_cents($r['amount']??'')===$p['amount'],'Проверьте реквизиты Ozon Pay.');
+        cm_require(($r['id']??'')===$external&&($r['nonce']??'')===$p['nonce']&&($r['currency']??'')==='RUB'
+            &&cm_cents($r['amount']??'')===$p['amount']&&in_array($r['status']??null,['pending','paid','cancelled'],true),
+            'Проверьте реквизиты и статус платежа Ozon Pay.');
         $paid=$r['status']==='paid';$void=$r['status']==='cancelled';
     }
     $url=cm_invoice_url($method,$g,match($method){
@@ -198,18 +200,16 @@ function cm_reconcile_payment(int $sale,int $id,string $candidate,string $actor)
 }
 // A notification is only a hint. Never bind a bank ID or mark an order paid from its contents.
 function cm_payment_hint(array $event):void {
+    if(cm_cfg('network')!==true)return;
     if(isset($event['orderID'])){cm_ozon_checkout_hint($event);return;}
-    $ref=$event['object']['id']??$event['orderId']??null;
-    if(!is_string($ref)||$ref===''||strlen($ref)>180)return;
-    $id=q_val("SELECT id FROM cm_payment WHERE external=? AND state='pending' AND gateway<>'ozon-checkout'",[$ref]);
-    if(!$id){
-        $nonce=$event['object']['metadata']['nonce']??$event['orderId']??null;
-        if(!is_string($nonce)||!preg_match('/^[a-f0-9]{32}$/D',$nonce))return;
-        $id=q_val("SELECT id FROM cm_payment WHERE nonce=? AND state='opening' AND gateway IN ('yoo','sbp','yandex')",[$nonce]);
-    }
-    if(!$id)return;
-    $payload=['id'=>$id,'candidate'=>$ref];
-    cm_queue('payment',"payment:$id",$payload);
-    q("UPDATE cm_job SET state='pending',next=?,payload=? WHERE uniq=? AND state IN ('retry','pending','review')",
-        [time(),cm_json($payload),"payment:$id"]);
+    // Only the YooKassa payment format is accepted here. Other providers
+    // have separate contracts. In particular, plain JSON cannot stand in for JWT.
+    $o=$event['object']??null;$ref=$o['id']??null;$meta=$o['metadata']??null;
+    if(!is_string($ref)||!preg_match('/^[a-zA-Z0-9_-]{1,180}$/D',$ref)||!is_array($meta))return;
+    $nonce=$meta['nonce']??null;$sale=$meta['sale']??null;
+    if(!is_string($nonce)||!preg_match('/^[a-f0-9]{32}$/D',$nonce)||!is_string($sale))return;
+    if(isset($event['event'])&&!in_array($event['event'],['payment.succeeded','payment.canceled','payment.waiting_for_capture'],true))return;
+    $p=q_one("SELECT id,sale FROM cm_payment WHERE nonce=? AND gateway IN ('yoo','sbp') AND state IN ('pending','opening')
+        AND (external IS NULL OR external=?) AND hint_received<=?",[$nonce,$ref,time()-30]);
+    if($p&&(string)$p['sale']===$sale)cm_billing_hint_job($p['id'],$ref);
 }

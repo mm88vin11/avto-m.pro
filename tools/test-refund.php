@@ -61,6 +61,11 @@ try{
                     'operationId'=>$id,'status'=>match($state){'pending'=>'PENDING','succeeded'=>'SUCCESS','cancelled'=>'FAIL'}];
             }
             $remaining=$total-$paid;$voiced=$fault==='wrong-balance'?$remaining+1:$remaining;
+            if($oz&&$fault==='other-refund')$ops[]=['operationType'=>'REFUND','extId'=>'other','transactionUid'=>'other-1',
+                'status'=>'REFUND_SUCCESS','amount'=>$money($total)];
+            if($oz&&$fault==='unknown-status')$ops[]=['operationType'=>'REFUND','extId'=>'other','transactionUid'=>'other-2',
+                'status'=>'UNKNOWN','amount'=>$money(1)];
+            if($fault==='duplicate'&&$ops)$ops[]=$ops[0];
             if($yoo){
                 check($headers[0]==='Authorization: Basic '.base64_encode('fixture:test_fixture'));
                 $base='https://api.yookassa.ru/v3/';
@@ -163,6 +168,8 @@ try{
             check($calls===$previous);
             $bad=['wrong-balance',$oz?'wrong-mode':'wrong-account'];
             if($yoo)array_push($bad,'nonrefundable','wrong-mode');
+            if($oz)array_push($bad,'other-refund','unknown-status');
+            if($due['prior'])$bad[]='duplicate';
             if($oz&&$partial)$bad[]='marked';
             foreach($bad as $fault){reject(fn()=>$action($send));check(!cm_payback_busy($sale));}
             $fault='';$attempts=count($requests);

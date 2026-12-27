@@ -12,11 +12,12 @@ if($seg===['shipping-notification']){
     }
     http_response_code(200);exit;
 }
-if($seg[0]==='payment-notification'){
+if($seg===['payment-notification']){
     // The callback is a hint only. The merchant account is queried directly.
     header('Cache-Control: no-store');
-    if($method!=='POST'||!rate_hit('cmhook'.ip_hash(),100,60)){http_response_code(429);exit;}
-    $event=json_decode(file_get_contents('php://input',false,null,0,65536),true);
+    if($method!=='POST'){http_response_code(405);exit;}
+    if(!rate_hit('cmhook'.ip_hash(),100,60)){http_response_code(429);exit;}
+    $event=json_decode(file_get_contents('php://input',false,null,0,65536),true,20);
     if(is_array($event))cm_payment_hint($event);
     http_response_code(200);exit;
 }
@@ -41,6 +42,11 @@ $buy=isset($_GET['buy'])?(int)$_GET['buy']:null;
 $selection=$section==='checkout'?($_GET['items']??''):'';
 if(!is_string($selection)||($selection!==''&&!preg_match('/^[1-9]\d{0,9}(?:,[1-9]\d{0,9}){0,99}$/D',$selection)))not_found();
 $checkoutPath='/checkout'.($buy!==null?'?buy='.$buy:($selection!==''?'?items='.$selection:''));
+$repeat=$section==='checkout'&&isset($_GET['repeat'])?$_GET['repeat']:null;
+if($repeat!==null){
+    if($buy!==null||$selection!==''||!is_string($repeat)||!preg_match('/^[1-9]\d{0,9}$/D',$repeat)||(int)$repeat>2147483647)not_found();
+    $repeat=(int)$repeat;$checkoutPath='/checkout?repeat='.$repeat;
+}
 $supply=$section==='checkout'?($_GET['supply']??null):null;
 if($supply!==null){
     if($buy===null||!is_string($supply)||!preg_match('/^[1-9]\d{0,9}\.[1-9]\d{0,9}$/D',$supply))not_found();
@@ -54,6 +60,7 @@ function cm_back(string $path,string $note=''):never {$_SESSION['cm_note']=$note
 if(!$client&&!in_array($section,['register','login','forgot','verify','reset'],true)){
     $_SESSION['destination']=match($section){
         'checkout'=>$checkoutPath,
+        'garage'=>'/account/garage'.(($ref=cm_garage_reference($_GET))?'?'.http_build_query($ref).'#edit-car':''),
         'request'=>'/account/request?offer='.(int)($_GET['offer']??0),
         'requests'=>'/account/requests'.(isset($_GET['id'])?'?id='.(int)$_GET['id']:''),
         default=>'/account/'.$section
@@ -62,6 +69,9 @@ if(!$client&&!in_array($section,['register','login','forgot','verify','reset'],t
 }
 if($client&&in_array($section,['register','login','forgot'],true))redirect('/account/orders');
 try{
+    if($method==='GET'&&$section==='garage'&&$client&&isset($_GET['parts']))
+        redirect(cm_garage_destination($cid,cm_int($_GET['parts'],1,2147483647)));
+    if($method==='GET'&&$section==='balance'&&$client&&isset($_GET['download']))cm_wallet_csv($cid,$_GET);
     if($method==='POST'){
         cm_require(csrf_ok(),'Страница устарела. Обновите её и попробуйте ещё раз.');
         $task=$in['task']??'';
@@ -148,11 +158,9 @@ try{
                 unset($_SESSION['checkout']);
                 cm_back('/account/profile','Данные для новых заказов сохранены.');
             case 'car':
-                cm_require(q_val('SELECT COUNT(*) FROM cm_car WHERE customer=?',[$cid])<100,'В гараже уже 100 автомобилей. Удалите устаревшие записи.');
-                q_ins('cm_car',['customer'=>$cid,'model'=>cm_text($in['model'],100),'year'=>cm_int($in['year'],1900,(int)date('Y')+1),'engine'=>cm_text($in['engine'],100,true)]);
-                cm_back('/account/garage','Автомобиль добавлен.');
+            case 'chooseCar':
             case 'removeCar':
-                q('DELETE FROM cm_car WHERE customer=? AND id=?',[$cid,$id]);cm_back('/account/garage');
+                cm_back('/account/garage',cm_garage_action($cid,$task,$in));
             case 'return':
                 cm_return($cid,cm_int($in['line']??'',1,2147483647),cm_int($in['qty']??'',1,99),$in['reason']??'');cm_back('/account/returns','Заявка отправлена.');
             case 'cancel':
@@ -168,8 +176,11 @@ try{
             case 'supply_decline':
             case 'supply_refresh':
                 cm_back('/account/requests?id='.$id,cm_supply_customer($cid,$in));
-            case 'pay':$payUrl=cm_pay_open($id,$cid);$section='orders';break;
+            case 'pay':
+                cm_require(rate_hit('cm-payment:'.$cid,12,60),'Слишком много обращений к платёжному сервису. Повторите через минуту.');
+                $payUrl=cm_pay_open($id,$cid);$section='orders';break;
             case 'check':
+                cm_require(rate_hit('cm-payment:'.$cid,12,60),'Слишком много обращений к платёжному сервису. Повторите через минуту.');
                 $status=cm_verify_payment($id,$cid);
                 cm_back('/account/orders',match($status){'paid'=>'Платёж подтверждён.','cancelled'=>'Платёж отменён.',default=>'Банк ещё обрабатывает платёж.'});
             case 'quote':
@@ -181,8 +192,11 @@ try{
                     break;
                 }
                 if(!empty($in['point_choice']))cm_require(rate_hit('cm-point-rate:'.$cid,12,60),'Слишком много проверок тарифа. Повторите через минуту.');
-                cm_require($buy!==null||(is_string($in['cart']??null)&&strlen($in['cart'])<=16384),'Проверьте состав корзины.');
-                $in['items']=$buy===null?json_decode($in['cart'],true,8):[['id'=>$buy,'qty'=>cm_int($in['qty']??1,1,99)]];
+                if($repeat!==null)$in['items']=cm_repeat_items($cid,$repeat,$in);
+                else{
+                    cm_require($buy!==null||(is_string($in['cart']??null)&&strlen($in['cart'])<=16384),'Проверьте состав корзины.');
+                    $in['items']=$buy===null?json_decode($in['cart'],true,8):[['id'=>$buy,'qty'=>cm_int($in['qty']??1,1,99)]];
+                }
                 $in['recipient']=$in['recipient']??'';
                 $in['phone']=$in['phone']??'';
                 unset($in['supply']);
@@ -195,7 +209,7 @@ try{
                         'Корзина изменилась. Выберите товары ещё раз.');
                 }
                 $nonce=cm_id();
-                $_SESSION['checkout']=['nonce'=>$nonce,'path'=>$checkoutPath,'direct'=>$buy!==null,'input'=>array_intersect_key($in,array_flip(['items','supply','qty','recipient','phone','delivery','method','address','shipping_postcode','coupon','bonus','point_query','point_choice','ozon_check'])),'check'=>hash('sha256',cm_json($quote))];
+                $_SESSION['checkout']=['nonce'=>$nonce,'path'=>$checkoutPath,'direct'=>$buy!==null||$repeat!==null,'input'=>array_intersect_key($in,array_flip(['items','supply','qty','recipient','phone','delivery','method','address','shipping_postcode','coupon','bonus','point_query','point_choice','ozon_check'])),'check'=>hash('sha256',cm_json($quote))];
                 break;
             case 'buy':
                 $draft=$_SESSION['checkout']??[];
@@ -213,4 +227,4 @@ try{
         cm_back('/account/orders',$status==='paid'?'Платёж подтверждён.':'Проверьте статус оплаты заказа.');
     }
 }catch(Throwable $e){$quote=null;$error=cm_safe($e);}
-page('account',compact('section','checkoutPath','supply','values','buy','selection','client','cid','tabs','note','error','clear','quote','payUrl'));
+page('account',compact('section','repeat','checkoutPath','supply','values','buy','selection','client','cid','tabs','note','error','clear','quote','payUrl'));

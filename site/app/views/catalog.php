@@ -111,7 +111,11 @@ if (!isset($sections[$section])) $section = '';
   <div class="carbar panel<?= $car ? ' has-car' : '' ?>">
     <span class="carbar-ic"><?= icon('car') ?></span>
     <?php if ($car): ?>
-      <div class="carbar-t"><small>Подбор для автомобиля</small><b><?= h(car_label($car)) ?></b></div>
+      <div class="carbar-t"><small>Подбор для автомобиля</small><b><?= h(car_label($car)) ?></b>
+        <?php if($car['model']&&shop_checkout_open()): ?>
+          <a class="link" href="/account/garage?<?= h(http_build_query(array_filter(array_intersect_key($car,array_flip(['make','model','body','engine','year']))))) ?>#edit-car">Сохранить в гараж</a>
+        <?php endif ?>
+      </div>
       <button class="btn btn-soft" type="button" data-open-filters="car"><?= icon('car') ?><span>Изменить</span></button>
       <a class="icon-btn" href="<?= h($base . qs_without(['make', 'model', 'year', 'body', 'engine'])) ?>" aria-label="Сбросить автомобиль"><?= icon('close') ?></a>
     <?php else: ?>

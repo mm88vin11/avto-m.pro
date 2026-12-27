@@ -94,7 +94,7 @@ $coupons=q_all('SELECT * FROM cm_coupon ORDER BY expires DESC');
 <div>Покупателей<strong><?= $summary['customers'] ?></strong></div>
 <div>Вернулись за покупкой<strong><?= $summary['repeat'] ?></strong></div>
 <div>Доля повторных<strong><?= cm_crm_fraction($summary['repeat'],$summary['customers']) ?></strong></div>
-<div>Оборот повторных<strong><?= cm_rub($summary['repeat_sales']) ?></strong></div>
+<div>Их оборот<strong><?= cm_rub($summary['repeat_sales']) ?></strong></div>
 </div>
 <small>Считаются полученные заказы сайта с доставкой за вычетом возвратов. Покупатель считается повторным со второго заказа с положительной суммой. Оборот включает все его покупки.</small>
 <?php if($summary['customers']): ?>
@@ -104,7 +104,7 @@ $coupons=q_all('SELECT * FROM cm_coupon ORDER BY expires DESC');
 <a class="cm-button" href="?marketing=compose&amp;group=return">Нет покупок 90 дней</a>
 <?php if($summary['repeat']): ?>
 <a class="cm-button" href="?marketing=compose&amp;group=repeat">Две покупки и больше</a>
-<a class="cm-button" href="?marketing=compose&amp;group=top">Повторные от <?= cm_rub($summary['cutoff']) ?></a>
+<a class="cm-button" href="?marketing=compose&amp;group=top">Две покупки и оборот от <?= cm_rub($summary['cutoff']) ?></a>
 <?php endif ?>
 </div>
 <small>В письмо попадут только подписчики с подтверждённой почтой. Условия можно изменить до предпросмотра.</small>

@@ -61,7 +61,7 @@ function cm_payback_rows(array $due):array {
     return $rows;
 }
 function cm_payback_id($id):string {
-    cm_require(is_string($id)&&preg_match('/^[a-zA-Z0-9._-]{1,100}$/D',$id),'Проверьте номер возврата у оператора.');
+    cm_require(is_string($id)&&!in_array($id,['.','..'],true)&&preg_match('/^[a-zA-Z0-9._-]{1,100}$/D',$id),'Проверьте номер возврата у оператора.');
     return $id;
 }
 function cm_payback_seen(array $a,string $id):void {
@@ -258,13 +258,28 @@ function cm_payback_ozon(array $a,array $p,array $g,bool $before):array {
     $ops=$data['operations']??[];
     if(isset($ops['operationType']))$ops=[$ops];
     cm_require(is_array($ops)&&array_is_list($ops),'Проверьте операции Ozon Банка.');
-    $external=null;$state='pending';
+    $external=null;$state='pending';$seen=[];$known=0;
     foreach($ops as $op){
         cm_require(in_array($op['operationType']??'',['PAYMENT','REFUND'],true),'Проверьте отмены или оспаривание платежа Ozon.');
-        if($op['operationType']!=='REFUND'||($op['extId']??null)!==$a['nonce'])continue;
-        cm_require(!$before&&!$external&&cm_payback_ozon_money($op['amount']??null,$a['amount'])
-            &&in_array($op['status']??null,['REFUND_SUCCESS','REFUND_FAILED'],true),'Проверьте сумму или статус возврата Ozon.');
-        $external=cm_payback_id($op['transactionUid']??null);
+        if($op['operationType']!=='REFUND')continue;
+        $uid=cm_payback_id($op['transactionUid']??null);
+        cm_require(!isset($seen[$uid])&&in_array($op['status']??null,['REFUND_SUCCESS','REFUND_FAILED'],true),
+            'Проверьте номер или статус возврата Ozon.');
+        $seen[$uid]=true;
+        if(($op['extId']??null)!==$a['nonce']){
+            if($op['status']==='REFUND_SUCCESS'){
+                // Details may contain a single operation. The verified balance
+                // covers the full history, any reported subset must fit it.
+                $value=$op['amount']['value']??null;
+                cm_require(($op['amount']['currencyCode']??null)==='643'&&is_string($value)&&preg_match('/^[1-9]\d{0,9}$/D',$value),
+                    'Проверьте валюту и сумму предыдущего возврата Ozon.');
+                $known+=(int)$value;
+                cm_require($known<=$a['prior'],'Предыдущие возвраты Ozon превышают учтённые выплаты.');
+            }
+            continue;
+        }
+        cm_require(!$before&&$external===null&&cm_payback_ozon_money($op['amount']??null,$a['amount']),'Проверьте сумму или статус возврата Ozon.');
+        $external=$uid;
         $state=$op['status']==='REFUND_SUCCESS'?'succeeded':'cancelled';
     }
     $remaining=$p['amount']-$a['prior']-($state==='succeeded'?$a['amount']:0);
@@ -324,10 +339,12 @@ function cm_payback_yandex(array $a,array $p,array $g,bool $before):array {
     $data=cm_http('GET',$url,cm_yandex_headers($g,cm_id()))['data']??[];$o=$data['order']??[];
     cm_require(($o['orderId']??null)===$p['nonce']&&($o['merchantId']??null)===$g['merchant']&&($o['currencyCode']??null)==='RUB'
         &&($o['paymentMethod']['methodType']??null)==='CARD'&&is_array($data['operations']??null),'Проверьте платёж, магазин и валюту Яндекс Пэй.');
-    $external=null;$state='pending';$sum=0;
+    $external=null;$state='pending';$sum=0;$seen=[];
     foreach($data['operations'] as $op){
         if(($op['operationType']??null)!=='REFUND')continue;
-        cm_require(($op['orderId']??'')===$p['nonce'],'Проверьте заказ в списке операций Яндекс Пэй.');
+        $uid=cm_payback_id($op['operationId']??null);
+        cm_require(!isset($seen[$uid])&&($op['orderId']??'')===$p['nonce'],'Проверьте заказ и номера операций Яндекс Пэй.');
+        $seen[$uid]=true;
         if(($op['externalOperationId']??null)===$a['nonce']){
             cm_require(!$before&&$external===null,'Номер операции Яндекс Пэй уже использован.');
             $external=cm_payback_ya_match($a,$p,$op);
