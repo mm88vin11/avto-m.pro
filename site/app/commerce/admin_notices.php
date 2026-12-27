@@ -16,6 +16,7 @@ if(($_GET['customer']??'')!==''){
 }
 $number=cm_int($_GET['page']??1,1,1000000);
 $offset=($number-1)*40;
+$ready=cm_notice_ready();
 $items=q_all("SELECT n.id,n.customer,n.channel,n.topic,n.target,n.state,n.reason,n.attempts,n.created,n.updated,n.expires,
     j.id job,j.state queue,j.next FROM cm_notice n LEFT JOIN cm_job j ON j.uniq=n.uniq ".
     ($where?'WHERE '.implode(' AND ',$where):'')." ORDER BY n.id DESC LIMIT 41 OFFSET $offset",$args);
@@ -65,7 +66,7 @@ foreach(array_slice($items,0,40) as $item):
 <small><?= cm_time($item['updated']) ?> · попыток <?= $item['attempts'] ?></small>
 <?php if($item['reason']!=='')cm_empty(CM_NOTICE_REASON[$item['reason']]??'Сверьте результат.');
 if($item['queue']==='retry'&&$item['state']==='blocked')cm_empty('Следующая попытка · '.cm_time($item['next']));
-if($retry&&cm_marketing_ready()): ?>
+if($retry&&$ready): ?>
 <details><summary>Повторить письмо</summary>
 <?= cm_form('retry',['id'=>$item['job']],'cm-stack').cm_check('checked','Проверил настройки почты и разрешаю повтор',false,true).
     cm_end('Вернуть в очередь',false) ?></details>

@@ -46,6 +46,7 @@ try{
             $calls++;check(!$binary&&!db()->inTransaction());
             if($url===($oz?'https://xapi.ozon.ru/oauth/token':CM_CDEK.'oauth/token')){
                 check($verb==='POST'&&$form===!$oz&&$body['client_id']==='qa-client');
+                if($oz)check(in_array($body['scope']??[],[['delivery-api.delivery-point'],['delivery-api.delivery-point','delivery-api.delivery','delivery-api.order']],true));
                 return ['access_token'=>'fixture'];
             }
             check(!$form&&$headers[0]==='Authorization: Bearer fixture');

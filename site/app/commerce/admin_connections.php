@@ -98,6 +98,8 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
             <div><small>Учтено товаров</small><b><?= $report['stock_rows'] ?></b></div>
             <div><small>Проверить в очереди</small><a href="/admin/commerce/jobs?state=review"><?= $report['jobs_review'] ?></a></div>
         </div>
+        <div class="cm-row"><b>Очередь</b><a href="/admin/commerce/jobs">К обработке · <?= $report['ready_now'] ?></a>
+        <span>Последний завершённый запуск · <?= $report['last_cycle']?cm_time($report['last_cycle']):'пока не зарегистрирован' ?></span></div>
         <div class="cm-row"><b>Оплата</b><span><?= h(implode(', ',$report['payment_options'])) ?></span></div>
         <div class="cm-row"><b>Доставка</b><span><?= h(implode(', ',$report['delivery_options'])) ?></span></div>
         <?php if($report['notes']): ?>
@@ -292,6 +294,7 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
             <?php endif ?>
             <?= cm_check('enabled','Предлагать доставку покупателям',!empty($api['enabled'])).cm_conn_submit('Сохранить доставку','Проверил тариф, данные службы и условия доставки') ?>
         </section>
+        <?php if($driver==='ozon-delivery')require __DIR__.'/admin_ozon_methods.php'; ?>
         <?php if($dynamic)require __DIR__.'/admin_points.php'; ?>
     <?php elseif($section==='services'):
         $ai=$cfg['ai']??[];

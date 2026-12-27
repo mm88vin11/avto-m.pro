@@ -44,7 +44,7 @@ $canPlan=cm_studio_ai_available();$canSee=cm_studio_ai_available(true)&&$availab
 <?php if($draft):
 $b=json_decode($draft['body'],true);
 $photos=array_slice($b['pictures'],0,7);
-$stale=$b['facts']!==cm_facts($pid)||$b['pictures']!==cm_pictures($pid);
+$stale=!cm_media_current($pid,$b);
 $editFailed=($_POST['task']??'')==='card_edit'&&($_POST['draft']??'')===(string)$draft['id'];
 $posted=$editFailed?$_POST:[];
 ?>
@@ -70,7 +70,7 @@ echo '<div class="cm-row"><a href="?sku='.rawurlencode($sku).'&amp;draft='.$v['i
 </div>
 <?php endif ?>
 <div class="cm-row"><h3>Слайды · <?= count($b['slides']) ?></h3>
-<?php if($photos&&$b['slides']): ?><a class="cm-button" href="?sku=<?= rawurlencode($sku) ?>&amp;slides=<?= $draft['id'] ?>">Скачать ZIP версии №<?= $draft['id'] ?></a><?php endif ?>
+<?php if($photos&&$b['slides']): ?><a class="cm-button" download href="?sku=<?= rawurlencode($sku) ?>&amp;slides=<?= $draft['id'] ?>">Скачать ZIP версии №<?= $draft['id'] ?></a><?php endif ?>
 </div>
 <?php if(count($photos)>1): ?>
 <details><summary>Фотографии для слайдов · <?= count($photos) ?></summary><div class="cm-media-strip">
@@ -112,7 +112,7 @@ echo '<div class="cm-row"><a href="?sku='.rawurlencode($sku).'&amp;draft='.$v['i
 <div class="cm-row"><small>Проверьте текст и правила площадки для логотипов. Галерея и описание витрины не изменятся.</small><?= cm_button('Сохранить новую версию') ?></div>
 </form>
 <?php endif;endif ?></section>
-<?php require __DIR__.'/admin_listing.php'; ?>
+<?php require __DIR__.'/admin_media_sets.php'; require __DIR__.'/admin_listing.php'; ?>
 <?php $runs=q_all('SELECT * FROM cm_publication WHERE product=? ORDER BY id DESC LIMIT 25',[$pid]);
 if($runs): ?>
 <section class="cm-sheet"><div class="cm-row"><h2>История отправок</h2><a href="/admin/commerce/jobs">Очередь</a></div>

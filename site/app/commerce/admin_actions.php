@@ -8,8 +8,13 @@ function cm_admin_action(array $v,string $actor):array {
     if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
     if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','return','parcel'],true),'Это действие доступно владельцу.');
+    if(str_starts_with($op,'watch_'))return cm_watch_change($v,$actor);
     if($op==='queue_poll')return cm_queue_poll($v,$actor);
+    if(str_starts_with($op,'ozon_delivery_'))return cm_ozon_delivery_action($v,$actor);
+    if(str_starts_with($op,'media_set_'))return cm_media_set_action($v,$actor);
+    if($op==='yoo_receipts')return cm_yoo_receipts_action($v,$actor);
     if($op==='receipt_review')return cm_receipt_action($v,$actor);
+    if(str_starts_with($op,'procurement_'))return cm_procurement_action($v,$actor);
     if(str_starts_with($op,'package_'))return cm_package_action($v,$actor);
     if(str_starts_with($op,'supplier_rest_'))return cm_supplier_rest_action($v,$actor);
     if($op==='preview'&&isset($v['search_option'])){
@@ -121,12 +126,7 @@ function cm_admin_action(array $v,string $actor):array {
             if(!empty($v['barcode']))$input['barcode']=cm_text($v['barcode'],32);
             if(($v['vat']??'')!=='')$input['vat']=$v['vat'];
             if(!empty($v['draft']))$input['draft']=cm_int($v['draft'],1,2147483647);
-            $input['album']=$v['album']??'gallery';
-            cm_require(is_string($input['album'])&&isset(CM_ALBUM[$input['album']]),'Выберите вариант фотографий.');
-            if($input['album']!=='gallery'){
-                $input['slides_version']=cm_int($v['slides_version']??0,1,2147483647);
-                $input['assets']=cm_media_stage($id,$input['slides_version'],array_keys((array)($v['include_slide']??[])));
-            }
+            $input+=cm_media_selection($id,$v,true);
             $payload=cm_publication($id,$m,$shop,$input);
             $images=cm_media_images($id,$input);
             $token=cm_id();
@@ -135,6 +135,7 @@ function cm_admin_action(array $v,string $actor):array {
         case 'publish':
             $job=$_SESSION['cm_preview']??[];
             cm_require($job&&hash_equals($job['token'],$v['token'])&&time()-$job['at']<1800,'Повторите предпросмотр карточки.');
+            cm_media_confirm($job,$v);
             cm_require(!empty(cm_feed($job['market'],$job['shop'])['publish']),'Публикация в этом магазине не подключена.');
             cm_tx(function()use($job){
                 $uniq='publish:'.$job['market'].':'.$job['shop'].':'.$job['digest'];

@@ -111,9 +111,9 @@ function cm_send_email(array $payload):bool {
     return true;
 }
 function cm_deliver_email(string $email,string $subject,string $body,string $url,bool $marketing):void {
-    cm_email($email);
+    $email=cm_email($email);
     cm_notice_address($url);
-    cm_require(mb_check_encoding($subject.$body,'UTF-8')&&!preg_match('/[\x00-\x1f\x7f]/',$subject)
+    cm_require(mb_check_encoding([$subject,$body],'UTF-8')&&!preg_match('/[\x00-\x1f\x7f]/',$subject)
         &&!str_contains($body,chr(0))&&mb_strlen($subject)<=150,'Проверьте текст уведомления.');
     $link=$marketing?'Отписаться от рассылки':'Открыть на сайте';
     $html='<p>'.nl2br(h($body)).'</p><a href="'.h($url).'">'.$link.'</a>';

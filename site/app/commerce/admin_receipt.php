@@ -37,6 +37,8 @@ $title=$state?CM_RECEIPT_REVIEW[$state]:($plan['paid']?'Нет отметки':'
     <?php endforeach ?>
     <p class="cm-quiet">Скидки и бонусы уже учтены. Один артикул может занимать несколько строк из-за округления цены до копеек.</p>
     <?php if($plan['paid']): ?>
+        <?php if($target==='income'&&in_array($plan['method'],['yoo','sbp'],true))require __DIR__.'/admin_yoo_receipts.php'; ?>
+        <h3>Ручная сверка</h3>
         <p>Откройте документ у оператора кассы. Эта форма только сохраняет отметку в заказе. Она не обращается к кассе и не меняет оплату.</p>
         <?= cm_form('receipt_review',['sale'=>$sale,'target'=>$target,'revision'=>$plan['revision']],'cm-stack') ?>
             <?= cm_select('review','Результат сверки',[''=>'Выберите результат']+CM_RECEIPT_REVIEW,null,'required') ?>

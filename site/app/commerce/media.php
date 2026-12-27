@@ -23,10 +23,10 @@ function cm_media_write(string $path,string $jpeg,bool $public=false):void {
     }finally{if(is_file($tmp))@unlink($tmp);}
 }
 /** Materialize only requested slides. Never hold the SQLite writer lock during CDN reads or rendering. */
-function cm_media_stage(int $product,int $draft,array $indices):array {
+function cm_media_stage(int $product,int $draft,array $indices,bool $localOnly=false):array {
     $b=cm_card_version($product,$draft);
     cm_require($indices&&count($indices)<=7&&$b['pictures'],'Выберите слайды и проверьте фотографии товара.');
-    $photos=q_all('SELECT p.* FROM product_photos t JOIN photos p ON t.photo_id=p.id WHERE t.product_id=? ORDER BY t.sort,p.id LIMIT 7',[$product]);
+    $photos=cm_studio_gallery($product);
     $planned=[];
     foreach($indices as $index){
         $i=cm_int($index,0,6);
@@ -37,7 +37,7 @@ function cm_media_stage(int $product,int $draft,array $indices):array {
             catch(DomainException $e){/* Re-render a missing file only from its original sources. */}
         }
         $slide=$b['slides'][$i];
-        $jpeg=cm_slide($slide,cm_slide_photo($photos,$slide,$i),$i+1,count($b['slides']));
+        $jpeg=cm_slide($slide,cm_slide_photo($photos,$slide,$i,$localOnly),$i+1,count($b['slides']));
         $filename='card-'.cm_id().'.jpg';
         $path=cm_media_path($filename);
         cm_media_write($path,$jpeg);
@@ -73,6 +73,7 @@ function cm_media_set(int $product,array $input):array {
     return $assets;
 }
 function cm_media_images(int $product,array $input):array {
+    cm_media_recheck($product,$input);
     $pictures=cm_pictures($product);
     $assets=cm_media_set($product,$input);
     if(!$assets)return $pictures;
@@ -108,6 +109,8 @@ function cm_media_clean():void {
         $stale=cm_tx(function()use($until){
             $rows=q_all("SELECT id,filename FROM cm_media_asset a WHERE created<? AND visible IS NULL
                 AND filename NOT IN (
+                    SELECT f.value FROM cm_media_bundle b,json_each(b.assets) f WHERE f.type='text'
+                    UNION
                     SELECT DISTINCT f.value FROM cm_job j,json_each(j.payload,'$.input.assets') f
                     WHERE j.kind IN ('publish','wb_media') AND j.state IN ('pending','running','retry','review')
                     AND f.type='text'

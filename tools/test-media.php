@@ -30,6 +30,8 @@ try{
     check($prev['images']===$again['images']);
     reject(fn()=>cm_admin_action(['task'=>'publish','token'=>$prev['token']],'Менеджер'));
     $command=['task'=>'publish','token'=>$again['token']];
+    reject(fn()=>cm_admin_action($command,'QA'));
+    $command['media_approved']='1';
     $pending=$_SESSION['cm_preview'];
     $before=cm_item($id);
     q_upd('products',['name'=>'Другая деталь'],$id);

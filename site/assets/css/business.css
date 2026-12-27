@@ -227,3 +227,12 @@ html[data-theme="dark"] .cm a.cm-button.cm-primary,.cm a.cm-button.cm-primary {c
  .cm-job .cm-row {gap:0 10px}
  .cm-job>.cm-row>.cm-check {width:100%}
 }
+.biz-watch-grid>div {display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:0;align-content:start}
+.biz-watch-grid small {align-self:start}
+@media(max-width:760px){
+  .cm .biz-watch-table td {display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.15fr);text-align:right;gap:3px 12px}
+  .cm .biz-watch-table td::before {text-align:left}
+  .cm .biz-watch-table td>* {grid-column:2}
+  .cm .biz-watch-table td small {margin-top:0}
+  .cm .biz-watch-table details[open] {text-align:left}
+}

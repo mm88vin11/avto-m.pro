@@ -15,15 +15,44 @@ $shops=array_filter($channels,fn($c)=>preg_match('/^(ozon|wb|ym)\./',$c),ARRAY_F
 .cm_field('from','Дата начала',$_GET['from']??date('Y-m-01'),'date').cm_field('to','Дата окончания',$_GET['to']??date('Y-m-d'),'date').cm_end('Запросить отчёт') ?>
 <small>Потребуются права на чтение отчётов. Суммы в заказах обновятся только после вашей сверки.</small>
 </section>
-<section class="cm-sheet">
-<h2>Последние загрузки</h2>
-<?php $runs=q_all('SELECT * FROM cm_charge_run ORDER BY id DESC LIMIT 40');
-if(!$runs)cm_empty('Здесь появятся отчёты по магазинам и даты загрузки.');
+<?php require __DIR__.'/admin_charge_schedule.php'; ?>
+<section class="cm-sheet" id="history">
+<?php
+$filterShop=$_GET['store']??'';
+$filterState=$_GET['state']??'';
+$stores=$shops;
+foreach(q_all('SELECT DISTINCT channel FROM cm_charge_run') as $sh)$stores[$sh['channel']]??=$sh['channel'];
+if(!is_string($filterShop)||!isset($stores[$filterShop]))$filterShop='';
+if(!is_string($filterState)||!isset(CM_CHARGE_STATE[$filterState]))$filterState='';
+$cond=[];$whereArgs=[];
+if($filterShop!==''){$cond[]='channel=?';$whereArgs[]=$filterShop;}
+if($filterState!==''){$cond[]='state=?';$whereArgs[]=$filterState;}
+$where=$cond?' WHERE '.implode(' AND ',$cond):'';
+$hits=(int)q_val('SELECT count(*) FROM cm_charge_run'.$where,$whereArgs);
+$pages=max(1,(int)ceil($hits/40));
+$page=min($pages,max(1,(int)($_GET['page']??1)));
+$href=static fn(int $i)=>h('?'.http_build_query(['report'=>0,'state'=>$filterState,'store'=>$filterShop,'page'=>$i]).'#history');
+$runs=q_all('SELECT id,channel,start,finish,state,updated FROM cm_charge_run'.$where.' ORDER BY id DESC LIMIT 40 OFFSET '.(40*($page-1)),$whereArgs);
+?>
+<div class="cm-row"><h2>История загрузок</h2><span>Отчётов · <?= $hits ?></span></div>
+<form method="get" class="cm-actions" action="#history">
+<?= cm_hidden('report',0).cm_select('store','Магазин в истории',[''=>'Все магазины']+$stores,$filterShop)
+.cm_select('state','Результат загрузки',[''=>'Все результаты']+CM_CHARGE_STATE,$filterState).cm_button('Найти отчёты') ?>
+<?php if($cond): ?><a href="?report=0#history">Сбросить фильтры</a><?php endif ?>
+</form>
+<?php if(!$runs)cm_empty($cond?'Нет отчётов по этим условиям. Измените фильтры.':'Здесь появятся отчёты по магазинам и даты загрузки.');
 foreach($runs as $row): ?>
 <div class="cm-row"><div><a href="?report=<?= $row['id'] ?>">№<?= $row['id'] ?> · <?= h($channels[$row['channel']]??$row['channel']) ?></a>
 <small><?= date('d.m.Y',$row['start']).' — '.date('d.m.Y',$row['finish']-1) ?></small></div>
 <span><?= CM_CHARGE_STATE[$row['state']] ?></span><small><?= cm_time($row['updated']) ?></small></div>
 <?php endforeach ?>
+<?php if($pages>1): ?>
+<nav class="cm-row" aria-label="Страницы истории">
+<?php if($page>1): ?><a href="<?= $href($page-1) ?>">← Назад</a><?php endif ?>
+<span>Страница <?= $page ?> из <?= $pages ?></span>
+<?php if($page<$pages): ?><a href="<?= $href($page+1) ?>">Далее →</a><?php endif ?>
+</nav>
+<?php endif ?>
 </section>
 <?php return;endif;
 $r=q_one('SELECT * FROM cm_charge_run WHERE id=?',[$id]);cm_require($r,'Отчёт не найден.');
@@ -44,6 +73,10 @@ if($r['state']!=='cancelled'): ?>
 <?php else: ?><a href="?report=0">Запросить заново</a><?php endif ?>
 </section>
 <?php return; endif;
+if(isset($_GET['compare_fees'])){
+    echo '</section>';
+    require __DIR__.'/admin_charge_watch.php';return;
+}
 [$sql,$args]=cm_charge_query($r);
 $base='?report='.$id;
 $filter=$_GET['filter']??'all';
@@ -63,7 +96,9 @@ elseif($ozon)cm_empty('Удержания показаны со знаком п�
 else cm_empty('В стоимость услуг Маркета входят корректировки. При проверке заказа они суммируются по каждой статье.');
 if($counts['unlinked'])cm_empty('Строки без связи остаются здесь. Не подбираем заказы по похожей сумме или артикулу.');
 ?>
-<div class="cm-actions"><a href="<?= $base ?>&amp;charge_export=1">Скачать все строки CSV</a></div>
+<div class="cm-actions">
+<?php if($counts['sales']): ?><a class="cm-button cm-primary" href="<?= $base ?>&amp;compare_fees=1">Сравнить удержания с расчётом</a><?php endif ?>
+<a href="<?= $base ?>&amp;charge_export=1">Скачать все строки CSV</a></div>
 </section>
 <?php if($ozon&&$counts['n']):
 $rules=q_all("SELECT MIN(id) AS row,code,label,category FROM ($sql) GROUP BY code,label,category ORDER BY category='unknown' DESC,label",$args);

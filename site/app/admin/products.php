@@ -1161,6 +1161,7 @@ a_head($title, '/products');
         </div>
         <label class="a-drop" data-ph-drop><input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-ph-input><?= a_icon('photo') ?><span><b>Добавить фото</b><small>Перетащите сюда или нажмите. JPG, PNG, WebP до 20 МБ — уменьшим и сожмём сами.</small></span></label><p class="a-hint">Рекомендуемый размер 1200 × 1600 px. Для фото на прозрачном фоне подойдёт PNG.</p>
         <p class="a-hint">Порядок меняется перетаскиванием.</p>
+        <?php if($id&&is_owner())require APP_DIR.'/commerce/admin_product_media.php'; ?>
       </section>
 
       <section class="a-card a-step" id="mp">

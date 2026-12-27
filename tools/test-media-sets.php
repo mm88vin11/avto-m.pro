@@ -1,0 +1,126 @@
+<?php
+if(PHP_SAPI!=='cli'||!defined('AVTOM')||!str_starts_with(basename(dirname(getcwd())),'avtom_test_')
+    ||!cfg('dev')||!cm_cfg('test')||!function_exists('check')||function_exists('curl_init'))exit(2);
+require_once APP_DIR.'/commerce/admin_actions.php';
+$prior=$GLOBALS['CFG']['commerce'];$staff=$GLOBALS['avtom_admin_user']??null;
+$session=$_SESSION??[];$zip=tempnam(cfg('data_dir'),'pack-');$work=[];
+db()->beginTransaction();
+try{
+    $GLOBALS['avtom_admin_user']=['role'=>'owner','name'=>'Студия','id'=>1];
+    $id=$GLOBALS['pid'];$p=cm_item($id);
+    $cfg=&$GLOBALS['CFG']['commerce'];$cfg['network']=false;
+    $cfg['http']=static function(){throw new LogicException('Unexpected external call');};
+    $original=product_snapshot($id);$productDraft=draft_get('product',$id);
+    $photos=cm_studio_gallery($id);$pics=cm_pictures($id);
+    check($photos&&array_map(fn($row)=>site_url(img_url($row)),$photos)===array_slice($pics,0,7));
+    // The invalid CDN entry would previously shift all preview indices by one.
+    $bad=q_ins('photos',['file'=>'https://invalid.example.invalid/untrusted.webp','ext'=>'cdn']);
+    q_ins('product_photos',['product_id'=>$id,'photo_id'=>$bad,'sort'=>-100]);
+    check(cm_studio_gallery($id)===$photos&&cm_pictures($id)===$pics);
+    $d=cm_creative($id,false,6);$body=cm_card_version($id,$d);
+    $old=$body;unset($old['media_source']);
+    check(!cm_media_current($id,$old));
+    q('DELETE FROM product_photos WHERE product_id=? AND photo_id=?',[$id,$bad]);
+    check(cm_media_current($id,$body));
+    $request=['task'=>'media_set_save','id'=>$id,'ticket'=>'','draft'=>$d,'source'=>cm_media_source($id),'pick'=>[2=>'1',0=>'1']];
+    $post=static fn(array $v)=>cm_admin_action($v,'Студия');
+    reject(fn()=>$post($request));
+    $request['checked']='1';
+    reject(fn()=>$post(['id'=>2147483647]+$request));
+    reject(fn()=>$post(['source'=>'changed']+$request));
+    reject(fn()=>$post(['pick'=>[]]+$request));
+    reject(fn()=>$post(['pick'=>[0=>'0']]+$request));
+    reject(fn()=>$post(['pick'=>[99=>'1']]+$request));
+    $GLOBALS['avtom_admin_user']['role']='manager';
+    reject(fn()=>$post($request));
+    $GLOBALS['avtom_admin_user']['role']='owner';
+    $post($request);
+    $bundle=cm_media_bundle($id);
+    check($bundle['positions']===[0,2]&&$bundle['draft']===$d);
+    reject(fn()=>$post($request));
+    $rows=cm_media_checked($bundle);
+    check(count($rows)===2);
+    foreach($rows as $asset){
+        $work[]=cm_media_path($asset['filename']);
+        check($asset['visible']===null&&!is_file(cm_media_path($asset['filename'],true)));
+    }
+    cm_media_bundle_zip($bundle,$zip);
+    $z=new ZipArchive;
+    check($z->open($zip)===true&&$z->numFiles===2);
+    check($z->getNameIndex(1)==='02-slide-03.jpg');
+    check(hash('sha256',$z->getFromIndex(1))===$rows[1]['digest']);
+    $z->close();
+    q('UPDATE cm_media_asset SET created=1 WHERE draft=?',[$d]);
+    cm_media_clean();
+    check(count(cm_media_checked($bundle))===2);
+    $base=['id'=>$id,'shop'=>'0','price'=>'890.10','length'=>'170','width'=>'120','height'=>'40','weight'=>'320','vat'=>'0',
+        'barcode'=>'4600000000000','album'=>'mixed','slides_version'=>'bundle','draft'=>$d,'pick_bundle'=>[2=>1],
+        'bundle_ticket'=>$bundle['ticket'],'revision'=>'0','title'=>'Проверка'];
+    reject(fn()=>cm_media_selection($id,['pick_bundle'=>[1=>1]]+$base));
+    reject(fn()=>cm_media_selection($id,['bundle_ticket'=>cm_id()]+$base));
+    $set=cm_media_selection($id,$base);
+    check($set['slides_version']===$d&&$set['include_slide']===[2=>1]&&!isset($set['assets']));
+    $manual=cm_media_selection($id,['slides_version'=>$d,'pick_version'=>[$d=>[0=>1]]]+$base);
+    check($manual['include_slide']===[0=>1]&&!isset($manual['bundle_ticket']));
+    foreach(['wb','ozon','ym'] as $m){
+        $channel=$m.'.0';$map=cm_listing_map($id,$channel);
+        $scope=['task'=>'listing_save','market'=>$m,'destination'=>$channel,'item_stamp'=>cm_listing_source($id),
+            'map_stamp'=>$map['mapStamp'],'schema_stamp'=>cm_listing_schema($map)['stamp']];
+        $v=$scope+($m==='wb'?['album'=>'slides','pick_bundle'=>[0=>1]]:[])+$base;
+        $post($v);$profile=cm_listing_profile($id,$channel);
+        check($profile['data']['slides_version']===$d&&$profile['data']['draft']===$d);
+        check($profile['data']['include_slide']===$v['pick_bundle']&&$profile['data']['bundle_ticket']===$bundle['ticket']);
+        check(!isset($profile['data']['assets']));
+        $a=$post(['task'=>'preview','revision'=>'1']+$v);
+        check($a['input']['assets']===[$rows[$m==='wb'?0:1]['filename']]);
+        check(count($a['images'])===($m==='wb'?1:min(10,count($pics)+1)));
+        reject(fn()=>$post(['task'=>'publish','token'=>$a['token']]));
+    }
+    $chosen=cm_media_selection($id,$base,true);
+    $job=['product'=>$id,'input'=>$chosen];
+    reject(fn()=>cm_media_dispatch_guard($id,$chosen));
+    cm_media_confirm($job,['media_approved'=>'1']);
+    cm_media_dispatch_guard($id,$job['input']);
+    $listing=cm_listing_source($id);
+    $visibility=q_val('SELECT published FROM categories WHERE id=?',[$p['category_id']]);
+    q_upd('categories',['published'=>0],$p['category_id']);
+    check(!cm_media_visible($id)&&cm_listing_source($id)!==$listing);
+    reject(fn()=>cm_media_images($id,$chosen));
+    reject(fn()=>cm_media_dispatch_guard($id,$job['input']));
+    $hidden=['product'=>$id,'input'=>cm_media_selection($id,[],true)];
+    reject(fn()=>cm_media_confirm($hidden,[]));
+    cm_media_confirm($hidden,['hidden_approved'=>'1']);
+    cm_media_dispatch_guard($id,$hidden['input']);
+    q_upd('categories',['published'=>$visibility],$p['category_id']);
+    reject(fn()=>cm_media_dispatch_guard($id,$hidden['input']));
+    q_upd('products',['published'=>0],$id);
+    check(!cm_media_visible($id));
+    reject(fn()=>cm_media_dispatch_guard($id,$job['input']));
+    q_upd('products',['published'=>$p['published']],$id);
+    $source=cm_media_photo_file($photos[0]);
+    if($source){
+        $raw=file_get_contents($source);
+        try{
+            file_put_contents($source,$raw.'test');
+            reject(fn()=>cm_card_version($id,$d));
+            reject(fn()=>cm_media_checked($bundle));
+            reject(fn()=>cm_media_dispatch_guard($id,$job['input']));
+        }finally{file_put_contents($source,$raw);}
+    }
+    $replace=['ticket'=>$bundle['ticket'],'pick'=>[2=>1]]+$request;
+    $post($replace);
+    reject(fn()=>$post($replace));
+    reject(fn()=>cm_media_dispatch_guard($id,$job['input']));
+    $renewed=cm_media_bundle($id);
+    $remove=['task'=>'media_set_remove','checked'=>'1','ticket'=>$renewed['ticket'],'id'=>$id];
+    reject(fn()=>$post(['ticket'=>$bundle['ticket']]+$remove));
+    $post($remove);
+    check(cm_media_bundle($id)===null);
+    check(product_snapshot($id)===$original&&draft_get('product',$id)===$productDraft);
+    check(cm_pictures($id)===$pics);
+}finally{
+    db()->rollBack();
+    foreach($work as $path)if(is_file($path))unlink($path);
+    if(is_file($zip))unlink($zip);
+    $GLOBALS['avtom_admin_user']=$staff;$GLOBALS['CFG']['commerce']=$prior;$_SESSION=$session;
+}

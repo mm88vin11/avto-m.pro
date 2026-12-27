@@ -117,6 +117,7 @@ function cm_sync_cycle(int $seconds=30):int {
         }
     }
     cm_supplier_schedule();
+    cm_watch_cycle();
     if(time()-$start<$seconds)cm_price_day_cycle();
     if(time()-$start<$seconds)cm_fin_cycle();
     if(time()-$start<$seconds)cm_payback_cycle();

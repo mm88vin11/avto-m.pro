@@ -81,18 +81,7 @@ $history=q_all('SELECT revision,created,actor,map_stamp FROM cm_listing_revision
 <button type="submit" hidden tabindex="-1" aria-hidden="true">Проверить карточку</button>
 <div class="biz-fields cm-list-title"><?= cm_field('title','Название на площадке · до '.$maxTitle.' знаков',$title,'text',true,'maxlength="'.$maxTitle.'"') ?>
 <?= cm_field('price','Цена на площадке, ₽',$data['price']??($site['current']??''),'money') ?></div>
-<?php if($draft)echo cm_select('draft','Описание',[0=>'Из карточки сайта',$draft['id']=>'Из проверенной версии №'.$draft['id']],$data['draft']??0); ?>
-<?php if($draft&&!empty($b['pictures'])&&!empty($b['slides'])): ?>
-<fieldset class="cm-stack cm-media-options">
-<legend>Фотографии для площадки</legend>
-<?= cm_hidden('slides_version',$draft['id']).cm_select('album','Что отправить',CM_ALBUM,$data['album']??'gallery') ?>
-<div class="cm-media-choice">
-<small>Отметьте слайды из версии №<?= $draft['id'] ?>. Порядок такой же, как в макете. Галерея сайта останется прежней.</small>
-<div class="cm-actions">
-<?php foreach($b['slides'] as $i=>$s)echo cm_check('include_slide['.$i.']',($i+1).'. '.$s['title'],!isset($data['album'])||isset($data['include_slide'][$i])); ?>
-</div></div>
-</fieldset>
-<?php else: ?><small>На площадку отправятся фотографии товара. Для добавления слайдов подготовьте макеты с фото.</small><?php endif ?>
+<?php require __DIR__.'/admin_album.php'; ?>
 <h3>Упаковка для отгрузки</h3><div class="biz-fields">
 <?php foreach(['length'=>'Длина, мм','width'=>'Ширина, мм','height'=>'Высота, мм','weight'=>'Вес, г','barcode'=>'Штрихкод'] as $field=>$label)
     echo cm_field($field,$label,$data[$field]??($field==='barcode'?$barcode:''),$field==='barcode'?'text':'number',false,$field==='barcode'?'inputmode="numeric"':'min="1" max="500000"'); ?>
@@ -161,7 +150,7 @@ endif ?>
 <details><summary>Расширенные настройки категории</summary>
 <?= cm_field('fields','Поля API в формате JSON',$data['fields']??'{}','textarea',false) ?>
 <small>Для нестандартных параметров. Поля формы заменят только одноимённые характеристики. Указанные вручную списки заменят соответствующие списки из общих настроек.</small></details>
-<div class="cm-row cm-list-actions"><small>В черновике сохраняются цена, название, упаковка и параметры. Фото и описание выбираются перед отправкой.</small>
+<div class="cm-row cm-list-actions"><small>В черновике сохраняются цена, название, упаковка и параметры. Версия описания и выбор фотографий сохраняются для этого магазина.</small>
 <div class="cm-actions"><button type="submit" class="cm-button" name="task" value="listing_save" formnovalidate>Сохранить черновик</button>
 <?= cm_button('Проверить карточку') ?></div></div></form>
 <?php if(isset($result['payload'])): ?>
@@ -170,6 +159,9 @@ endif ?>
 <strong><?= h($result['input']['title']??$p['name']) ?></strong>
 <div class="cm-row"><strong><?= h($p['sku']) ?> · <?= cm_rub($result['m']==='wb'?(int)ceil(cm_cents($result['input']['price'])/100)*100:cm_cents($result['input']['price'])) ?></strong>
 <span><?= h(CM_ALBUM[$result['input']['album']]) ?> · <?= count($result['images']) ?> шт.</span></div>
+<?php if($result['input']['album']==='mixed'&&($omitted=count(cm_pictures($pid))+count($result['input']['assets'])-count($result['images']))>0): ?>
+<p class="cm-warning">В подборку вошли первые 10 изображений. Пропущено фото в конце галереи · <?= $omitted ?>.</p>
+<?php endif ?>
 <div class="cm-media-strip">
 <?php foreach($result['images'] as $j=>$imageHref):
 $slideNo=array_search(basename($imageHref),$result['input']['assets']??[],true);
@@ -187,6 +179,9 @@ $approvedBody=match($result['m']){
 <details><summary>Проверить описание</summary><p class="cm-list-body"><?= h($approvedBody) ?></p></details>
 <details><summary>Данные для площадки</summary><pre><?= h(json_encode($result['payload'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)) ?></pre></details>
 <?php if($map['live']): ?>
-<?= cm_form('publish',['token'=>$result['token']],'cm-actions',$url.'#placement').cm_end('Отправить в выбранный магазин',true,'data-confirm="Отправить эти сведения на площадку?"') ?>
+<?= cm_form('publish',['token'=>$result['token']],'cm-stack',$url.'#placement') ?>
+<?php if(!empty($result['input']['assets']))echo cm_check('media_approved','Сверил изображения и разрешаю открыть площадке общедоступные ссылки на выбранные слайды',false,true);
+if(!cm_media_visible($pid))echo cm_check('hidden_approved','Разрешаю разместить скрытый на сайте товар '.$sku.' в магазине '.$destinations[$target],false,true); ?>
+<?= cm_end('Отправить в выбранный магазин',true,'data-confirm="Отправить эти сведения на площадку?"') ?>
 <?php else: ?><a class="cm-button" href="<?= h($connect) ?>">Настроить отправку в магазин</a><?php endif ?>
 </div><?php endif ?></section>

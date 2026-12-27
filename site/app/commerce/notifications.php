@@ -78,14 +78,32 @@ function cm_notice_order_topic(string $event):string {
     if(str_contains($text,'отправление')||str_contains($text,'доставк'))return 'shipping';
     return 'order';
 }
+// An optional alert must not roll back a paid order or a supplier's reply.
+// Access and security messages remain atomic with the related account changes.
+function cm_notice_update(string $key,int $customer,string $topic,int $target):void {
+    try{
+        cm_tx(function()use($key,$customer,$topic,$target){
+            db()->exec('SAVEPOINT alert_enqueue');
+            try{
+                cm_notice_email($key,$customer,$topic,$target);
+                db()->exec('RELEASE alert_enqueue');
+            }catch(Throwable $e){
+                db()->exec('ROLLBACK TO alert_enqueue; RELEASE alert_enqueue');
+                throw $e;
+            }
+        });
+    }catch(Throwable){
+        error_log('commerce: could not enqueue status email');
+    }
+}
 function cm_notice_order(array $order,string $event):void {
     if($order['market']!=='site'||empty($order['customer']))return;
     // Tracking numbers, sums and payment references belong only in the signed-in account.
     $key='order:'.$order['id'].':'.hash('sha256',$event);
-    cm_notice_email($key,$order['customer'],cm_notice_order_topic($event),$order['id']);
+    cm_notice_update($key,$order['customer'],cm_notice_order_topic($event),$order['id']);
 }
 function cm_notice_supply(int $customer,int $request,int $revision):void {
-    cm_notice_email("supply:$request:$revision",$customer,'supply',$request);
+    cm_notice_update("supply:$request:$revision",$customer,'supply',$request);
 }
 function cm_notice_mark(int $id,string $state,string $reason=''):void {
     q("UPDATE cm_notice SET state=?,reason=?,updated=? WHERE id=? AND state IN ('queued','sending','blocked')",
@@ -137,6 +155,13 @@ function cm_notice_message(array $row):?array {
     return compact('subject','text','path','token')+['email'=>$row['email']];
 }
 
+function cm_notice_ready():bool {
+    if(cfg('dev')&&cm_cfg('test')&&cm_cfg('mailer') instanceof Closure)return true;
+    if(!cm_marketing_ready())return false;
+    $config=mail_conf();
+    return !empty($config['host'])&&filter_var($config['from'],FILTER_VALIDATE_EMAIL)
+        &&in_array($config['secure'],['ssl','tls','auto'],true);
+}
 function cm_notice_claim(int $id):?array {
     $r=q_one("SELECT n.*,c.email,c.verified,j.state job_state FROM cm_notice n
         JOIN cm_customer c ON c.id=n.customer LEFT JOIN cm_job j ON j.uniq=n.uniq
@@ -154,7 +179,7 @@ function cm_notice_claim(int $id):?array {
         cm_notice_mark($id,'blocked','limit');
         return ['limit'=>true];
     }
-    if(!cm_marketing_ready()&&!(cfg('dev')&&cm_cfg('test')&&cm_cfg('mailer') instanceof Closure)){
+    if(!cm_notice_ready()){
         cm_notice_mark($id,'blocked','off');
         return ['blocked'=>true];
     }
@@ -205,7 +230,7 @@ function cm_notice_retry(array $job):void {
         [$p['notice']??0,$job['uniq']]);
     cm_require($row&&in_array($row['state'],['queued','blocked'],true)&&$row['attempts']<6&&$row['expires']>time()+30,
         'Уведомление устарело или отправка уже могла состояться. Повтор не разрешён.');
-    cm_require(cm_marketing_ready(),'Сначала разрешите почту и внешние подключения.');
+    cm_require(cm_notice_ready(),'Проверьте настройки защищённой почты и разрешения на обмен.');
     cm_notice_mark($row['id'],'queued');
 }
 function cm_notice_clean():void {
@@ -215,17 +240,45 @@ function cm_notice_clean():void {
     q("DELETE FROM cm_notice WHERE updated<? AND state IN ('accepted','skipped','review')",[$now-90*86400]);
 }
 
+// Close the SQLite read cursor before updating the same table. A batch stays
+// bounded even if the old queue contains years of unanswered requests.
+function cm_notice_legacy_jobs(PDO $pdo):Generator {
+    $query=$pdo->prepare("SELECT id,uniq,payload,state,attempts,created,updated FROM cm_job
+        WHERE id>? AND kind='email' AND (payload<>'{}' OR uniq LIKE 'order:%')
+        AND NOT EXISTS (SELECT 1 FROM cm_notice n WHERE n.uniq=cm_job.uniq) ORDER BY id LIMIT 128");
+    $after=0;
+    do{
+        $query->execute([$after]);
+        $batch=$query->fetchAll(PDO::FETCH_ASSOC);
+        $query->closeCursor();
+        foreach($batch as $r){$after=$r['id'];yield $r;}
+    }while(count($batch)===128);
+}
+
 // Keep pre-upgrade jobs, but remove old links and arbitrary text from the queue.
 // Already sent links stay valid until used, superseded or expired.
 function cm_notice_upgrade(PDO $pdo):void {
-    $rows=$pdo->query("SELECT id,uniq,payload,state,attempts,created,updated FROM cm_job
-        WHERE kind='email' AND (payload<>'{}' OR uniq LIKE 'order:%') AND NOT EXISTS (SELECT 1 FROM cm_notice n WHERE n.uniq=cm_job.uniq) ORDER BY id");
+    // An outstanding SMS can be attributed only through its original challenge or sale.
+    $pdo->exec("INSERT OR IGNORE INTO cm_notice(uniq,customer,channel,topic,target,state,reason,attempts,created,updated,expires)
+        SELECT j.uniq,p.customer,'sms',p.purpose,NULL,
+            CASE WHEN j.state IN ('pending','retry') AND p.state='queued' THEN 'queued' ELSE 'review' END,
+            CASE WHEN j.state IN ('pending','retry') AND p.state='queued' THEN '' ELSE 'unknown' END,
+            j.attempts,j.created,j.updated,p.expires
+        FROM cm_phone_challenge p JOIN cm_job j ON j.uniq='phone_code:'||p.id
+        WHERE j.kind='phone_code' AND j.state NOT IN ('done','skipped')
+        UNION ALL
+        SELECT j.uniq,o.customer,'sms','order',o.id,
+            CASE WHEN j.state IN ('pending','retry') AND n.claimed IS NULL THEN 'queued' ELSE 'review' END,
+            CASE WHEN j.state IN ('pending','retry') AND n.claimed IS NULL THEN '' ELSE 'unknown' END,
+            j.attempts,j.created,j.updated,n.created+3600
+        FROM cm_phone_notice n JOIN cm_order o ON o.id=n.sale JOIN cm_job j ON j.uniq='phone_notice:'||n.id
+        WHERE j.kind='phone_notice' AND j.state NOT IN ('done','skipped') AND o.customer IS NOT NULL");
     $token=$pdo->prepare('SELECT expires FROM cm_token WHERE digest=? AND customer=? AND purpose=?');
     $person=$pdo->prepare('SELECT 1 FROM cm_customer WHERE id=?');
     $insert=$pdo->prepare("INSERT OR IGNORE INTO cm_notice(uniq,customer,channel,topic,target,state,reason,attempts,created,updated,expires)
         VALUES(?,?,'email',?,?,?,?,?,?,?,?)");
     $replace=$pdo->prepare('UPDATE cm_job SET uniq=?,payload=?,state=?,error=? WHERE id=?');
-    while($r=$rows->fetch(PDO::FETCH_ASSOC)){
+    foreach(cm_notice_legacy_jobs($pdo) as $r){
         $p=json_decode($r['payload'],true);
         if(!empty($p['marketing'])||isset($p['campaign_id'])||isset($p['notice']))continue;
         $uniq=$r['uniq'];$url=$p['url']??'';$customer=(int)($p['customer']??0);
@@ -239,7 +292,7 @@ function cm_notice_upgrade(PDO $pdo):void {
             $topic=$m[1];$access=true;
             $token->execute([hash('sha256',$m[2]),$customer,$topic]);
             $expires=(int)$token->fetchColumn();$token->closeCursor();
-        }elseif($url==='/account/forgot'){
+        }elseif($url==='/account/forgot'&&is_string($p['text']??null)){
             $topic=str_contains($p['text']??'','отключён')?'unbind':'bind';
         }
         $payload='{}';$state=$r['state'];$error='';

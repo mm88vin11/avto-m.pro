@@ -106,6 +106,18 @@ try{
     $sale=q_ins('cm_order',['market'=>'site','shop'=>0,'remote'=>cm_id(),'version'=>1,'customer'=>$cid,'state'=>'done',
         'payment'=>'paid','method'=>'offline','delivery'=>'pickup','address'=>'','subtotal'=>12000,'discount'=>0,
         'bonus'=>0,'freight'=>0,'total'=>12000,'created'=>time(),'updated'=>time()]);
+    // Simulate a queue write fault inside the same transaction as the sale.
+    $log=tempnam(sys_get_temp_dir(),'notice-test-');$previousLog=ini_set('error_log',$log);
+    try{
+        db()->exec("CREATE TEMP TRIGGER alert_fault BEFORE INSERT ON cm_job WHEN NEW.kind='email'
+            BEGIN SELECT RAISE(ABORT,'PRIVATE'); END");
+        q_upd('cm_order',['address'=>'Проверка'],$sale);
+        cm_notify($sale,'Создан заказ');
+        db()->exec('DROP TRIGGER alert_fault');
+        check(q_val('SELECT address FROM cm_order WHERE id=?',[$sale])==='Проверка');
+        check(!q_val('SELECT 1 FROM cm_notice WHERE customer=? AND target=?',[$cid,$sale]));
+        check(str_contains(file_get_contents($log),'could not enqueue')&&!str_contains(file_get_contents($log),'PRIVATE'));
+    }finally{ini_set('error_log',$previousLog);unlink($log);}
     $event='Отправление №PRIVATE <script>';
     cm_notify($sale,$event);cm_notify($sale,$event);
     $s=$notice('shipping');
@@ -121,7 +133,10 @@ try{
     $pay=$notice('payment');$work($pay['job']);
     check($notice('payment')['reason']==='off'&&$notice('payment')['attempts']===0);
     reject(fn()=>cm_retry_job($pay['job'],'Проверка'));
-    $cfg['mailer']=$mailer;$cfg['mail']=true;$mode='ok';
+    $cfg['mail']=true;
+    check(!cm_notice_ready());
+    reject(fn()=>cm_retry_job($pay['job'],'Проверка'));
+    $cfg['mailer']=$mailer;$mode='ok';
     cm_retry_job($pay['job'],'Проверка');$work($pay['job']);
     check($notice('payment')['state']==='accepted');
     cm_notice_supply($cid,2147483600,1);
@@ -159,7 +174,11 @@ try{
     }
     cm_queue('email','fixture:marketing',['customer'=>$cid,'campaign_id'=>99]);
     cm_queue('email','order:'.$sale.':Отправление PRIVATE',['customer'=>$cid,'url'=>'/account/orders','text'=>'PRIVATE']);
+    $oldSms=cm_id();
+    q_ins('cm_phone_notice',['id'=>$oldSms,'sale'=>$sale,'event'=>'ready','subscription'=>cm_id(),'created'=>time()]);
+    cm_queue('phone_notice','phone_notice:'.$oldSms,['id'=>$oldSms]);
     cm_notice_upgrade(db());
+    check(q_val("SELECT target FROM cm_notice WHERE channel='sms' AND uniq=? AND state='queued'",['phone_notice:'.$oldSms])===$sale);
     $unresolved=q_one("SELECT * FROM cm_job WHERE uniq='fixture:running'");
     check($unresolved['state']==='review'&&str_contains($unresolved['payload'],'notice'));
     reject(fn()=>cm_retry_job($unresolved['id'],'Проверка'));
@@ -176,13 +195,21 @@ try{
     q_upd('cm_customer',['email'=>'other-verify@example.invalid'],$cid);
     check(!cm_notice_send($notice('order')['id'])&&$notice('order')['reason']==='changed');
     reject(fn()=>cm_confirm($old,'reset','Старый запрос 📝'));
-    $n=$notice('order');
+    $n=q_one("SELECT * FROM cm_notice WHERE customer=? AND topic='order' AND channel='email' ORDER BY id DESC LIMIT 1",[$cid]);
     q("UPDATE cm_notice SET updated=?,state='sending' WHERE id=?",[time()-1000,$n['id']]);
     cm_notice_clean();
     check($notice('order')['state']==='review');
     q("UPDATE cm_notice SET updated=? WHERE id=?",[time()-91*86400,$n['id']]);
     cm_notice_clean();
     check(!q_val("SELECT id FROM cm_notice WHERE id=?",[$n['id']]));
+    $limited=cm_register('Другая запись','notify-limit@example.invalid',$password,false);
+    q("UPDATE cm_notice SET created=created-61 WHERE customer=?",[$limited]);
+    q("UPDATE cm_job SET state='review' WHERE uniq IN (SELECT uniq FROM cm_notice WHERE customer=?)",[$limited]);
+    check(cm_notice_access($limited,'verify'));
+    for($i=0;$i<4;$i++){
+        q("UPDATE cm_notice SET created=created-61,state='blocked' WHERE customer=?",[$limited]);
+        check(cm_notice_access($limited,'verify')===($i<3));
+    }
 }finally{
     db()->rollBack();
     $_GET=$get;$_POST=$post;$_SESSION=$session;

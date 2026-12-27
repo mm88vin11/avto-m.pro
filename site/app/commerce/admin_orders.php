@@ -97,10 +97,12 @@ if($invoice): ?>
 <?php if($until=cm_billing_retry_at($invoice['id'])): ?>
 <p>Платёжный сервис просит подождать до <?= date('d.m.Y, H:i:s',$until) ?> по Москве. До сверки не выставляйте новый счёт.</p>
 <?php else:
-try{cm_billing_config($invoice);}catch(DomainException $e){
+try{$configured=cm_billing_config($invoice);}catch(DomainException){
+    $configured=null;
     $provider=$invoice['gateway']==='sbp'?'yoo':$invoice['gateway'];
-    echo '<p class="cm-warning">'.h($e->getMessage()).' <a href="/admin/commerce/connections?section=payments&amp;key='.rawurlencode($provider).'">Проверить подключение</a></p>';
+    echo '<p class="cm-warning">Для сверки восстановите подключение и реквизиты магазина, с которыми выставлен счёт. <a href="/admin/commerce/connections?section=payments&amp;key='.rawurlencode($provider).'">Проверить подключение</a></p>';
 }
+if($configured):
 ?>
 <?= cm_form('payment_check',['id'=>$id,'payment_id'=>$invoice['id']],'cm-actions') ?>
 <?php if(!$invoice['external']&&!in_array($invoice['gateway'],['yandex','ozon-checkout'],true)): ?>
@@ -109,6 +111,7 @@ try{cm_billing_config($invoice);}catch(DomainException $e){
 <?php else: ?><span>Операция <?= h($invoice['external']??$invoice['nonce']) ?></span><?php endif ?>
 <?= cm_end('Запросить статус платежа') ?>
 <p class="cm-quiet">Сверка не списывает деньги. Оплату или отмену счёта подтверждает платёжная система.</p>
+<?php endif ?>
 <?php endif ?>
 </div>
 <?php elseif(is_owner()&&$siteOrder&&$o['payment']==='pending'&&($o['method']==='offline'||!q_val('SELECT 1 FROM cm_payment WHERE sale=?',[$id]))): ?>

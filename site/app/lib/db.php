@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 43;
+const DB_SCHEMA_VERSION = 47;
 
 function db() {
   static $pdo = null;
@@ -502,6 +502,34 @@ SQL);
       $pdo->exec($schema);
     }
     if ($from>=34) { require_once APP_DIR.'/commerce/core.php'; cm_notice_upgrade($pdo); }
+  }
+  if ($from<44) {
+    foreach (['charge_watch'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<45) {
+    foreach (['procurement'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<46) {
+    foreach (['ozon_delivery'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<47) {
+    foreach (['media_sets'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
   }
   $pdo->exec('PRAGMA user_version = ' . DB_SCHEMA_VERSION);
 }

@@ -63,7 +63,10 @@ with sync_playwright() as pw:
         fill('password', secret)
         submit('verify')
         assert page.url.endswith('/account/login')
-        open_page(verify)
+        # A previously issued query link still opens. The consumed code cannot be reused.
+        open_page('/account/verify?token='+verify.split('#')[1])
+        assert page.url == url+'/account/verify'
+        assert page.locator('input[type=hidden][name=token]').input_value() == verify.split('#')[1]
         fill('password', secret)
         submit('verify', False)
         for _ in range(2):

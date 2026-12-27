@@ -294,6 +294,13 @@ function cm_wh_purchase_changes(array $input,HashContext $hash):Generator {
         if($need>0)foreach($offers as $o){
             $qty=min($need,$o['qty']-($reserved[$o['id']]??0));
             if($o['updated']<$cutoff||$qty<=0)continue;
+            if($term=cm_procurement_rule($o['id'])){
+                hash_update($hash,cm_json($term));
+                if($qty<$term['minimum']||$qty%$term['step']){
+                    yield [$label,$was,'—',$o['name'].' · проверьте минимум и кратность в «Закупке под комплекты»',null];
+                    continue;
+                }
+            }
             $data=compact('product','sku','brand','qty')+['offer'=>$o['id'],'supplier'=>$o['supplier'],'name'=>$o['name'],
                 'cost'=>$o['cost'],'days'=>$o['days']+$o['delay'],'title'=>$o['title']];
             hash_update($hash,cm_json($o));
@@ -397,7 +404,7 @@ function cm_wh_purchase_action(array $v,string $actor):array {
             $text="Заказ №$id закрыт. Принятые остатки сохранены.";
         }elseif($task==='wh_order'){
             cm_require($h['state']==='draft','Заказ уже передан.');
-            cm_require(!cm_wh_changed_terms($id)||!empty($v['agreed']),'Прайс устарел или изменился. Сверьте условия с поставщиком и подтвердите их.');
+            cm_require((!cm_wh_changed_terms($id)&&!cm_procurement_changed($id))||!empty($v['agreed']),'Прайс устарел или изменился. Сверьте условия с поставщиком и подтвердите их.');
             $patch['reference']=cm_text($v['reference']??'',100,true);
             $patch['state']='ordered';$patch['ordered']=time();
             $text="Заказ №$id отмечен как переданный поставщику.";

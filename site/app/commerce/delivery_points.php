@@ -82,7 +82,7 @@ function cm_active_ozon_points(array $headers,array $ids):array {
     return $out;
 }
 function cm_points_page(array $g,array $s):array {
-    $headers=cm_shipping_headers($g);$page=$s['page'];
+    $headers=cm_shipping_headers($g,'points');$page=$s['page'];
     if($g['driver']==='cdek-v2'){
         $url=CM_CDEK.'deliverypoints?country_code=RU&type=PVZ&is_handout=true&size=100&page='.$page;
         $rows=cm_http('GET',$url,$headers);
@@ -234,7 +234,7 @@ function cm_point_confirm_ozon(array $headers,array $post,string $code,string $e
     return $destination;
 }
 function cm_point_verify_only(array $g,array $point):void {
-    $headers=cm_shipping_headers($g);$code=$point['code'];
+    $headers=cm_shipping_headers($g,'points');$code=$point['code'];
     if($g['driver']==='ozon-delivery')$address=cm_active_ozon_points($headers,[(int)$code])[$code]??null;
     else{
         $rows=cm_http('GET',CM_CDEK.'deliverypoints?code='.rawurlencode($code).'&is_handout=true',$headers);

@@ -34,6 +34,7 @@ $preview=$result['plan']??null;
 if($preview)$sku=$preview['parent']['sku'];
 ?>
 <div class="cm-actions"><a href="/admin/commerce/stock">Остатки магазина</a>
+<a href="<?= h(cm_procurement_url(['sku'=>$sku])) ?>">Закупка под комплекты</a>
 <?php if($sku!==''): ?><a href="/admin/commerce/packages">Все комплекты</a><a href="/admin/commerce/stock?sku=<?= rawurlencode($sku) ?>">Карточка остатка</a><?php endif ?>
 </div>
 <?php if($preview):

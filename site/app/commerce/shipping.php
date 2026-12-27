@@ -93,7 +93,7 @@ function cm_shipping_context(int $id):array {
     $digest=hash('sha256',cm_json([$o,$api,$p,$lines]));
     return compact('id','o','api','driver','p','lines','point','ref','digest','destination');
 }
-function cm_shipping_headers(array $api):array {
+function cm_shipping_headers(array $api,string $purpose='shipping'):array {
     $driver=$api['driver'];
     if($driver==='yandex-express')$token=$api['token']??'';
     else{
@@ -101,7 +101,13 @@ function cm_shipping_headers(array $api):array {
         $body=['client_id'=>$api['client'],'client_secret'=>$api['secret'],'grant_type'=>'client_credentials'];
         $auth=match($driver){
             'cdek-v2'=>cm_http('POST',CM_CDEK.'oauth/token',[],$body,false,true),
-            'ozon-delivery'=>cm_http('POST','https://xapi.ozon.ru/oauth/token',[],$body+['scope'=>['delivery-api.delivery','delivery-api.order','delivery-api.posting']])
+            'ozon-delivery'=>cm_http('POST','https://xapi.ozon.ru/oauth/token',[],$body+['scope'=>match($purpose){
+                'points'=>['delivery-api.delivery-point'],
+                'point-plan'=>['delivery-api.delivery-point','delivery-api.delivery','delivery-api.order'],
+                'shipment-method'=>['delivery-api.shipment-method'],
+                'return'=>['delivery-api.posting','delivery-api.return'],
+                'shipping'=>['delivery-api.delivery','delivery-api.order','delivery-api.posting']
+            }])
         };
         $token=$auth['access_token']??'';
     }
@@ -207,7 +213,7 @@ function cm_ozon_plan(array $ctx,array $headers):array {
 }
 function cm_shipping_plan(array $ctx):array {
     ['id'=>$id,'o'=>$o,'api'=>$g,'p'=>$p,'driver'=>$driver,'ref'=>$ref]=$ctx;
-    $headers=$driver==='bridge'?[]:cm_shipping_headers($g);
+    $headers=$driver==='bridge'?[]:cm_shipping_headers($g,!empty($g['dynamic_points'])?'point-plan':'shipping');
     if(in_array($driver,CM_SHIPPING_RATES,true)){
         $plan=$driver==='cdek-v2'?cm_cdek_plan($ctx,$headers):cm_ozon_plan($ctx,$headers);
         cm_require($plan['price']>0&&$plan['price']<=cm_cents($g['limit']??$g['price']),

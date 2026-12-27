@@ -16,16 +16,13 @@ function cm_facts(int $product):array {
     return array_filter(array_map(fn($s)=>trim(strip_tags((string)$s)),$facts),'strlen');
 }
 function cm_pictures(int $id):array {
-    $pics=[];
-    foreach(q_all('SELECT p.* FROM product_photos t JOIN photos p ON t.photo_id=p.id WHERE t.product_id=? ORDER BY t.sort,p.id LIMIT 10',[$id]) as $p){
-        if($url=img_url($p))$pics[]=site_url($url);
-    }
-    return $pics;
+    return array_map(fn($p)=>site_url(img_url($p)),cm_media_gallery($id));
 }
 function cm_creative(int $product,bool $ai,int $count=6,array $options=[]):int {
     cm_int($count,5,7);
     $p=cm_item($product);$facts=cm_facts($product);$pictures=cm_pictures($product);
     $description=trim(strip_tags((string)$p['description']));
+    $media_source=cm_media_source($product);
     $brand=cm_studio_option($options['branding']??'logo',CM_STUDIO_BRAND);
     $tone=cm_studio_option($options['palette']??'auto',['auto'=>'Авто']+CM_STUDIO_TONES);
     $choices=cm_studio_facts($facts);
@@ -42,7 +39,7 @@ function cm_creative(int $product,bool $ai,int $count=6,array $options=[]):int {
         $source=($vision?'ИИ по фото и фактам':'ИИ по фактам').' · '.count($plan).' из '.$n;
     }
     $slides=cm_studio_slides($choices,$n,$photos,$plan,$tone,$brand);
-    return q_ins('cm_draft',['product'=>$product,'source'=>$source,'body'=>cm_json(compact('description','slides','pictures','facts','proposal')),'created'=>time()]);
+    return q_ins('cm_draft',['product'=>$product,'source'=>$source,'body'=>cm_json(compact('description','slides','pictures','facts','proposal','media_source')),'created'=>time()]);
 }
 function cm_publication(int $product,string $m,int $shop,array $extra):array {
     $p=cm_item($product);$cfg=cm_feed($m,$shop);
@@ -108,6 +105,7 @@ function cm_publish(array $job):void {
     ['market'=>$m,'shop'=>$s,'product'=>$id,'input'=>$input,'digest'=>$hash]=$job;
     $cfg=cm_feed($m,$s);
     cm_require(!empty($cfg['publish']),'Размещение в этом магазине отключено.');
+    cm_media_dispatch_guard($id,$input);
     $data=cm_publication($id,$m,$s,$input);
     cm_require(hash_equals($hash,cm_publication_digest($id,$m,$input,$data)),'Карточка изменилась. Заново проверьте её перед отправкой.');
     $path=match($m){'wb'=>'/content/v2/cards/upload','ozon'=>'/v3/product/import','ym'=>'/v2/businesses/{business}/offer-mappings/update'};
@@ -145,7 +143,7 @@ function cm_lines(string $text,string $font,int $size,int $max):array {
 }
 function cm_card_version(int $product,int $draft):array {
     $body=json_decode(q_val('SELECT body FROM cm_draft WHERE product=? AND id=?',[$product,$draft])?:'[]',true);
-    cm_require($body&&$body['facts']===cm_facts($product)&&$body['pictures']===cm_pictures($product),'Карточка или фотографии изменились. Соберите макеты заново.');
+    cm_require(is_array($body)&&cm_media_current($product,$body),'Карточка или фотографии изменились. Соберите макеты заново.');
     return $body;
 }
 function cm_card_edit(int $product,int $draft,array $v,string $actor):int {
@@ -155,20 +153,16 @@ function cm_card_edit(int $product,int $draft,array $v,string $actor):int {
         return q_ins('cm_draft',['product'=>$product,'source'=>'Правки из версии №'.$draft,'body'=>cm_json($body),'created'=>time()]);
     });
 }
-function cm_slide_photo(array $photos,array $slide,int $i):string {
+function cm_slide_photo(array $photos,array $slide,int $i,bool $localOnly=false):string {
     $index=$slide['photo']??($i%max(1,count($photos)));
     $ph=$photos[$index]??null;
     cm_require($ph,'Добавьте снимок товара или обновите выбор фотографий.');
-    // The Avito cache is already a JPEG. Prefer the largest native local source
-    // to avoid an extra lossy encoding before the final composition.
-    if($ph['ext']!=='cdn'&&in_array($ph['ext'],['webp','jpg','png','jpeg'],true)&&basename($ph['file'])===$ph['file']){
-        foreach([1400,800,400] as $width){
-            $file=uploads_dir().'/'.$ph['file'].'-'.$width.'.'.$ph['ext'];
-            if(is_file($file))return $file;
-        }
-    }
-    cm_require($ph['ext']!=='cdn'||cm_cfg('network')===true||is_file(avito_photo_cache_path($ph)),'Загрузите снимок в галерею или разрешите чтение фотографий площадки.');
-    $photo=avito_photo_file($ph['id']);
+    if($local=cm_media_photo_file($ph))return $local;
+    cm_require($ph['ext']==='cdn','Исходный снимок недоступен. Проверьте галерею товара.');
+    $cached=avito_photo_cache_path($ph);
+    if(is_file($cached)&&!is_link($cached)&&filesize($cached)>0)return $cached;
+    cm_require(!$localOnly&&cm_cfg('network')===true,'Снимка нет в локальном хранилище. Выберите другое фото или загрузите его в галерею.');
+    $photo=avito_photo_file($ph['id'],avito_photo_version($ph));
     cm_require($photo,'Фотография недоступна. Проверьте галерею.');
     return $photo;
 }
@@ -186,7 +180,7 @@ function cm_slide(array $slide,string $photo,int $index,int $total):string {
 function cm_zip_slides(int $product,int $draft,string $file):void {
     $body=json_decode(q_val('SELECT body FROM cm_draft WHERE product=? AND id=?',[$product,$draft])?:'[]',true);
     cm_require($body&&$body['slides']&&$body['pictures'],'Добавьте фото товара в галерею и соберите макеты заново.');
-    cm_require(cm_facts($product)===$body['facts']&&cm_pictures($product)===$body['pictures'],'Данные изменились. Соберите слайды заново.');
+    cm_require(cm_media_current($product,$body),'Данные изменились. Соберите слайды заново.');
     $photos=cm_studio_gallery($product);
     $zip=new ZipArchive();
     cm_require($zip->open($file,ZipArchive::CREATE|ZipArchive::OVERWRITE)===true,'Нет места для архива.');
@@ -200,7 +194,13 @@ function cm_zip_slides(int $product,int $draft,string $file):void {
 function cm_download_slides(int $product,int $draft):never {
     $file=tempnam(cfg('data_dir'),'slides');
     try{
-        cm_zip_slides($product,$draft,$file);
+        if(isset($_GET['bundle'])){
+            cm_require(is_owner()&&is_string($_GET['bundle']),'Откройте набор в кабинете владельца.');
+            $set=cm_media_bundle_guard($product,$_GET['bundle']);
+            cm_require($set&&$set['draft']===$draft,'Набор изменился. Откройте текущую версию.');
+            cm_media_bundle_zip($set,$file);
+            cm_media_bundle_guard($product,$set['ticket']);
+        }else cm_zip_slides($product,$draft,$file);
         private_headers();header('Content-Type: application/zip');
         header('Content-Disposition: attachment; filename="AVTO-M-'.$product.'-slides.zip"');
         readfile($file);
@@ -229,6 +229,7 @@ function cm_wb_media(array $job):bool {
         if(isset($job['digest']))cm_publication_record($job,'kept','Фотографии на WB уже есть. Сохранена галерея площадки.');
         return false;
     }
+    cm_media_dispatch_guard($id,$job['input']??[]);
     $r=cm_api('wb',$s,'POST','/content/v3/media/save',['nmId'=>(int)$card['nmID'],'data'=>$job['images']]);
     cm_require(($r['error']??true)===false,'WB не подтвердил загрузку фотографий.');
     if(isset($job['digest']))cm_publication_record($job,'photos','WB принял фотографии. Проверьте модерацию.');

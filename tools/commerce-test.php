@@ -17,7 +17,7 @@ function reject(callable $f){
     try{$f();}catch(DomainException $e){check(true);return;}
     throw new Exception('Did not reject line '.debug_backtrace()[0]['line']);
 }
-check(q_val('PRAGMA user_version')===43);
+check(q_val('PRAGMA user_version')===47);
 if(($argv[1]??'')==='upgrade')check(setting_global('upgrade_sentinel')==='keep');
 check(q_val('SELECT count(*) FROM products')>100);
 check(q_val('PRAGMA integrity_check')==='ok');
@@ -355,14 +355,14 @@ $cfg['channels']['wb.0']=$oldWB;
 require_once APP_DIR.'/commerce/preflight.php';
 $before=q_val('SELECT COUNT(*) FROM cm_job');
 $info=cm_preflight();
-check($info['schema']===43&&in_array('Внешние операции продаж отключены',$info['notes'],true));
+check($info['schema']===47&&in_array('Внешние операции продаж отключены',$info['notes'],true));
 check(!str_contains(cm_json($info),'fixture')&&!str_contains(cm_json($info),'Bearer '));
 check($before===q_val('SELECT COUNT(*) FROM cm_job'));
 $cfg['channels']['wb.0']['warehouse']=999;
 $link=q_val("SELECT id FROM cm_link WHERE market='wb' AND product=?",[$pid]);
 reject(fn()=>cm_stock_send(['link'=>$link,'revision'=>q_val('SELECT revision FROM cm_stock WHERE product=?',[$pid])]));
 reject(fn()=>cm_link($pid,'wb',0,'0','0',true));
-foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','packages-wb'] as $suite){
+foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','packages-wb'] as $suite){
     $module=__DIR__.'/test-'.$suite.'.php';
     (static function($path){require $path;})($module);
 }

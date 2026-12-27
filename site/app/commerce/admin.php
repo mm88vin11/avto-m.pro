@@ -40,6 +40,7 @@ try{
     }
     if(!empty($_GET['wh_export'])&&is_owner()&&!$isPost)cm_warehouse_download($tab);
     if($tab==='fbo'&&isset($_GET['fbo_export'])&&is_owner()&&!$isPost)cm_fbo_export($_GET);
+    if(isset($_GET['watch_export'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_watch_csv(cm_int($_GET['report']??0,1,2147483647),$_GET);
     if(isset($_GET['charge_export'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_charge_csv((int)($_GET['report']??0));
     if(isset($_GET['fin_export'])&&is_owner()&&!$isPost)cm_fin_export($tab,$_GET);
     if($tab==='cards'&&!$isPost&&isset($_GET['staged']))cm_media_preview($pid,(int)($_GET['draft']??0),(string)$_GET['staged']);

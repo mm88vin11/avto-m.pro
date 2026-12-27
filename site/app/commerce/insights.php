@@ -177,6 +177,7 @@ function cm_charge_error(array $job,string $err):void {
 function cm_charge_page(array $data):bool {
     $r=q_one('SELECT * FROM cm_charge_run WHERE id=?',[$data['id']]);
     if(!$r||$r['pages']!==$data['page']||!in_array($r['state'],['queued','running'],true))return false;
+    cm_watch_guard($r);
     [$m,$shop,$feed]=cm_charge_config($r['channel']);
     cm_require($m!=='ym'||$r['revision']===(int)$feed['campaign'],'Кампания изменилась. Запросите отчёт заново.');
     cm_require($r['pages']<500,'Слишком большой отчёт. Уменьшите период.');

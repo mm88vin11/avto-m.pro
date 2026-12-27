@@ -17,3 +17,15 @@
 .cm-studio .studio-slide .cm-row {gap:4px 10px}
 .cm-studio .cm-row>small {max-width:62ch}
 @media(min-width:1100px){.cm-studio .studio-slides {grid-template-columns:repeat(3,minmax(0,1fr))}}
+.cm-media-pack .pack-picker,.cm-media-pack .cm-media-strip {margin-top:16px}
+.cm-media-pack summary {padding:12px 0}
+.cm .pack-choices {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(146px,100%),1fr));gap:12px;min-width:0}
+.cm .pack-choice {display:grid;align-content:start;gap:8px;padding:8px;min-width:0;cursor:pointer;border:1px solid var(--cm-edge);border-radius:10px}
+.cm .pack-choice img {display:block;width:100%;aspect-ratio:3/4;object-fit:contain;border-radius:6px;background:#fff}
+.cm .pack-choice span {display:flex;align-items:flex-start;gap:8px;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.cm .pack-choice input[type=checkbox] {width:19px;height:19px;min-width:19px;margin:0;accent-color:#2563eb}
+.cm .pack-choice:has(:checked) {border-color:#4785ee;outline:1px solid #4785ee;background:var(--cm-soft)}
+.cm .pack-choice:focus-within {outline:3px solid #5286df;outline-offset:2px}
+.cm [data-pack-picks][hidden] {display:none}
+.cm .pack-choices+.cm-actions {margin-top:12px}
+@media(max-width:460px){.cm .pack-choices{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}

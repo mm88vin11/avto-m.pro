@@ -38,3 +38,24 @@
     });
   });
 })();
+
+(() => {
+  const pack = document.querySelector('.pack-picker');
+  if (pack) {
+    const status = pack.querySelector('[data-pack-count]');
+    const count = () => {
+      status.textContent = 'Выбрано слайдов · ' + pack.querySelectorAll('.pack-choice input:checked').length;
+    };
+    pack.addEventListener('change', count);
+    count();
+  }
+  const source = document.querySelector('.cm-media-options [name="slides_version"]');
+  if (!source) return;
+  const groups = document.querySelectorAll('[data-pack-picks]');
+  const selectGroup = () => groups.forEach(group => {
+    group.hidden = group.dataset.packPicks !== source.value;
+    group.querySelectorAll('input').forEach(item => { item.disabled = group.hidden; });
+  });
+  source.addEventListener('change', selectGroup);
+  selectGroup();
+})();

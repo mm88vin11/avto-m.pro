@@ -1,5 +1,9 @@
 <?php
 if(!defined('AVTOM'))exit;
+if(isset($_GET['procurement'])||isset($result['procurement'])){
+    require __DIR__.'/admin_procurement.php';
+    return;
+}
 if(cm_wh_header('purchase',$result))return;
 if(!$id):
     $f=cm_wh_filters('purchase',$_GET);
@@ -8,7 +12,7 @@ if(!$id):
     $suppliers=array_column(q_all('SELECT id,name FROM cm_supplier ORDER BY name'),'name','id');
 ?>
 <section class="cm-sheet">
-<div class="cm-row"><h2>Заказы поставщикам · <?= $page['total'] ?></h2><div class="cm-actions"><a class="cm-button cm-primary" href="/admin/commerce/stock">Пополнить склад</a><a class="cm-button" href="/admin/commerce/suppliers">Выбрать из прайса</a></div></div>
+<div class="cm-row"><h2>Заказы поставщикам · <?= $page['total'] ?></h2><div class="cm-actions"><a class="cm-button" href="?procurement=1">Закупка под комплекты</a><a class="cm-button cm-primary" href="/admin/commerce/stock">Пополнить склад</a><a class="cm-button" href="/admin/commerce/suppliers">Выбрать из прайса</a></div></div>
 <p>Отметьте товары в остатках или в прайсе и укажите, сколько оставить для продажи. Проверьте расчёт и создайте черновики заказов. После отправки поставщику отметьте передачу здесь.</p>
 <form method="get" class="cm-grid">
 <?= cm_field('q','Артикул, номер или фирма',$f['q'],'search',false).cm_select('supplier','Поставщик',[0=>'Все поставщики']+$suppliers,$f['supplier']).cm_select('status','Статус',[''=>'Все заказы']+CM_WH_STATES,$f['status']).cm_wh_size($page) ?>
@@ -37,7 +41,8 @@ $receiving=$h['state']==='ordered';
 $page=cm_wh_page('SELECT l.*,p.sku catalog_sku FROM cm_purchase_line l LEFT JOIN products p ON l.product=p.id WHERE l.purchase=?',[$id],'l.id',$_GET);
 ?>
 <section class="cm-sheet">
-<div class="cm-actions"><a href="/admin/commerce/purchase">Все закупки</a><a href="/admin/commerce/suppliers?supplier=<?= $h['supplier'] ?>">Прайс поставщика</a></div>
+<div class="cm-actions"><a href="/admin/commerce/purchase">Все закупки</a><a href="/admin/commerce/suppliers?supplier=<?= $h['supplier'] ?>">Прайс поставщика</a>
+<?php if($run=q_val('SELECT run FROM cm_procurement_order WHERE purchase=?',[$id])): ?><a href="?procurement=1&amp;run=<?= $run ?>">Расчёт №<?= $run ?> · все поставщики</a><?php endif ?></div>
 <div class="cm-row"><h2>Закупка №<?= $id ?> · <?= h($h['name']) ?></h2><strong><?= CM_WH_STATES[$h['state']] ?></strong><a class="cm-button" href="?id=<?= $id ?>&amp;wh_export=list">Скачать заказ CSV</a></div>
 <div class="cm-row"><span>Заказано <?= $summary['ordered'] ?> шт. · <?= cm_rub($summary['total']) ?></span><b>Принято <?= $summary['accepted'] ?> шт. · <?= cm_rub($summary['paid']) ?></b></div>
 <small><?= h($h['actor']) ?> · <?= cm_time($h['created']) ?><?= $h['reference']?' · '.h($h['reference']):'' ?><?= $receiving?' · Ожидаем до '.date('d.m.Y',$h['ordered']+$summary['days']*86400):'' ?></small>
@@ -45,6 +50,10 @@ $page=cm_wh_page('SELECT l.*,p.sku catalog_sku FROM cm_purchase_line l LEFT JOIN
 <p>Скачайте заказ и отправьте его поставщику. Сверьте цены, наличие и срок с подтверждением. На склад товар поступит при приёмке.</p>
 <?php $changed=cm_wh_changed_terms($id);
 if($changed)echo '<p class="cm-warning">Прайс изменился или устарел для '.$changed.' поз. Если поставщик не подтвердил прежние условия, отмените черновик и повторите расчёт.</p>';
+if(cm_procurement_changed($id)){
+    $changed=true;
+    echo '<p class="cm-warning">Проверьте сроки, доступное количество и условия партии. Согласуйте исходное количество и дату с поставщиком или закройте черновик и пересчитайте закупку.</p>';
+}
 echo cm_form('wh_order',$fields,'cm-actions');
 if($changed)echo cm_check('agreed','Поставщик подтвердил условия черновика',false,true);
 echo cm_field('reference','Номер счёта или заказа','','text',false,'maxlength="100"').cm_end('Заказ передан поставщику',true,'data-confirm="Заказ передан, цены и количество подтверждены?"') ?>

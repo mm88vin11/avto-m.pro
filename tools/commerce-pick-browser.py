@@ -31,7 +31,9 @@ $single=cm_checkout($cid,$in,cm_id(),hash('sha256',cm_json(cm_quote($cid,$in))))
 $kit=cm_product_draft(cm_offer($source,['sku'=>'PACK-SET1','brand'=>'Подбор','title'=>'Комплект креплений','qty'=>10,'days'=>2,'cost'=>'110']));
 q_upd('products',['published'=>1],$kit);
 cm_stock($kit,0,0,22300,'QA');
-echo cm_json(compact('orders','product','single','kit'));"""
+$second=cm_supplier(['name'=>'Срочно со склада','delay'=>0,'tiers'=>'0=10']);
+cm_offer($second,['sku'=>'00-PICK/78','brand'=>'Подбор','title'=>'Набор креплений','qty'=>6,'days'=>1,'cost'=>'150']);
+echo cm_json(compact('orders','product','single','kit','offer'));"""
 data=json.loads(subprocess.check_output(php+['-r',seed],cwd=here))
 db=sqlite3.connect(here/'data/avtom.sqlite')
 layouts=0
@@ -253,6 +255,29 @@ cm_external_order('wb',0,$event);'''
             else:
                 db.execute("DELETE FROM settings WHERE key='commerce.connections.v1'")
             db.commit()
+        go('/admin/commerce/purchase?procurement=1&offer='+str(data['offer']))
+        page.locator('.cm [name=minimum]').fill('5')
+        page.locator('.cm [name=step]').fill('4')
+        control(page.locator('.cm [name=confirm]')).check()
+        verify('lots')
+        follow(page.get_by_text('Сохранить условия',exact=True))
+        go('/admin/commerce/purchase?procurement=1&sku=PACK-SET1')
+        page.locator('[name="targets[0][qty]"]').fill('7')
+        verify('kit-demand')
+        follow(page.get_by_text('Сравнить предложения',exact=True))
+        verify('kit-cost')
+        assert 'выбрано 8 шт.' in page.locator('.cm').inner_text()
+        page.locator('.cm [name=strategy]').first.select_option('speed')
+        follow(page.get_by_text('Пересчитать с отбором',exact=True))
+        assert 'выбрано 6 шт.' in page.locator('.cm').inner_text()
+        page.locator('.cm [name=strategy]').first.select_option('cost')
+        follow(page.get_by_text('Пересчитать с отбором',exact=True))
+        control(page.locator('.cm [name=extra]')).check()
+        control(page.locator('.cm [name=confirm]')).check()
+        follow(page.get_by_text('Создать черновики закупок',exact=True))
+        verify('kit-drafts')
+        assert 'Черновик' in page.locator('.cm').inner_text() and available()==4
+        assert db.execute("SELECT qty,cost FROM cm_purchase_line WHERE offer=?",(data['offer'],)).fetchall()==[(8,10000)]
         go('/admin/commerce/packages?sku=PACK-SET1')
         control(page.get_by_text('Вернуть отдельный учёт',exact=True)).click()
         follow(page.get_by_text('Проверить отключение',exact=True))
@@ -260,7 +285,7 @@ cm_external_order('wb',0,$event);'''
         follow(page.get_by_text('Перейти на отдельный учёт',exact=True))
         assert available()==0
         assert not errors,errors
-        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, late order review, permissions and {layouts} layout checks')
+        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, late order review, local purchasing, permissions and {layouts} layout checks')
     finally:
         browser.close()
         db.close()

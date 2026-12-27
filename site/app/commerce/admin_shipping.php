@@ -85,3 +85,4 @@ elseif(in_array($o['state'],['new','packing','packed'],true)):
     endif;
 endif; ?>
 </section>
+<?php if(is_owner()&&$driver==='ozon-delivery'&&!empty($shipment['tracking']))require __DIR__.'/admin_ozon_return.php'; ?>

@@ -244,7 +244,7 @@ function cm_listing_form_data(array $v):array {
 }
 function cm_listing_source(int $pid):string {
     $p=cm_item($pid);
-    return hash('sha256',cm_json([cm_facts($pid),$p['description'],$p['category_id'],cm_pictures($pid)]));
+    return hash('sha256',cm_json([cm_media_scope($pid),$p['description']]));
 }
 function cm_listing_check(array $map,array $schema,array $v):void {
     cm_require(isset($v['map_stamp'],$v['schema_stamp'],$v['item_stamp'])&&$map['mapStamp']===$v['map_stamp']&&
@@ -259,7 +259,7 @@ function cm_listing_save(array $v,string $actor):array {
         $profile=cm_listing_profile($pid,$channel);
         $revision=cm_int($v['revision']??-1,0,2147483647);
         cm_require($revision===($profile['revision']??0),'Сотрудник уже изменил этот черновик. Обновите страницу и сверьте условия.');
-        $data=cm_listing_form_data($v);
+        $data=cm_listing_form_data($v)+cm_media_selection($pid,$v);
         $data['source']=$v['item_stamp'];
         $fields=['map_stamp'=>$map['mapStamp'],'stamp'=>$schema['stamp'],'revision'=>$revision+1,'actor'=>$actor,'data'=>cm_json($data)];
         if(!$profile)$id=q_ins('cm_listing',$fields+['product'=>$pid,'channel'=>$channel,'updated'=>time()]);

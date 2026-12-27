@@ -34,8 +34,7 @@ function cm_studio_facts(array $facts):array {
     return $out;
 }
 function cm_studio_fingerprint(int $product):string {
-    $files=array_map(fn($p)=>[$p['id'],avito_photo_version($p)],cm_studio_gallery($product));
-    return hash('sha256',cm_json([$product,cm_facts($product),$files,cm_item($product)['description']]));
+    return hash('sha256',cm_json([cm_media_scope($product),cm_item($product)['description']]));
 }
 function cm_studio_ai_available(bool $vision=false):bool {
     $api=cm_cfg('ai',[]);
@@ -124,7 +123,7 @@ function cm_studio_sku(array $facts):string {
     return '';
 }
 function cm_studio_gallery(int $product):array {
-    return q_all('SELECT p.* FROM product_photos t JOIN photos p ON t.photo_id=p.id WHERE t.product_id=? ORDER BY t.sort,p.id LIMIT 7',[$product]);
+    return array_slice(cm_media_gallery($product),0,7);
 }
 function cm_studio_edit(array $body,array $v):array {
     $raw=$v['description']??'';

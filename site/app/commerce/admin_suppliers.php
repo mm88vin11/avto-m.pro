@@ -52,7 +52,9 @@ $page=cm_wh_page($sql,$args,$order,$_GET);
 <?php elseif(q_val('SELECT id FROM products WHERE sku=?',[$o['sku']])): ?><small>Сверьте бренд в каталоге</small>
 <?php else: echo cm_form('draft',['id'=>$o['id']],'').cm_end('Создать черновик',false);endif ?>
 </div></td>
-<td data-title="Закупка"><?= cm_rub($o['cost']) ?></td>
+<td data-title="Закупка"><div><?= cm_rub($o['cost']) ?><small>
+<a href="/admin/commerce/purchase?procurement=1&amp;offer=<?= $o['id'] ?>"><?= ($rule=cm_procurement_rule($o['id']))?'От '.$rule['minimum'].' · кратно '.$rule['step']:'Условия партии' ?></a>
+</small></div></td>
 <td data-title="Розница"><?= $stale?'—':cm_rub(cm_retail($o['cost'],json_decode($o['tiers'],true))) ?></td>
 <td data-title="Остаток"><?= $o['qty'] ?> шт.</td>
 <td data-title="Срок"><?= $o['days']+$o['delay'] ?> дн.</td>
