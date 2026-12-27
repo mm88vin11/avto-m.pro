@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 37;
+const DB_SCHEMA_VERSION = 38;
 
 function db() {
   static $pdo = null;
@@ -59,7 +59,7 @@ function db() {
   }
   // фото начального наполнения догружаются порциями (см. seed/ozon.php)
   static $photosChecked = false;
-  if (!$photosChecked && (PHP_SAPI==='cli'||!preg_match('~^/(?:account|checkout|payment-notification|admin/commerce)(?:/|\?|$)~',$_SERVER['REQUEST_URI']??''))) {
+  if (!$photosChecked && (PHP_SAPI==='cli'||!preg_match('~^/(?:account|checkout|payment-notification|shipping-notification|admin/commerce)(?:/|\?|$)~',$_SERVER['REQUEST_URI']??''))) {
     $photosChecked = true;
     if ($pdo->query("SELECT 1 FROM settings WHERE key = 'seed.photos_pending'")->fetchColumn()) {
       require_once APP_DIR . '/seed/ozon.php';
@@ -455,6 +455,13 @@ SQL);
   }
   if ($from<37) {
     foreach (['operations','phone','refund_api','supplier_requests'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<38) {
+    foreach (['listing','delivery_points','fulfill_pick','crm'] as $module) {
       $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
       if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
       $pdo->exec($schema);

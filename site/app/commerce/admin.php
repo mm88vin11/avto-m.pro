@@ -45,6 +45,9 @@ try{
     if($tab==='cards'&&!$isPost&&isset($_GET['staged']))cm_media_preview($pid,(int)($_GET['draft']??0),(string)$_GET['staged']);
     if($tab==='cards'&&isset($_GET['render'],$_GET['draft'])&&!$isPost)cm_render_card($pid,(int)$_GET['draft'],cm_int($_GET['render'],0,6));
     if($tab==="cards"&&isset($_GET["slides"])) cm_download_slides($pid,(int)$_GET["slides"]);
+    if($tab==='orders'&&isset($_GET['pick_print'])&&!$isPost){
+        cm_pick_print(cm_int($_GET['pick_print'],1,2147483647));exit;
+    }
     if(isset($_GET['print'])&&$tab==='orders'){
         $sale=cm_order($id);$format=$_GET['print'];
         if($format==='label'){

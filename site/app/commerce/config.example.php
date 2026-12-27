@@ -32,11 +32,16 @@ return [
         'ozon'=>['enabled'=>false,'url'=>'','token'=>'','hosts'=>[]], // Адаптер по договору, см. документацию
     ],
     'delivery'=>[
+        'search-cdek'=>['driver'=>'cdek-v2','status_push'=>false,'label'=>'СДЭК с выбором ПВЗ','enabled'=>false,'dynamic_points'=>true,
+            'client'=>'','secret'=>'','from_code'=>0,'address'=>'','contact'=>'','phone'=>'','tariff'=>0,'price'=>0,'limit'=>0,
+            'padding'=>0,'tare'=>0,'auto_rate'=>false],
+        'search-ozon'=>['driver'=>'ozon-delivery','label'=>'Ozon с выбором ПВЗ','enabled'=>false,'dynamic_points'=>true,
+            'client'=>'','secret'=>'','shipment_method_id'=>0,'price'=>0,'limit'=>0,'padding'=>0,'tare'=>0,'auto_rate'=>false],
         'ozon'=>['driver'=>'ozon-delivery','label'=>'Ozon ПВЗ','enabled'=>false,
             'client'=>'','secret'=>'','point_id'=>0,'shipment_method_id'=>0,'price'=>0,'limit'=>0],
-        'express'=>['driver'=>'yandex-express','label'=>'Яндекс Доставка','enabled'=>false,
+        'express'=>['driver'=>'yandex-express','status_push'=>false,'label'=>'Яндекс Доставка','enabled'=>false,
             'token'=>'','price'=>0,'class'=>'courier','sender'=>['address'=>['fullname'=>''],'contact'=>['name'=>'','phone'=>'']]],
-        'cdek-v2'=>['driver'=>'cdek-v2','label'=>'СДЭК до двери','enabled'=>false,
+        'cdek-v2'=>['driver'=>'cdek-v2','status_push'=>false,'label'=>'СДЭК до двери','enabled'=>false,
             'client'=>'','secret'=>'','from_code'=>0,'address'=>'','contact'=>'','phone'=>'',
             'point'=>'','tariff'=>0,'price'=>0,'limit'=>0],
         'cdek'=>['driver'=>'bridge','label'=>'СДЭК через адаптер','enabled'=>false,'price'=>0,'url'=>'','token'=>''],

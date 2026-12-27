@@ -3,6 +3,7 @@ if(!defined('AVTOM'))exit;
 
 $channels=cm_channels_list();
 $base=cm_page('finance');
+if(isset($_GET['mix'])){require __DIR__.'/admin_mix.php';return;}
 if(isset($_GET['compare'])){require __DIR__.'/admin_performance.php';return;}
 if(isset($_GET['report'])){require __DIR__.'/admin_accruals.php';return;}
 if(!empty($_GET['sale'])){
@@ -11,6 +12,14 @@ if(!empty($_GET['sale'])){
     echo '<div class="cm-row"><a href="'.$base.'">← К отчёту</a><a href="'.cm_page('orders').'?id='.$sale.'">Открыть заказ №'.$sale.'</a></div>';
     echo '<section class="cm-sheet"><div class="cm-row"><h2>Сверка заказа №'.$sale.'</h2><span>'.h($channels[$o['channel']]??$o['channel']).' · '.cm_time($o['created']).'</span></div>';
     foreach($o['lines'] as $l)echo '<div class="cm-row"><a href="'.cm_page('cost').'?'.h(http_build_query(['sku'=>$l['sku'],'channel'=>$o['channel']])).'">'.h($l['sku']).'</a><span>'.$l['qty'].' шт. × '.cm_rub($l['price']).'</span><b>'.cm_rub($l['qty']*$l['price']).'</b></div>';
+    if(count($o['lines'])>1){
+        echo '<details><summary>Как распределены суммы по товарам</summary>';
+        foreach(cm_fin_parts($o) as $part){
+            echo '<div class="cm-row"><span>'.h($part['sku']).'</span><span>Выручка '.cm_rub($part['rev']).'</span><span>Закупка '.cm_rub($part['fees']['purchase']??null).'</span><strong>Прибыль '.cm_rub($part['profit']).'</strong></div>';
+        }
+        cm_empty('Вклад каждой позиции оценочный. Выручка и расходы в сумме совпадают с заказом.');
+        echo '</details>';
+    }
     echo '<div class="biz-report">';
     foreach(['Скидка и бонусы'=>$o['discount']+$o['bonus'],'Доставка от покупателя'=>$o['freight'],'Возвраты'=>$o['returned'],'Выручка'=>$o['revenue']] as $title=>$amount)
         echo '<div><small>'.$title.'</small><strong>'.cm_rub($amount).'</strong></div>';
@@ -61,7 +70,7 @@ $todo=count($orders)-$s['n']-count(array_filter($orders,fn($o)=>$o['state']==='c
 <?= cm_field('from','Дата начала',$filter['from'],'date').cm_field('to','Дата окончания',$filter['to'],'date').cm_select('channel','Магазин',[''=>'Все магазины']+$channels,$channel).cm_button('Сформировать отчёт') ?>
 </form>
 <section class="cm-sheet biz-summary">
-<h2>Результат продаж</h2><div class="cm-actions"><a href="<?= $href(['compare'=>1]) ?>">Сравнить периоды</a><a href="<?= $href(['fin_export'=>1]) ?>">Скачать CSV</a><a class="cm-button" href="#expenses" data-expand="expenses">Добавить расход</a></div>
+<h2>Результат продаж</h2><div class="cm-actions"><a href="<?= $href(['mix'=>1]) ?>">Прибыль по товарам</a><a href="<?= $href(['compare'=>1]) ?>">Сравнить периоды</a><a href="<?= $href(['fin_export'=>1]) ?>">Скачать CSV</a><a class="cm-button" href="#expenses" data-expand="expenses">Добавить расход</a></div>
 <div class="biz-report">
 <div><small>Выручка</small><strong><?= cm_rub($s['revenue']) ?></strong><small>Получено заказов · <?= $s['n'] ?></small></div>
 <div><small>Возвраты</small><strong><?= cm_rub($s['returns']) ?></strong><small>Уже вычтены из выручки</small></div>
@@ -109,7 +118,7 @@ foreach($s['byChannel'] as $key=>$a): ?>
 </div></details>
 <?php if($s['n']): ?>
 <details><summary>Вклад товаров в выручку · ABC-анализ</summary>
-<p class="cm-quiet">А — товары, дающие первые 80% выручки, В — следующие 15%, С — оставшиеся. Порог определяет сумма до добавления товара. В заказах с несколькими товарами выручка и прибыль распределены пропорционально стоимости. Для решения по конкретной цене используйте расчёт по артикулу.</p>
+<p class="cm-quiet">А — товары, дающие первые 80% выручки, В — следующие 15%, С — оставшиеся. Порог определяет сумма до добавления товара. По заказам с несколькими товарами распределяем выручку по стоимости позиций, возвраты относим к их товарам. Закупку и удержания делим по каждой статье расходов с учётом расчёта на дату заказа. Для решения по конкретной цене используйте расчёт по артикулу.</p>
 <a href="<?= $href(['fin_export'=>'abc']) ?>">Скачать анализ всех артикулов</a>
 <table><thead><tr><th>Группа</th><th>Артикул</th><th>Выручка</th><th>Доля</th><th>Прибыль до общих затрат</th></tr></thead><tbody>
 <?php foreach(array_slice(cm_fin_assortment($orders),0,20) as $a): ?>

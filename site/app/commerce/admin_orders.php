@@ -1,6 +1,10 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+if(isset($_GET['batch'])){
+    require __DIR__.'/fulfill_pick_admin.php';
+    return;
+}
 if(!$id):
 $market=$_GET['market']??'';$state=$_GET['state']??'';$search=trim((string)($_GET['q']??''));
 $offset=max(0,(int)($_GET['page']??1)-1)*40;
@@ -21,9 +25,9 @@ if($search!==''){
     $number=preg_replace('/[^0-9]/','',$search);
     $params=array_merge($params,array_fill(0,4,$search),[strlen($number)===11?'+7'.substr($number,1):'+'.$number,$search,$search]);
 }
-$orders=q_all("SELECT o.*,c.name, (SELECT SUM(qty) FROM cm_line WHERE sale=o.id) units FROM cm_order o LEFT JOIN cm_customer c ON o.customer=c.id WHERE ".implode(' AND ',$where)." ORDER BY o.id DESC LIMIT 41 OFFSET $offset",$params);
+$orders=q_all("SELECT o.*,c.name,(SELECT batch FROM cm_pick_member WHERE sale=o.id AND active=1) batch, (SELECT SUM(qty) FROM cm_line WHERE sale=o.id) units FROM cm_order o LEFT JOIN cm_customer c ON o.customer=c.id WHERE ".implode(' AND ',$where)." ORDER BY o.id DESC LIMIT 41 OFFSET $offset",$params);
 ?>
-<div class="cm-actions"><a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a></div>
+<div class="cm-actions"><a href="?batch=0">Группы подбора · <?= q_val("SELECT COUNT(*) FROM cm_pick_batch WHERE state='open'") ?> в работе</a><a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a></div>
 <section class="cm-sheet">
 <form class="cm-grid" method="get">
 <?= cm_field('q','Заказ, артикул или контакт',$search,'text',false).cm_select('market','Площадка',[''=>'Все площадки']+CM_MARKETS,$market).cm_select('state','Статус',[''=>'Все статусы','live'=>'Без отменённых']+CM_STATE,$state).cm_field('day','Оформлены за день',$date,'date',false).cm_select('pay','Оплата',[''=>'Все оплаты']+CM_PAY,$pay).cm_button('Найти заказы') ?>
@@ -34,14 +38,24 @@ $orders=q_all("SELECT o.*,c.name, (SELECT SUM(qty) FROM cm_line WHERE sale=o.id)
 <p><?= $params?'Попробуйте изменить дату или условия поиска.':'Здесь появятся покупки с сайта и заказы из подключённых магазинов. Откройте заказ, чтобы собрать его и распечатать наклейки.' ?></p>
 <?php if(is_owner()&&!$params): ?><div class="cm-actions"><a href="/admin/commerce/stock">Указать остатки</a><a href="/admin/commerce/jobs">Проверить подключения</a></div><?php endif ?>
 <?php else: ?>
+<?php $pickable=array_filter(array_slice($orders,0,40),fn($r)=>!$r['batch']&&$r['units']&&cm_pick_eligible($r));
+if($pickable){
+    echo cm_form('fulfill_pick_start',[],'cm-stack');
+    echo '<div class="cm-row"><div><b>Сборка по коду</b><small>Отметьте заказы для подбора. Новые заказы перейдут на сборку.</small></div>'.cm_button('Начать подбор').'</div>';
+} ?>
 <table><thead><tr><th>Заказ</th><th>Создан</th><th>Источник</th><th>Штук</th><th>Итого</th><th>Оплата</th><th>Сборка</th></tr></thead><tbody>
 <?php foreach(array_slice($orders,0,40) as $o): ?>
 <tr>
 <td data-title="Заказ"><a href="?id=<?= $o['id'] ?>">№<?= $o['id'] ?> · <?= h($o['recipient']?:($o['name']??$o['remote'])) ?></a></td>
 <td data-title="Создан"><?= cm_time($o['created']) ?></td><td data-title="Источник"><?= CM_MARKETS[$o['market']] ?><?= $o['shop']?' · '.h(shop_list($o['market']==='avito'?'avito':'mp')[$o['shop']]??$o['shop']):'' ?></td>
 <td data-title="Штук"><?= $o['units'] ?></td><td data-title="Итого"><b><?= cm_rub($o['total']) ?></b></td>
-<td data-title="Оплата"><?= CM_PAY[$o['payment']] ?></td><td data-title="Сборка"><?= CM_STATE[$o['state']] ?></td></tr>
+<td data-title="Оплата"><?= CM_PAY[$o['payment']] ?></td><td data-title="Сборка"><?= CM_STATE[$o['state']] ?>
+<?php if($o['batch']): ?><a href="?batch=<?= $o['batch'] ?>">Группа №<?= $o['batch'] ?></a>
+<?php elseif($o['units']&&cm_pick_eligible($o)): ?>
+<label class="cm-check"><input type="checkbox" name="sales[<?= $o['id'] ?>]" value="<?= cm_pick_stamp($o) ?>" aria-label="В подбор заказ №<?= $o['id'] ?>">В подбор</label>
+<?php endif ?></td></tr>
 <?php endforeach ?></tbody></table>
+<?php if($pickable){if(count($orders)>8)echo cm_button('Начать подбор');echo '</form>';} ?>
 <?php if(count($orders)>40)echo '<a href="?'.h(http_build_query(['page'=>$offset/40+2]+$_GET)).'">Следующие заказы</a>';
 if($offset)echo '<a href="?'.h(http_build_query(['page'=>$offset/40]+$_GET)).'">Предыдущие заказы</a>'; ?>
 <?php endif ?></section>
@@ -54,7 +68,9 @@ $o=cm_order($id);
 $customer=q_one('SELECT name,email FROM cm_customer WHERE id=?',[$o['customer']]);
 $lines=q_all('SELECT * FROM cm_line WHERE sale=?',[$id]);
 $siteOrder=$o['market']==='site';
-$work=in_array($o['state'],['new','packing'],true);
+$batch=cm_pick_active($id);
+$partial=cm_pick_partial($id);
+$work=!$batch&&!$partial&&in_array($o['state'],['new','packing'],true);
 ?>
 <div class="cm-top"><a href="/admin/commerce/orders">Все заказы</a><span><?= cm_time($o['created']) ?></span></div>
 <section class="cm-sheet">
@@ -102,17 +118,22 @@ if($invoice): ?>
 </section>
 <div class="cm-split">
 <section class="cm-sheet"><div class="cm-row"><h2>Лист подбора</h2><strong>Собрано <?= array_sum(array_column($lines,'picked')) ?> из <?= array_sum(array_column($lines,'qty')) ?> шт.</strong></div>
-<?= cm_form('pick',compact('id'),'cm-stack') ?>
+<?php if($batch): ?>
+<a class="cm-button cm-primary" href="<?= cm_pick_url($batch) ?>">Открыть подбор №<?= $batch ?></a>
+<?php elseif(cm_pick_eligible($o)): ?>
+<?= cm_form('fulfill_pick_start',['sales['.$id.']'=>cm_pick_stamp($o)],'cm-actions').cm_end($partial?'Продолжить проверку по коду':'Собирать по коду',false) ?>
+<?php endif ?>
+<?= cm_form('pick',['id'=>$id,'stamp'=>cm_pick_stamp($o)],'cm-stack') ?>
 <?php foreach($lines as $l): ?>
 <div class="cm-row"><div><a href="/admin/commerce/stock?sku=<?= rawurlencode($l['sku']) ?>"><?= h($l['sku']) ?></a><small><?= h($l['title']) ?></small></div>
 <span><?= $l['qty'] ?> шт. × <?= cm_rub($l['price']) ?></span>
-<?= $work?cm_check('picked['.$l['id'].']','В сборке',$l['picked']===$l['qty']):($l['picked']?'Собрано':'') ?></div>
+<?= $work?cm_check('picked['.$l['id'].']','В сборке',$l['picked']===$l['qty']):($l['picked']?'Собрано '.$l['picked'].' шт.':'') ?></div>
 <?php endforeach ?>
 <?php if($work)echo cm_button('Сохранить сборку',false); ?></form>
 <div class="cm-actions">
 <?php
 $next=['packing'=>'packed','packed'=>($o['delivery']==='pickup'?'ready':'shipped'),'ready'=>'done','shipped'=>'done'][$o['state']]??'';
-if($next&&($siteOrder||$next==='packed'))echo cm_form('state',compact('id')+['state'=>$next],'').cm_end(['packed'=>'Завершить сборку','ready'=>'Готов к выдаче','shipped'=>'Передано в доставку','done'=>'Покупатель получил заказ'][$next]);
+if(!$batch&&$next&&($siteOrder||$next==='packed'))echo cm_form('state',compact('id')+['state'=>$next],'').cm_end(['packed'=>'Завершить сборку','ready'=>'Готов к выдаче','shipped'=>'Передано в доставку','done'=>'Покупатель получил заказ'][$next]);
 if($siteOrder&&in_array($o['state'],['new','packing','packed','ready'],true))echo cm_form('state',compact('id')+['state'=>'cancelled'],'').cm_end('Отменить заказ',false,'data-confirm="Подтвердить отмену и вернуть остатки?"');
 ?>
 </div></section>

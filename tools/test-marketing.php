@@ -128,6 +128,8 @@ try{
     q('DELETE FROM cm_job WHERE id=?',[$job['id']]);
     check(!cm_job($job)&&count($letters)===3);
     check(q_val('SELECT state FROM cm_mkt_status WHERE campaign=? AND customer=?',[$id,$b])==='sent');
+    check(!q_val('SELECT verified OR consent FROM cm_customer WHERE id=?',[$a]));
+    q_upd('cm_customer',['verified'=>1,'consent'=>1,'consent_at'=>time()],$a);
     foreach(range(1,40) as $n)$create('sub-'.$n,1,1);
     $view=$preview($base);
     $part=cm_marketing_checked('Owner 1',$view['batch'],2);

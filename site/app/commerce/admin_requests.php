@@ -84,7 +84,7 @@ $issue=cm_supply_problem($r);
 <div class="cm-row"><h2>Товар в магазине</h2><a href="/admin/commerce/purchase">Проверить закупки</a></div>
 <?php if($p): ?>
 <div class="cm-row"><div><a href="/admin/products/<?= $p['id'] ?>"><?= h($p['name']) ?></a><small><?= h($p['brand'].' · '.$p['sku']) ?> · <?= $p['published']?'На витрине':'Скрыт' ?></small></div>
-<div><b><?= $p['available'] ?> из <?= $r['qty'] ?> шт. в продаже</b><small>Обычная цена <?= cm_rub($p['usual']?:null) ?></small></div>
+<div><b>Доступно <?= $p['available'] ?> шт. · нужно <?= $r['qty'] ?></b><small>Обычная цена <?= cm_rub($p['usual']?:null) ?></small></div>
 <a href="/admin/commerce/stock?sku=<?= rawurlencode($p['sku']) ?>">Остатки</a></div>
 <?php if($canBuy): ?>
 <details <?= $r['state']!=='ready'||$issue?'open':'' ?>><summary><?= $r['state']==='ready'?'Обновить условия покупки':'Предложить товар со склада' ?></summary>

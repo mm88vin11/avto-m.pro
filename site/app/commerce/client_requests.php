@@ -31,12 +31,13 @@ if(!$id):
 <?php return;endif;
 $r=cm_supply_get($id,$cid);
 $fields=['id'=>$id,'rev'=>$r['revision']];
-$issue=cm_supply_problem($r);
+$items=$r['state']==='ready'?cm_supply_items([$r]):[];
+$issue=cm_supply_problem($r,$items);
 $message=q_val('SELECT message FROM cm_request_history WHERE request=? AND internal=0 ORDER BY revision DESC LIMIT 1',[$id]);
 ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Запрос №<?= $id ?> · <?= h($r['brand'].' '.$r['sku']) ?></h2><a href="/account/requests">Все запросы</a></div>
-<div class="cm-row"><div><strong><?= h($r['title']) ?></strong><small><?= cm_time($r['created']) ?> · <?= $r['qty'] ?> шт. по <?= cm_rub($r['price']) ?><?= $r['days']===null?'':' · первоначальный срок '.($r['days']?$r['days'].' дн.':'сегодня') ?></small></div></div>
+<div class="cm-row"><div><strong><?= h($r['title']) ?></strong><small><?= cm_time($r['created']) ?> · <?= $r['qty'] ?> шт. по <?= cm_rub($r['price']) ?><?= $r['days']===null?'':' · первоначальный срок '.$r['days'].' дн.' ?></small></div></div>
 <?php if($issue): ?>
 <p role="status" class="cm-warning"><?= $issue ?></p>
 <?= cm_form('supply_refresh',$fields,'cm-actions').cm_end('Запросить новые условия') ?>
@@ -46,8 +47,9 @@ $message=q_val('SELECT message FROM cm_request_history WHERE request=? AND inter
 <div><strong class="cm-price"><?= cm_rub($r['qty']*$r['agreed']) ?></strong><small><?= $r['qty'] ?> шт. по <?= cm_rub($r['agreed']) ?> без доставки</small></div>
 <?php endif ?></div>
 <?php if($message): ?><p><?= nl2br(h($message)) ?></p><?php endif ?>
-<?php if($r['state']==='ready'): ?>
-<p>До оформления товар остаётся в продаже. Мы снова проверим наличие и цену перед заказом.</p>
+<?php if($r['state']==='ready'): $card=$items[$r['id']]; ?>
+<div class="cm-row"><a href="<?= h(product_url($card)) ?>"><?= h($card['name']) ?></a><span><?= h($card['brand'].' · '.$card['sku']) ?></span></div>
+<p>Согласованная цена действует при оформлении из этого запроса. Товар остаётся в продаже до заказа. Перед покупкой мы снова проверим наличие и цену.</p>
 <div class="cm-actions"><a class="cm-button cm-primary" href="/checkout?buy=<?= $r['product'] ?>&amp;supply=<?= $id ?>.<?= $r['revision'] ?>">Перейти к оформлению</a></div>
 <?php elseif($r['sale']): ?>
 <div class="cm-actions"><a class="cm-button" href="/account/orders">Мои заказы</a></div>

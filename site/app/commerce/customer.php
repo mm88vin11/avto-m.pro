@@ -44,6 +44,7 @@ function cm_register(string $name,string $email,string $pass,bool $consent):int 
     return cm_tx(function()use($name,$email,$password,$consent){
         if(q_val('SELECT id FROM cm_customer WHERE email=?',[$email]))return 0;
         $id=q_ins('cm_customer',compact('name','email','password')+['created'=>time(),'consent'=>(int)$consent,'consent_at'=>$consent?time():null]);
+        if($consent)cm_crm_consent_source($id,'register');
         cm_mail_token($id,'verify');
         return $id;
     });

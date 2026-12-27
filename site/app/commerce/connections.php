@@ -89,7 +89,7 @@ function cm_conn_adapter(array $api):bool {
 // Literal server-owned fields only. No request templates, URL placeholders or response expressions.
 function cm_supplier_rest_config(array $api):array {
     $error='Проверьте адрес, разрешённый домен и схему REST в закрытых настройках поставщика.';
-    $rest=$api['rest']??null;
+    $rest=cm_supplier_mapping_config($api);
     cm_require(is_array($rest)&&cm_conn_adapter($api),$error);
     $url=parse_url($api['url']);
     $host=$rest['host']??'';
@@ -122,22 +122,8 @@ function cm_supplier_rest_offer(array $api,string $sku,string $brand):array {
     $get=$rest['method']==='GET';
     $url=$api['url'].($get?'?'.http_build_query($parameters,'','&',PHP_QUERY_RFC3986):'');
     $rows=cm_http($rest['method'],$url,[$header],$get?null:$parameters);
-    foreach($rest['rows'] as $part)$rows=$rows[$part]??null;
-    cm_require(is_array($rows)&&$rows&&count($rows)<=1000,'Проверьте путь к предложениям и размер ответа поставщика.');
-    if(!array_is_list($rows))$rows=[$rows];
-    $matches=[];
-    foreach($rows as $row){
-        if(!is_array($row))continue;
-        $data=[];
-        foreach($rest['fields'] as $target=>$field){
-            $value=$row[$field]??null;
-            if(is_scalar($value)&&!is_bool($value))$data[$target]=$value;
-        }
-        if(!isset($data['sku'],$data['brand'])||cm_code($data['sku'])!==$sku||cm_code($data['brand'])!==$brand)continue;
-        $matches[]=$data;
-    }
-    cm_require(count($matches)===1,'Нужно ровно одно предложение на точную пару артикула и бренда. Сверьте ответ поставщика.');
-    return $matches[0];
+    cm_require(is_array($rows),'Поставщик вернул ответ в неизвестном формате.');
+    return cm_supplier_parse($rest,$rows,$sku,$brand);
 }
 function cm_conn_features(string $market):array {
     return $market==='avito'?array_diff_key(CM_CONN_FEATURES,['question'=>0,'publish'=>0])+['chat'=>'Получать сообщения Авито']:CM_CONN_FEATURES+['accruals'=>'Читать отчёты об удержаниях по заказам','fbo'=>'Получать заказы со складов площадки без списания в магазине'];
@@ -307,11 +293,26 @@ function cm_conn_delivery(array $v,string $key,array $cfg,array &$patch):string 
     $delta['label']=cm_text($v['label']??'',120);
     cm_require(!preg_match('/[\r\n]/',$delta['label']),'Введите название доставки в одну строку.');
     $delta['price']=cm_decimal(cm_cents(cm_text($v['price']??'',14)));
+    if(in_array($driver,['cdek-v2','yandex-express'],true)){
+        $delta['status_push']=cm_conn_tick($v,'status_push');
+        if($delta['enabled']&&$delta['status_push'])cm_require(CM_CANONICAL,'Проверьте основной HTTPS-адрес сайта для уведомлений.');
+    }
+    $dynamic=!empty($old['dynamic_points']);
+    if($dynamic){
+        $delta['dynamic_points']=true;
+        $delta['auto_rate']=cm_conn_tick($v,'auto_rate');
+        $delta['padding']=cm_int(($v['padding']??'')?:0,0,50);
+        $delta['tare']=cm_int(($v['tare']??'')?:0,0,50000);
+        if($delta['enabled']){
+            cm_require(cm_cents($v['limit']??'')>0,'Укажите положительный лимит с учётом страховки.');
+            cm_require(!$delta['auto_rate']||$delta['tare']>0,'Укажите массу внешней упаковки для расчёта доставки.');
+        }
+    }
     if($driver==='cdek-v2'){
         foreach(['client','secret'] as $k)cm_conn_secret($v,$k,$delta);
         foreach(['from_code','tariff'] as $k)$delta[$k]=cm_int(($v[$k]??'')===''?0:$v[$k],0,2147483647);
         $delta['limit']=cm_decimal(cm_cents(cm_text($v['limit']??'',14)));
-        $delta['point']=($v['point']??'')===''?'':cm_cdek_point($v['point']);
+        $delta['point']=$dynamic||($v['point']??'')===''?'':cm_cdek_point($v['point']);
         $delta['address']=cm_text($v['address']??'',255,true);
         $delta['contact']=cm_text($v['contact']??'',80,true);
         $delta['phone']=cm_text($v['phone']??'',40,true);
@@ -323,7 +324,8 @@ function cm_conn_delivery(array $v,string $key,array $cfg,array &$patch):string 
         foreach(['client','secret'] as $k)cm_conn_secret($v,$k,$delta);
         foreach(['point_id','shipment_method_id'] as $k)$delta[$k]=cm_int(($v[$k]??'')===''?0:$v[$k],0,99999999999);
         $delta['limit']=cm_decimal(cm_cents(cm_text($v['limit']??'',14)));
-        if($delta['enabled'])cm_conn_required($delta+$old,['point_id','shipment_method_id','client','secret']);
+        if($dynamic)$delta['point_id']=0;
+        if($delta['enabled'])cm_conn_required($delta+$old,$dynamic?['shipment_method_id','client','secret']:['point_id','shipment_method_id','client','secret']);
     }else{
         cm_conn_secret($v,'token',$delta);
         if($delta['enabled'])cm_conn_required($delta+$old,['token']);

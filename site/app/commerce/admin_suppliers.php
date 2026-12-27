@@ -1,6 +1,10 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+if(isset($_GET['mapping'])){
+    require __DIR__.'/admin_supplier_rest.php';
+    return;
+}
 if(cm_wh_header('suppliers',$result))return;
 $f=cm_wh_filters('suppliers',$_GET);
 $all=q_all('SELECT * FROM cm_supplier ORDER BY name');
@@ -11,7 +15,7 @@ foreach(cm_cfg('suppliers',[]) as $key=>$api)$connectors[$key]=$api['label']??$k
 $tiers=['0=200','100=100','500=50'];
 if($edit){$tiers=[];foreach(json_decode($edit['tiers'],true) as $k=>$v)$tiers[]=cm_decimal($k).'='.cm_decimal($v);}
 ?>
-<section class="cm-sheet"><div class="cm-row"><h2>Поставщики и наценки</h2><a href="/admin/commerce/requests?state=open">Запросы покупателей</a><?php if($edit): ?><a href="/admin/commerce/suppliers">Добавить поставщика</a><?php endif ?></div>
+<section class="cm-sheet"><div class="cm-row"><h2>Поставщики и наценки</h2><div class="cm-actions"><a href="/admin/commerce/requests?state=open">Запросы покупателей</a><a href="?mapping=1">Настроить поля API</a></div><?php if($edit): ?><a href="/admin/commerce/suppliers">Добавить поставщика</a><?php endif ?></div>
 <?php foreach($all as $r): ?>
 <div class="cm-row"><a href="?supplier=<?= $r['id'] ?>"><?= h($r['name']) ?></a><a href="?id=<?= $r['id'] ?>">Условия</a><span><?= h($connectors[$r['connector']]??'Проверьте подключение') ?></span><span>Запас по сроку · <?= $r['delay'] ?> дн.</span><b><?= $r['visible']?'На витрине':'Скрыт' ?></b></div>
 <?php endforeach ?>

@@ -162,9 +162,15 @@ foreach($returns as $r): ?>
 <?php
 $contact=q_one("SELECT recipient,phone FROM cm_order WHERE customer=? AND phone<>'' ORDER BY id DESC LIMIT 1",[$cid]);
 $direct=$buy===null?null:(products_all(false,false,[$buy],false)[$buy]??null);
-$predefined=['pickup'];$routes=[];$postcodes=[];
+$predefined=['pickup'];$routes=[];$postcodes=[];$searchable=[];$checkOzon=[];
 foreach(cm_delivery() as $key=>$d){
     $r=cm_cfg('delivery',[])[$key]??[];
+    if(!empty($r['dynamic_points'])){
+        $searchable[]=$predefined[]=$key;
+        if(!empty($r['auto_rate'])&&$r['driver']==='ozon-delivery')$checkOzon[]=$key;
+        $routes[$key]=$d['label'].' · '.(!empty($r['auto_rate'])?'расчёт по адресу':cm_rub($d['price']));
+        continue;
+    }
     $point=cm_shipping_point($r);
     if(!$point&&($r['driver']??'')==='cdek-v2')$postcodes[]=$key;
     if($point)$predefined[]=$key;
@@ -197,6 +203,29 @@ foreach(cm_delivery() as $key=>$d){
 <?= cm_select('delivery','Как получить',$routes,$values['delivery']??'','data-points="'.h(cm_json($predefined)).'" data-postcodes="'.h(cm_json($postcodes)).'"') ?>
 <?= cm_select('method','Как оплатить',cm_methods(),$values['method']??'') ?>
 </div>
+<?php if($searchable):
+    $result=$_SESSION['cm_points']??[];
+    $selectedRoute=$values['delivery']??'';
+    $show=($result['customer']??null)===$cid&&($result['route']??null)===$selectedRoute&&($result['expire']??0)>=time();
+    ?>
+    <div class="cm-stack" data-search-points="<?= h(cm_json($searchable)) ?>" data-check-ozon="<?= h(cm_json($checkOzon)) ?>">
+        <div class="cm-actions">
+            <?= cm_field('point_query','Город и улица, индекс или код ПВЗ',$values['point_query']??'','search',false,'maxlength="100" autocomplete="off"') ?>
+            <?= cm_button('Найти пункты выдачи',false,'name="find_points" value="1" formnovalidate') ?>
+        </div>
+        <?php if($show): ?>
+            <div data-points-for="<?= h($result['route']) ?>">
+                <?php if($result['more']): ?><small>Показаны первые 50 пунктов. Уточните улицу или дом для более точного поиска.</small><?php endif ?>
+                <?php $choices=[''=>'Выберите адрес'];
+                foreach($result['choices'] as $token=>$point)$choices[$token]=$point['address'].' · '.$point['code'];
+                echo cm_select('point_choice','Пункт выдачи',$choices,$values['point_choice']??''); ?>
+                <small data-selected-point></small>
+            </div>
+        <?php endif ?>
+        <small>Выбор действует 10 минут. Проверьте адрес и цену перед оформлением. При смене адреса повторите поиск.</small>
+        <?php if($checkOzon)echo cm_check('ozon_check','Разрешаю передать телефон в Ozon Доставку для проверки доступности',!empty($values['ozon_check'])); ?>
+    </div>
+<?php endif ?>
 <?php if(site('address')): ?><small data-pickup>Самовывоз · <?= h(site('address')) ?></small><?php endif ?>
 <?php if($postcodes)echo cm_field('shipping_postcode','Почтовый индекс для курьера СДЭК',$values['shipping_postcode']??'','text',false,'autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"'); ?>
 <?php if(count($routes)>1)echo cm_field('address','Город, улица, дом, квартира',$values['address']??$client['address'],'text',false,'autocomplete="street-address" maxlength="400"'); ?>
@@ -210,6 +239,9 @@ foreach(cm_delivery() as $key=>$d){
 <div class="cm-row"><strong><?= h($quote['recipient']) ?></strong><span><?= h($quote['phone']) ?></span></div>
 <?php foreach($quote['lines'] as $l): ?><div class="cm-row"><div><strong><?= h($l['title']) ?></strong><small><?= h($l['sku']) ?></small></div><span><?= $l['qty'] ?> шт.</span><b><?= cm_rub($l['qty']*$l['price']) ?></b></div><?php endforeach ?>
 <div class="cm-row"><span><?= h(cm_destination($quote)) ?></span><span><?= cm_rub($quote['freight']) ?></span></div>
+<?php if(!empty($quote['point_details'])): $details=json_decode($quote['point_details'],true); ?>
+    <p><?= h($details['term']?$details['term'].' · ':'') ?>Пункт и цена проверены до <?= date('H:i',$details['expire']) ?>. При оформлении проверим их ещё раз.</p>
+<?php endif ?>
 <?php if($quote['discount']+$quote['bonus']): ?><div class="cm-row">Скидка и бонусы <b>−<?= cm_rub($quote['discount']+$quote['bonus']) ?></b></div><?php endif ?>
 <div class="cm-row"><span><?= h(cm_methods()[$quote['method']]) ?></span><h2>Итого <?= cm_rub($quote['total']) ?></h2></div>
 <?= cm_form('buy',['nonce'=>$_SESSION['checkout']['nonce']],'cm-stack',$checkoutPath).cm_check('agreement','Подтверждаю заказ и принимаю условия покупки',false,true) ?>

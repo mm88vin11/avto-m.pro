@@ -171,6 +171,9 @@ function cm_ozon_checkout_status(array $p,array $g):array {
         'Сумма или валюта в Ozon Pay Checkout не совпадает со счётом.');
     cm_require(in_array($status,['STATUS_NEW','STATUS_PAYMENT_PENDING','STATUS_AUTHORIZED','STATUS_PAID','STATUS_CANCELED','STATUS_EXPIRED'],true),
         'Проверьте статус заказа, возвраты и споры в Ozon Pay Checkout.');
+    if($status==='STATUS_PAID'&&isset($r['remainingAmount']))
+        cm_require(($r['remainingAmount']['currencyCode']??null)==='643'&&($r['remainingAmount']['value']??null)===(string)$p['amount'],
+            'Остаток оплаты в Ozon Pay Checkout отличается от суммы заказа.');
     if($status==='STATUS_PAID'&&isset($r['paymentScheme']['paidWithMoney']))
         cm_require($r['paymentScheme']['paidWithMoney']===(string)$p['amount'],'Сумма списания в Ozon Pay Checkout отличается от суммы заказа.');
     $url=null;

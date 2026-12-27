@@ -1,0 +1,19 @@
+.cm-studio .studio-version {padding-top:18px;border-top:1px solid var(--cm-edge)}
+.cm-studio .studio-options {border:1px solid var(--cm-edge);border-radius:12px;padding:14px;min-width:0}
+.cm-studio .studio-options[open]>summary {margin-bottom:10px}
+.cm-studio .studio-slides {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,234px),1fr));gap:20px 16px;align-items:start}
+.cm-studio .studio-slide {min-width:0;display:grid;gap:8px}
+.cm-studio .studio-slide .cm-stack {gap:12px;padding-top:10px}
+.cm-studio .studio-preview,.cm-studio .studio-empty {display:block;border-radius:10px;border:1px solid var(--cm-edge);background:#fff;overflow:hidden}
+.cm-studio .studio-preview img {display:block;object-fit:contain;width:100%;height:auto;aspect-ratio:3/4;color:#11294c}
+.cm-studio .studio-empty {display:grid;gap:12px;align-content:center;padding:18px;background:var(--cm-soft);min-height:130px}
+.cm-studio .studio-empty strong {font-size:19px}
+.cm-studio .studio-slide summary,.cm-studio .studio-options summary {display:list-item;cursor:pointer;min-height:44px;padding:10px 0}
+.cm-studio .studio-slide select {text-overflow:ellipsis}
+.cm-studio .studio-slide:has(input[name^="drop"]:checked) .studio-preview {opacity:.46}
+.cm-studio .studio-options .cm-check {margin-top:6px}
+.cm-studio .studio-options h3 {color:var(--ink)}
+.cm-studio .studio-options textarea {min-height:112px}
+.cm-studio .studio-slide .cm-row {gap:4px 10px}
+.cm-studio .cm-row>small {max-width:62ch}
+@media(min-width:1100px){.cm-studio .studio-slides {grid-template-columns:repeat(3,minmax(0,1fr))}}

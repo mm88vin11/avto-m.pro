@@ -169,3 +169,43 @@ html[data-theme="dark"] .cm a.cm-button.cm-primary,.cm a.cm-button.cm-primary {c
   .perf-bridge {grid-template-columns:minmax(0,1fr) minmax(0,.8fr);gap:2px 12px}
   .perf-bridge meter {grid-row:2;grid-column:1/-1}
 }
+
+.cm #placement,.cm #listing-preview,.cm .cm-param [role=status] {scroll-margin-block-start:88px}
+.cm #placement,.cm #listing-preview,.cm .cm-placement {min-width:0;overflow-wrap:anywhere}
+.cm .cm-placement :is(.cm-param,.cm-param-filter,button)[hidden] {display:none}
+.cm #placement>form:first-of-type {margin-block:12px 20px}
+.cm #placement .cm-list-title {grid-template-columns:minmax(0,3fr) minmax(150px,1fr)}
+.cm .cm-params {display:grid;gap:18px 14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,266px),1fr));align-items:start}
+.cm .cm-param {min-width:0;display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.cm .cm-param textarea {resize:vertical;min-height:80px}
+.cm .cm-param [data-add-param] {margin:2px;white-space:normal;height:auto;text-align:left;overflow-wrap:anywhere;max-width:100%}
+.cm .cm-param [role=status]:focus,.cm #listing-preview:focus {outline:0}
+.cm .cm-param [role=status],.cm #listing-preview h3 {color:var(--ink);font-weight:650}
+.cm .cm-list-actions small {flex:1 1 300px}
+.cm .cm-list-actions .cm-actions {justify-content:end;flex:0 1 auto}
+@media (max-width:760px) {.cm .cm-list-actions .cm-actions,.cm .cm-list-actions .cm-button {width:100%}}
+.cm .cm-param-filter {margin-block:10px}
+.cm .cm-params .cm-field>span {display:flex;align-items:end}
+.cm .cm-param details {max-height:270px;overflow:auto}
+.cm .cm-list-body {white-space:pre-wrap;max-width:76ch;line-height:1.6}
+.cm #listing-preview {margin-top:18px;border-top:1px solid var(--line);padding-top:18px}
+.cm #listing-preview pre {white-space:pre-wrap;max-height:420px;overflow:auto}
+@media(max-width:680px) {
+  .cm #placement .cm-list-title {grid-template-columns:1fr}
+  .cm #placement>.cm-actions>*,.cm #placement form>.cm-row>.cm-button {width:100%}
+}
+
+.cm .biz-mix small,.cm .biz-mix .biz-report b {display:block;margin-top:4px}
+.cm .biz-mix td:first-child {overflow-wrap:anywhere;width:32%}
+.cm .biz-mix-detail>td:first-child {width:auto;padding-top:0;border-top:0}
+.cm .biz-mix-detail details {padding-block:8px}
+.cm .biz-mix-detail summary {font-weight:550}
+.cm .biz-mix-detail .cm-actions {margin-top:14px}
+.cm .biz-mix tr:has(+.biz-mix-detail) td {border-bottom:none}
+.cm #forecast {scroll-margin-top:96px}
+@media(max-width:800px) {
+ .cm .biz-mix td:first-child {width:auto}
+ .cm .biz-mix .biz-mix-detail td {display:block}
+ .cm .biz-mix .biz-mix-detail td::before {display:none}
+ .cm .biz-mix .biz-mix-detail {margin-top:0}
+}

@@ -1,5 +1,6 @@
 <?php
 if (!defined('AVTOM')) exit;
+require_once __DIR__.'/fulfill_pick.php';
 
 function cm_phone($phone):string {
     $v=preg_replace('/[\s()\-]/u','',cm_text($phone,40,true));
@@ -110,6 +111,7 @@ function cm_cancel_refund(int $id,string $ref,string $actor):void {
     });
 }
 function cm_fulfill_action(array $v,string $actor):array {
+    if(str_starts_with($v['task']??'','fulfill_pick_'))return cm_pick_action($v,$actor);
     $id=cm_int($v['id']??0,1,2147483647);
     switch($v['task']){
         case 'fulfill_inspect':

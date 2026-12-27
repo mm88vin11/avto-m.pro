@@ -8,6 +8,15 @@ function cm_admin_action(array $v,string $actor):array {
     if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
     if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','return','parcel'],true),'Это действие доступно владельцу.');
+    if(str_starts_with($op,'supplier_rest_'))return cm_supplier_rest_action($v,$actor);
+    if($op==='preview'&&isset($v['search_option'])){
+        $v['task']='listing_options';$v['attribute']=cm_listing_id($v['search_option']);
+        $terms=preg_split('/\R/u',(string)($v['params'][$v['attribute']]??''));
+        $v['term']=trim(end($terms));
+        return cm_listing_action($v,$actor);
+    }
+    if(str_starts_with($op,'listing_'))return cm_listing_action($v,$actor);
+    if(str_starts_with($op,'points_'))return cm_points_action($v,$actor);
     if(str_starts_with($op,'payback_'))return cm_payback_action($v,$actor);
     if(str_starts_with($op,'inventory_'))return cm_inventory_action($v,$actor);
     if(str_starts_with($op,'fbo_'))return cm_fbo_action($v,$actor);
@@ -46,6 +55,7 @@ function cm_admin_action(array $v,string $actor):array {
         case 'pick':
             cm_tx(function()use($id,$v,$actor){
                 $o=cm_order($id);
+                cm_pick_single_guard($id,$v);
                 cm_require(in_array($o['state'],['new','packing'],true),'Заказ больше не на сборке.');
                 foreach(q_all('SELECT * FROM cm_line WHERE sale=?',[$id]) as $line){
                     q_upd('cm_line',['picked'=>isset($v['picked'][$line['id']])?$line['qty']:0],$line['id']);
@@ -54,7 +64,11 @@ function cm_admin_action(array $v,string $actor):array {
                 cm_log('Лист подбора',"№$id",$actor);
             });break;
         case 'state':
-            cm_state($id,$v['state'],$actor);break;
+            cm_tx(function()use($id,$v,$actor){
+                if(in_array($v['state']??'',['packing','packed'],true))
+                    cm_require(!cm_pick_active($id),'Заказ уже в группе подбора. Откройте её для продолжения.');
+                cm_state($id,$v['state'],$actor);
+            });break;
         case 'print':
             cm_order($id);
             cm_require(in_array($v['kind'],['Товарная','Транспортная','Лист подбора'],true),'Выберите документ.');
@@ -93,12 +107,13 @@ function cm_admin_action(array $v,string $actor):array {
             $d=cm_card_edit($id,cm_int($v['draft'],1,2147483647),$v,$actor);
             return ['redirect'=>cm_page('cards').'?sku='.rawurlencode(cm_item($id)['sku']).'&draft='.$d,'text'=>'Новая версия сохранена. Текст на сайте не изменился.'];
         case 'creative':
-            $d=cm_creative($id,isset($v['ai']),cm_int($v['count'],5,7));
+            $d=cm_creative($id,isset($v['ai']),cm_int($v['count'],5,7),$v);
             return ['redirect'=>cm_page('cards').'?sku='.rawurlencode(cm_item($id)['sku']).'&draft='.$d,'text'=>'Макет готов. Сверьте с исходными данными.'];
         case 'preview':
-            $fields=json_decode($v['fields']??'{}',true);
-            cm_require(is_array($fields),'Проверьте формат характеристик.');
-            $input=['price'=>$v['price'],'fields'=>$fields];
+            $json=cm_text($v['fields']??'',24000,true)?:'{}';
+            $fields=json_decode($json,true,20);
+            cm_require(is_array($fields)&&str_starts_with($json,'{'),'Проверьте формат полей API. Для обычной формы очистите расширенные настройки.');
+            $input=['price'=>$v['price']]+cm_listing_prepare($id,$m,$shop,$v,$fields);
             foreach(['weight','length','width','height'] as $k)if(($v[$k]??'')!=='')$input['package'][$k]=cm_int($v[$k],1,500000);
             if(!empty($v['barcode']))$input['barcode']=cm_text($v['barcode'],32);
             if(($v['vat']??'')!=='')$input['vat']=$v['vat'];

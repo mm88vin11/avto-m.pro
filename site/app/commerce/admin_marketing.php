@@ -52,6 +52,27 @@ $items=q_all("SELECT m.*,c.name,c.email FROM cm_mkt_status m JOIN cm_customer c 
 <?= cm_form('mkt_cancel',['id'=>$run],'cm-stack').cm_check('confirm','Отменить отложенную рассылку',false,true)
     .cm_end('Отменить запуск',false,'data-confirm="Отменить запуск для всех получателей?"') ?>
 <?php endif ?>
+<?php $response=cm_crm_response($run);if($response['sent']): ?>
+<div class="cm-row"><h3>Отклик за 30 дней после письма</h3>
+<a href="?marketing=compose&amp;previous=<?= $run ?>">Составить письмо для этой аудитории</a></div>
+<div class="biz-report">
+<div>Принято почтой<strong><?= $response['sent'] ?></strong></div>
+<div>Заказали<strong><?= $response['buyers'] ?></strong></div>
+<div>Доля покупателей<strong><?= cm_crm_fraction($response['buyers'],$response['sent']) ?></strong></div>
+<div>Оборот<strong><?= cm_rub($response['turnover']) ?></strong></div>
+</div>
+<div class="cm-row"><span>Получено заказов · <?= $response['orders'] ?></span>
+<span>Покупали и до письма · <?= $response['repeat_buyers'] ?></span>
+<span>Отписались по ссылке · <?= $response['left'] ?></span></div>
+<?php if($record['coupon']!==''): ?>
+<div class="cm-row"><b>С промокодом <?= h($record['coupon']) ?></b>
+<span>Заказов · <?= $response['coupon_orders'] ?></span><strong><?= cm_rub($response['coupon_revenue']) ?></strong></div>
+<?php endif ?>
+<details><summary>Как мы считаем отклик</summary>
+<p>Учитываем полученные заказы сайта, созданные в течение 30 суток после приёма письма почтой. Если заказ подходит нескольким акциям, приоритет получает последняя с совпадающим промокодом. Без совпадения учитываем последнее письмо. Из сумм вычитаем возвраты. Оборот может измениться после получения или возврата товара.</p>
+<p>Связь по времени не доказывает влияние письма на покупку. Открытия и переходы не отслеживаются. Отписки по ссылке считаем за весь срок её действия.</p>
+</details>
+<?php endif ?>
 <div class="cm-top"><h3>Получатели</h3><a href="?marketing=history&amp;run=<?= $run ?>">Обновить статусы</a></div>
 <div class="cm-actions"><?php foreach($states as $key=>$n)echo '<span>'.CM_MKT_STATES[$key].' · '.$n.'</span>'; ?></div>
 <?php if(!empty($states['review'])): ?><p class="cm-warning">Сверьте спорные отправки с журналом почты. После начала попытки повторное письмо этому получателю в рамках рассылки заблокировано.</p><?php endif ?>
@@ -75,7 +96,7 @@ $input=$view['input']; ?>
 <div class="cm-row"><strong><?= h($input['subject']) ?></strong>
 <span><?= $input['starts']?'Запуск '.cm_time($input['starts']).' по Москве':'Запуск после подтверждения' ?></span></div>
 <p><?= nl2br(h($view['body'])) ?></p>
-<small>В конце письма будет личная ссылка для отписки. Перед отправкой ещё раз проверим согласие и доступность промокода.</small>
+<small>В конце письма будет личная ссылка для отписки. Перед отправкой ещё раз проверим согласие, выбранные условия и доступность промокода.</small>
 <?php if($view['coupon'])cm_empty('У промокода осталось применений — '.$view['coupon']['quota'].'. Применения не резервируются.');
 if(!$view['count']):cm_empty('Нет подписчиков по выбранным условиям. Измените фильтры и повторите проверку.');
 else: ?>
@@ -83,7 +104,7 @@ else: ?>
 <?php foreach($view['rows'] as $r): ?>
 <div class="cm-row"><div><a href="?id=<?= $r['id'] ?>"><?= h($r['name']) ?></a><small><?= h($r['email']) ?></small></div>
 <span><?= $r['received']?'Последнее получение · '.date('d.m.Y',$r['received']):'Покупок нет' ?></span>
-<span>Оборот · <?= cm_rub($r['turnover']) ?></span><span>Бонусы · <?= cm_rub($r['points']) ?></span></div>
+<span>Покупок · <?= $r['purchases'] ?></span><span>Оборот · <?= cm_rub($r['turnover']) ?></span><span>Бонусы · <?= cm_rub($r['points']) ?></span></div>
 <?php endforeach; $pager($view['count'],['marketing'=>'preview']); ?>
 </details>
 <small>Предпросмотр действует 15 минут. Если данные изменятся, потребуется новая проверка. Бонус начисляется перед попыткой отправки и останется на балансе, даже если почта не подтвердит приём.</small>
@@ -97,8 +118,10 @@ else: ?>
 <?php return;endif;
 $templates=q_all('SELECT * FROM cm_mkt_template ORDER BY title');
 $tid=(int)($_GET['template']??0);
-$values=[];
-if($tid)$values=q_one('SELECT * FROM cm_mkt_template WHERE id=?',[$tid])??[];
+$group=is_string($_GET['group']??null)?$_GET['group']:'';
+$values=cm_crm_target($group);
+if(isset($_GET['previous']))$values['previous']=cm_int($_GET['previous'],1,2147483647);
+if($tid)$values+=(q_one('SELECT * FROM cm_mkt_template WHERE id=?',[$tid])??[]);
 if((isset($_GET['edit'])||($_POST['task']??'')==='mkt_confirm')&&isset($_SESSION['cm_mkt_preview']['input'])){
     $draft=$_SESSION['cm_mkt_preview']['input'];
     $values=$draft+['code'=>$draft['coupon']];
@@ -113,6 +136,13 @@ if((isset($_GET['edit'])||($_POST['task']??'')==='mkt_confirm')&&isset($_SESSION
     }
 }
 if(in_array($_POST['task']??'',['mkt_template','mkt_preview'],true))$values=array_filter($_POST,'is_string')+$values;
+$previous=[''=>'Любые подписчики'];
+foreach(q_all("SELECT id,subject FROM cm_mkt_campaign c WHERE EXISTS(SELECT 1 FROM cm_mkt_member m WHERE m.campaign=c.id AND m.state='sent') ORDER BY id DESC LIMIT 100") as $m)
+    $previous[$m['id']]='№'.$m['id'].' · '.$m['subject'];
+if(!empty($values['previous'])&&!isset($previous[$values['previous']])){
+    $old=cm_int($values['previous'],1,2147483647);
+    $previous[$old]='№'.$old.' · '.(q_val('SELECT subject FROM cm_mkt_campaign WHERE id=?',[$old])?:'Проверьте рассылку');
+}
 $codes=[''=>'Без промокода'];
 foreach(q_all('SELECT * FROM cm_coupon WHERE quota>0 AND expires>=? ORDER BY expires',[time()]) as $cp)
     $codes[$cp['code']]=$cp['code'].' · '.cm_decimal($cp['bp']).'% · осталось '.$cp['quota'];
@@ -123,7 +153,7 @@ foreach(q_all('SELECT * FROM cm_coupon WHERE quota>0 AND expires>=? ORDER BY exp
 <details><summary>Шаблоны писем · <?= count($templates) ?></summary>
 <?php foreach($templates as $tpl): ?>
 <div class="cm-row"><strong><?= h($tpl['title']) ?></strong><span><?= h($tpl['subject']) ?></span>
-<a href="?marketing=compose&amp;template=<?= $tpl['id'] ?>">Использовать</a></div>
+<a href="<?= $link(['marketing'=>'compose','template'=>$tpl['id'],'group'=>$group]+array_intersect_key($_GET,['previous'=>true])) ?>">Использовать</a></div>
 <?php endforeach ?>
 <?= cm_form('mkt_template',[],'cm-stack').cm_field('title','Название шаблона',$values['title']??'','text',true,'maxlength="80"')
     .cm_field('subject','Тема шаблона',$values['subject']??'','text',true,'maxlength="120"')
@@ -149,7 +179,16 @@ foreach(q_all('SELECT * FROM cm_coupon WHERE quota>0 AND expires>=? ORDER BY exp
         .cm_field($key.'_to',$name.' до, ₽',$values[$key.'_to']??'','money',false);
 } ?>
 </div>
-<small>Оборот включает полученные заказы с доставкой за вычетом выплаченных возвратов. Бонусы учитываются по текущему остатку.</small>
+<div class="cm-grid">
+<?= cm_field('purchases_from','Покупок от',$values['purchases_from']??'','number',false,'min="0"').
+    cm_field('purchases_to','Покупок до',$values['purchases_to']??'','number',false,'min="0"').
+    cm_field('bought_sku','Артикул в полученном заказе',$values['bought_sku']??'','text',false,'maxlength="120"') ?>
+</div>
+<div class="biz-fields">
+<?= cm_select('previous','Аудитория принятого почтой письма',$previous,$values['previous']??'').
+    cm_field('quiet_days','Без писем об акциях за последние дни',$values['quiet_days']??'','number',false,'min="0" max="365"') ?>
+</div>
+<small>Учитываются полученные заказы сайта с положительной суммой после вычета возвратов. Артикул ищем целиком в составе такого заказа. Оборот включает доставку. При ограничении частоты также пропускаем начатые отправки с неизвестным результатом.</small>
 <h3>Содержание и запуск</h3>
 <?= cm_field('subject','Тема письма',$values['subject']??'','text',true,'maxlength="120"')
     .cm_field('body','Текст письма',$values['body']??'','textarea',true,'maxlength="3000"') ?>

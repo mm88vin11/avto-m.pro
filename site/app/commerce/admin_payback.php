@@ -12,7 +12,7 @@ function cm_admin_payback(int $sale,?int $claim=null):bool {
             <small>Запрос от <?= cm_time($a['created']) ?> · <?= h($a['actor']) ?></small>
             <p>Дождитесь подтверждения. До ответа банка не переводите деньги повторно. Проверка статуса не отправляет выплату.</p>
             <details><summary>Данные для сверки с банком</summary>
-                <p>Номер магазина для возврата <b><?= h($a['nonce']) ?></b></p>
+                <p>Номер возврата в магазине <b><?= h($a['nonce']) ?></b></p>
                 <?php if($a['external']): ?><p>Операция банка <?= h($a['external']) ?></p><?php endif ?>
             </details>
             <?= cm_form('payback_check',['sale'=>$sale,'id'=>$a['id']],'cm-actions').cm_end('Проверить статус возврата') ?>
@@ -25,7 +25,7 @@ function cm_admin_payback(int $sale,?int $claim=null):bool {
         $g=cm_payback_ready($due);
     }catch(DomainException){return false;}
     $p=$due['p'];$value=cm_rub($due['amount']);
-    $channel=CM_CONN_PAYMENTS[$p['gateway']==='sbp'?'yoo':$p['gateway']];
+    $channel=match($p['gateway']){'sbp'=>'ЮKassa (СБП)','yoo'=>'ЮKassa (карта)',default=>CM_CONN_PAYMENTS[$p['gateway']]};
     $target=$claim?'по заявке №'.$claim:'по заказу №'.$sale;
     $last=q_one('SELECT * FROM cm_payback WHERE sale=? AND claim IS ? ORDER BY id DESC LIMIT 1',[$sale,$claim]);
     if(($last['state']??null)==='cancelled')echo '<p class="cm-warning">Банк отклонил возврат. Проверьте причину перед новым запросом.</p>';

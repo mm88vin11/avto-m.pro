@@ -22,6 +22,9 @@ require_once __DIR__.'/fbo.php';
 require_once __DIR__.'/inbox.php';
 require_once __DIR__.'/inventory.php';
 require_once __DIR__.'/operations.php';
+require_once __DIR__.'/listing.php';
+require_once __DIR__.'/supplier_rest.php';
+require_once __DIR__.'/delivery_points.php';
 require_once __DIR__.'/performance.php';
 require_once __DIR__.'/phone.php';
 require_once __DIR__.'/refund_api.php';
@@ -32,7 +35,7 @@ const CM_STATE=['new'=>'Новый','packing'=>'Сборка','packed'=>'Соб�
 const CM_PAY=['pending'=>'Ожидает оплаты','paid'=>'Оплачен','external'=>'Расчёты площадки','refund_due'=>'Нужен возврат','refunded'=>'Возвращено','void'=>'Отменено'];
 const CM_RET=['new'=>'На рассмотрении','approved'=>'Ожидаем товар','rejected'=>'Отклонена','received'=>'Товар принят','closed'=>'Возврат завершён'];
 const CM_JOB=['pending'=>'В очереди','running'=>'В работе','done'=>'Выполнено','review'=>'Нужна проверка','retry'=>'Повторим','skipped'=>'Пропущено'];
-const CM_KIND=['phone_code'=>'Код входа по SMS','phone_notice'=>'SMS о заказе','refund_status'=>'Сверка возврата','accruals'=>'Сверка начислений','ozon_import'=>'Проверка импорта Ozon','shipping_status'=>'Статус доставки','wb_media'=>'Фотографии WB','stock'=>'Остаток','reply'=>'Ответ','email'=>'Письмо','publish'=>'Карточка','delivery'=>'Доставка','order'=>'Заказ','supplier'=>'Поставщик','lookup'=>'Поиск у поставщика','payment'=>'Платёж'];
+const CM_KIND=['delivery_points'=>'Обновление ПВЗ','phone_code'=>'Код входа по SMS','phone_notice'=>'SMS о заказе','refund_status'=>'Сверка возврата','accruals'=>'Сверка начислений','ozon_import'=>'Проверка импорта Ozon','shipping_status'=>'Статус доставки','wb_media'=>'Фотографии WB','stock'=>'Остаток','reply'=>'Ответ','email'=>'Письмо','publish'=>'Карточка','delivery'=>'Доставка','order'=>'Заказ','supplier'=>'Поставщик','lookup'=>'Поиск у поставщика','payment'=>'Платёж'];
 function cm_cfg(string $key,$default=null) {return cm_effective_config()[$key]??$default;}
 function cm_require($ok,string $message):void {if(!$ok) throw new DomainException($message);}
 function cm_json($a):string {return json_encode($a,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);}

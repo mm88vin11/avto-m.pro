@@ -14,11 +14,11 @@ try{
     $cfg=&$GLOBALS['CFG']['commerce'];
     $cfg=['network'=>true,'test'=>true,'payments'=>['yoo'=>['enabled'=>true,'shop'=>'test','secret'=>'fixture']],
         'delivery'=>['ozon'=>['driver'=>'ozon-delivery','label'=>'ПВЗ','price'=>300,'limit'=>400,'client'=>'oz','secret'=>'test','point_id'=>123,'shipment_method_id'=>34,'enabled'=>true],
-            'express'=>['driver'=>'yandex-express','label'=>'Курьер','price'=>350,'token'=>'fixture','enabled'=>true,
+            'express'=>['driver'=>'yandex-express','status_push'=>true,'label'=>'Курьер','price'=>350,'token'=>'fixture','enabled'=>true,
                 'sender'=>['address'=>['fullname'=>'Тестовый адрес'],'contact'=>['phone'=>'+79000000002','name'=>'Склад']]]],
         'http'=>static fn()=>throw new LogicException('Unexpected HTTP')];
     $act=static fn(array $v)=>cm_admin_action($v+['revision'=>cm_conn_read()['revision']],'QA');
-    $cdek=['task'=>'conn_delivery','key'=>'cdek-v2','price'=>'240,30','limit'=>'405','tariff'=>137,'label'=>'СДЭК до двери',
+    $cdek=['task'=>'conn_delivery','key'=>'cdek-v2','status_push'=>1,'price'=>'240,30','limit'=>'405','tariff'=>137,'label'=>'СДЭК до двери',
         'credential'=>['client'=>'test-client','secret'=>'test-secret'],'enabled'=>1,'confirm'=>1,'from_code'=>44,
         'address'=>'Улица, дом 2','phone'=>'+79000000001','contact'=>'Склад тест'];
     foreach([['limit'=>0],['confirm'=>0],['address'=>''],['tariff'=>0],['point'=>'a/b'],['credential'=>[]]] as $bad)
@@ -104,10 +104,14 @@ try{
             check($method==='GET'&&!$body);
             if($mode==='waiting')return ['entity'=>['uuid'=>$uuid],'requests'=>[['type'=>'CREATE','state'=>'WAITING']]];
             $events=[['code'=>'CREATED','name'=>'Создано','date_time'=>'2026-01-05T00:00:00+0300']];
+            if($mode==='done')$events[]=['code'=>'ACCEPTED_AT_PICK_UP_POINT','name'=>'Доступно для выдачи','date_time'=>'2026-01-05T00:00:00Z'];
             if($mode==='done')$events[]=['code'=>'DELIVERED','name'=>'Доставлено','date_time'=>'2026-01-05T04:00:00Z'];
             return ['entity'=>['uuid'=>$uuid,'number'=>$mode==='wrong'?'other':"avtom-$id",'cdek_number'=>$point?'5555666':'5555444','statuses'=>$events]];
         }
         if($path==='print/barcodes'){
+            check(cm_shipment($id)['print_requested']>0);
+            reject(fn()=>cm_shipping_label($id));
+            if($mode==='print-timeout')throw new CmTransient('Lost print response');
             check($method==='POST'&&$body['orders']===[['order_uuid'=>$uuid]]&&$body['format']==='A6');
             return ['entity'=>['uuid'=>$print],'requests'=>[['state'=>'ACCEPTED']]];
         }
@@ -132,14 +136,31 @@ try{
     check($job['kind']==='shipping_status');
     $mode='wrong';reject(fn()=>cm_job($job));$mode='waiting';reject(fn()=>cm_job($job));$mode='';check(cm_job($job));
     check(cm_order($id)['tracking']==='5555444'&&cm_shipment($id)['status']==='CREATED');
+    $push=['type'=>'ORDER_STATUS','uuid'=>$uuid,'attributes'=>['number'=>"avtom-$id",'is_return'=>false,'cdek_number'=>'5555444',
+        'code'=>'DELIVERED','status_date_time'=>'2026-01-05T04:00:00Z']];
+    $statusJob=static fn($id)=>q_one('SELECT * FROM cm_job WHERE uniq=?',["shipping_status:$id"]);
+    foreach([['type'=>'PRINT_FORM'],['uuid'=>[]],['uuid'=>$print],['attributes'=>['number'=>'avtom-999']+$push['attributes']],
+        ['attributes'=>['is_reverse'=>true]+$push['attributes']],['attributes'=>['cdek_number'=>'wrong']+$push['attributes']],
+        ['attributes'=>['status_date_time'=>'2100-01-01T00:00:00Z']+$push['attributes']]] as $bad){
+        cm_shipping_hint([],$bad+$push);check($statusJob($id)['state']==='done');
+    }
+    cm_shipping_hint([],$push);check($statusJob($id)['state']==='pending');
+    check(cm_shipment($id)['status']==='CREATED'&&cm_order($id)['state']==='packed');
+    check(cm_job($statusJob($id)));check(cm_shipment($id)['next_check']<=time()+15&&cm_shipment($id)['status']==='CREATED');
+    cm_shipping_hint([],$push);check($statusJob($id)['state']==='done');
+    cm_shipping_hint([],['attributes'=>['status_date_time'=>'2026-01-05T04:00:02Z']+$push['attributes']]+$push);
+    check($statusJob($id)['state']==='done');
+    $mode='print-timeout';reject(fn()=>cm_shipping_label($id));reject(fn()=>cm_shipping_label($id));
+    check(cm_shipment($id)['print_uuid']===null&&$created===1);
+    q('UPDATE cm_shipment SET print_requested=0 WHERE sale=?',[$id]);$mode='';
     check(cm_shipping_label($id)===null);$mode='wrong';reject(fn()=>cm_shipping_label($id));$mode='';
     check(cm_shipping_label($id)==='%PDF-1.5');$mode='done';
     $act(['task'=>'shipping_status','id'=>$id]);cm_shipping_status($id);
     check(cm_shipment($id)['next_check']===null&&cm_order($id)['state']==='packed');
-    check(q_val('SELECT count(*) FROM cm_shipping_event WHERE sale=?',[$id])===2);
+    check(q_val('SELECT count(*) FROM cm_shipping_event WHERE sale=?',[$id])===3);
     $mode='';reject(fn()=>cm_shipping_status($id));check(cm_shipment($id)['status']==='DELIVERED');
     ob_start();cm_customer_order(cm_order($id));$html=ob_get_clean();
-    check(str_contains($html,'Доставлено')&&str_contains($html,'5555444')&&!str_contains($html,$uuid)&&!str_contains($html,'376,80'));
+    check(str_contains($html,'Доставлено')&&str_contains($html,'Доступно для выдачи')&&str_contains($html,'5555444')&&!str_contains($html,$uuid)&&!str_contains($html,'376,80'));
     check(str_contains($render($id),'Скачать этикетку'));
     $id=$order('cdek-msk10');$deliveryMode=4;
     check(cm_order($id)['shipping_postcode']===''&&str_ends_with(cm_order($id)['address'],'ПВЗ MSK10'));
@@ -176,6 +197,16 @@ try{
             return ['postings'=>[['order_number'=>$mode==='wrong'?'BAD':'ORDER-2','posting_number'=>'POST-2','posting_external_id'=>"avtom-$id-1",
                 'status'=>'ready_for_shipping','status_changed_at'=>'2026-01-05T00:00:00.10Z']]];
         }
+        if($url===CM_OZON_DELIVERY.'v1/posting/status-history'){
+            check($body===['posting_number'=>'POST-2']);
+            if($mode==='history-timeout')throw new CmTransient('Timeout');
+            return ['history'=>[
+                ['status'=>'created','status_changed_at'=>'2026-01-04T23:00:00Z'],
+                ['status'=>'forming','status_changed_at'=>'2026-01-04T23:30:00Z'],
+                ['status'=>'forming','status_changed_at'=>'2026-01-04T23:30:00Z'],
+                ['status'=>'delivered','status_changed_at'=>'2026-01-05T00:00:00.11Z']
+            ]];
+        }
         if($url===CM_OZON_DELIVERY.'v1/posting/label'&&$pdf&&$body===['posting_number'=>'POST-2'])return '%PDF-1.4';
         throw new LogicException('Unexpected Ozon method');
     };
@@ -184,14 +215,22 @@ try{
     check(cm_shipping_quote($id)['price']===35850);
     cm_shipping($id);reject(fn()=>cm_shipping($id));check(cm_order($id)['tracking']==='POST-2'&&$createCount===1);
     reject(fn()=>cm_shipping_label($id));$mode='wrong';reject(fn()=>cm_shipping_status($id));$mode='';
-    cm_shipping_status($id);check(cm_shipping_label($id)==='%PDF-1.4');
+    $mode='history-timeout';cm_shipping_status($id);
+    check(cm_shipment($id)['history_errors']===1&&cm_shipment($id)['status']==='ready_for_shipping');
+    $mode='';cm_shipping_status($id);check(cm_shipping_label($id)==='%PDF-1.4');
+    check(cm_shipment($id)['history_errors']===0&&q_val('SELECT count(*) FROM cm_shipping_event WHERE sale=?',[$id])===3);
+    check(!q_val("SELECT 1 FROM cm_shipping_event WHERE sale=? AND status='delivered'",[$id]));
     check(str_contains($render($id),'Готово к отгрузке'));
     $id=$order('express');$act($parcel($id));$mode='';$claim=str_repeat('a',32);
-    $cfg['http']=static function($method,$url,$h,$body)use($claim,$id,&$mode){
+    $ticket='';
+    $cfg['http']=static function($method,$url,$h,$body)use($claim,$id,&$mode,&$ticket){
         check($method==='POST'&&$h===['Authorization: Bearer fixture','Accept-Language: ru']);
         if($url===CM_YANDEX_CLAIMS.'create?request_id=avtom-'.$id){
             check($body['items'][0]['size']['width']===0.23&&$body['items'][0]['weight']===0.5&&$body['items'][0]['cost_value']==='204.05');
             check($body['route_points'][1]['external_order_id']==="avtom-$id");
+            $hook=$body['callback_properties']['callback_url'];
+            check(str_starts_with($hook,site_url('/shipping-notification?ticket='))&&str_ends_with($hook,'&'));
+            parse_str(parse_url($hook,PHP_URL_QUERY),$args);$ticket=$args['ticket'];
             throw new CmTransient('Timeout');
         }
         if($url===CM_YANDEX_CLAIMS.'info?claim_id='.$claim){
@@ -205,6 +244,15 @@ try{
     $reconcile=['task'=>'shipping_reconcile','id'=>$id,'candidate'=>$claim];
     $mode='wrong';reject(fn()=>$act($reconcile));check(!cm_shipment($id)['remote']);
     $mode='';$act($reconcile);check(cm_order($id)['tracking']===$claim&&cm_shipment($id)['title']==='Передано курьеру');
+    $notice=['claim_id'=>$claim,'updated_ts'=>'2026-07-05T11:00:01.050Z','ticket'=>$ticket];
+    cm_shipping_hint(['ticket'=>'wrong']+$notice,[]);check(!$statusJob($id));
+    cm_shipping_hint(['claim_id'=>'other']+$notice,[]);check(!$statusJob($id));
+    cm_shipping_hint(['updated_ts'=>'2026-07-05T11:00:00.010Z']+$notice,[]);check(!$statusJob($id));
+    $cfg['delivery']['express']['status_push']=false;cm_shipping_hint($notice,[]);check(!$statusJob($id));
+    $cfg['delivery']['express']['status_push']=true;cm_shipping_hint($notice,[]);cm_shipping_hint($notice,[]);
+    check($statusJob($id)['state']==='pending'&&cm_shipment($id)['status']==='pickuped');
+    check(!str_contains(cm_json($statusJob($id)),$ticket)&&!str_contains(cm_json(cm_shipment($id)),$ticket));
+    check(cm_job($statusJob($id))&&cm_shipment($id)['next_check']<=time()+15);
     $mode='stale';reject(fn()=>cm_shipping_status($id));
     $cfg['network_lock']=true;reject(fn()=>cm_shipping_status($id));check(cm_delivery()===['pickup'=>['label'=>'Самовывоз','price'=>0]]);
     check(!str_contains(cm_json(q_all("SELECT payload,error FROM cm_job WHERE kind IN ('delivery','shipping_status')")),'test-secret'));

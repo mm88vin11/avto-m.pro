@@ -1,0 +1,86 @@
+<?php
+if(PHP_SAPI!=='cli'||!defined('AVTOM')||!cfg('dev')||!cm_cfg('test'))exit(2);
+check(cm_allocate(10,[1,1,1])===[4,3,3]);
+check(cm_allocate(-10,[1,1,1])===[-4,-3,-3]);
+check(cm_allocate(8,[4=>0,44=>0])===[4=>4,44=>4]);
+check(cm_allocate(7,[0,0,2])===[0,0,7]);
+check(cm_allocate(12,[33=>7])===[33=>12]);
+reject(fn()=>cm_allocate(10,[20,-1]));
+$empty=array_fill_keys(array_keys(CM_REAL),0);
+$plan1=['purchase'=>11800,'commission'=>1100,'shipping'=>300]+$empty;
+$plan2=['purchase'=>1200,'commission'=>600,'shipping'=>300]+$empty;
+$fees=['purchase'=>13000,'commission'=>1700,'shipping'=>600]+$empty;
+$line=['id'=>42,'sku'=>'A','product'=>100,'price'=>12000,'qty'=>1,'returned_qty'=>0,'refund'=>0,'restock'=>0,'purchase'=>11800];
+$second=['id'=>43,'sku'=>'B','product'=>101,'price'=>6000,'purchase'=>1200]+$line;
+$sale=['id'=>999,'channel'=>'site.0','state'=>'done','lines'=>[$line,$second],'planned_rows'=>[$plan1,$plan2],
+    'targets'=>[500,3000],'basis'=>'actual','actual'=>$fees,'expected'=>$fees,'revenue'=>18000,'profit'=>2700];
+$parts=cm_fin_parts($sale);
+check($parts[0]['profit']===-1200&&$parts[1]['profit']===3900);
+check($parts[0]['target']===600&&$parts[1]['target']===1800);
+$mix=cm_fin_assortment([$sale,['state'=>'cancelled']+$sale]);
+check(count($mix)===2&&$mix[100]['est']===1&&$mix[100]['gap']===-1800&&$mix[101]['gap']===2100);
+check(array_keys(cm_mix_choose($mix,cm_mix_filter(['view'=>'below'])))===[100]);
+check(array_keys(cm_mix_choose($mix,cm_mix_filter(['view'=>'loss'])))===[100]);
+check(array_keys(cm_mix_choose($mix,cm_mix_filter(['sku'=>'b'])))===[101]);
+check(array_keys(cm_mix_choose($mix,cm_mix_filter(['sort'=>'top'])))===[101,100]);
+reject(fn()=>cm_mix_filter(['view'=>'bogus']));
+reject(fn()=>cm_mix_filter(['sort'=>'invalid']));
+check(!cm_mix_choose($mix,cm_mix_filter(['view'=>'actual'])));
+$incomplete=['profit'=>null,'basis'=>'incomplete','actual'=>null]+$sale;
+$pending=cm_fin_assortment([$sale,$incomplete]);
+check(count(cm_mix_choose($pending,cm_mix_filter(['view'=>'verify'])))===2);
+check($pending[100]['margin']===null&&$pending[100]['gap']===null&&!$pending[100]['loss']);
+$badReturn=$sale;
+$badReturn['lines'][0]['refund']=12000;
+$badReturn['lines'][0]['returned_qty']=1;
+$badReturn['revenue']=6000;$badReturn['profit']=-9300;
+$mix=cm_fin_assortment([$badReturn]);
+check($mix[100]['units']===0&&$mix[100]['profit']===-13200&&$mix[100]['rev']===0);
+check($mix[101]['rev']===6000&&$mix[101]['profit']===3900);
+check(count(cm_mix_choose($mix,cm_mix_filter(['view'=>'returned'])))===1);
+foreach(range(1,100) as $i){
+    $example=$sale;$example['revenue']=15000+$i*3;
+    $example['actual']['purchase']=10000+$i*7;
+    $example['actual']['shipping']=$i*21;
+    $example['actual']['other']=$i*3+1;
+    $example['profit']=$example['revenue']-array_sum($example['actual']);
+    $parts=cm_fin_parts($example);
+    check(array_sum(array_column($parts,'rev'))===$example['revenue']);
+    check(array_sum(array_column($parts,'profit'))===$example['profit']);
+    $alloc=array_column($parts,'fees');
+    foreach(CM_REAL as $k=>$name)check(array_sum(array_column($alloc,$k))===$example['actual'][$k]);
+}
+$period=cm_fin_period([]);
+$report=cm_mix_report($period);
+check($report===cm_fin_assortment(cm_fin_orders($period)));
+$csv=cm_mix_csv($period,cm_mix_filter([]));
+check(count($csv)===1+count($report));
+foreach($report as $r){
+    $list=cm_mix_sales($period,$r['id'],1);
+    check(count($list['sales'])===min(30,$r['count']));
+    foreach($list['sales'] as $order)check($order['parts']&&array_unique(array_column($order['parts'],'product'))===[$r['id']]);
+}
+$sku=['sku'=>'TEST','unknown'=>0,'est'=>0,'rev'=>11000,'units'=>2,'profit'=>3000,'eligible'=>10000,'fees'=>['commission'=>1100,'acquiring'=>220]+$empty];
+$choices=[22=>$sku,23=>['unknown'=>1]+$sku,24=>['units'=>0]+$sku];
+$v=cm_deal_input(['discount'=>'10','growth'=>'50','budget'=>'1.5']);
+$a=cm_deal_report($choices,$v);
+check($a['cut']===1000&&$a['saved']===0&&$a['earned']===2000);
+check($a['need']===5750&&$a['profit']===2850&&$a['delta']===-150);
+check($a['newRevenue']===15000&&$a['units']===2);
+check($a['budgetLimit']===0&&$a['omitted']===['unknown'=>1,'empty'=>1]);
+$a=cm_deal_report($choices,['mode'=>'fee']+$v);
+check($a['saved']===120&&$a['profit']===3030&&$a['delta']===30);
+check($a['budgetLimit']===180&&$a['need']===4859);
+check(cm_deal_growth(100,0)===null&&cm_deal_growth(-200,-100)===0);
+check(cm_deal_growth(1100,100)===100000&&cm_deal_growth(1101,100)===null);
+check(cm_deal_scale(-11,15)===-12&&cm_deal_scale(11,15)===11);
+reject(fn()=>cm_deal_input(['discount'=>'101']));
+reject(fn()=>cm_deal_input(['growth'=>'1001']));
+reject(fn()=>cm_deal_input(['basis'=>'undefined']));
+$no=cm_deal_report($choices,cm_deal_input(['discount'=>'100']));
+check($no['profit']===-7000&&$no['need']===null&&$no['breakeven']===null&&$no['losses']===1);
+foreach(range(1,320) as $i){
+    $net=97*$i;$goal=7+$i*108;
+    $bound=cm_deal_growth($goal,$net);
+    check($bound>0&&cm_deal_scale($net,$bound)>=$goal&&cm_deal_scale($net,$bound-1)<$goal);
+}

@@ -86,7 +86,7 @@ try{
             'requestSign'=>hash('sha256',$issued['extId'].$credentials['access'].$credentials['secret'])]);
         $record=['id'=>$mode==='wrong-id'?'wrong':'ozon-'.$attempts,'extId'=>$mode==='wrong-session'?'wrong':$issued['extId'],
             'isTestMode'=>$mode!=='production','status'=>$result];
-        if($url===CM_OZON_CHECKOUT.'getOrderStatus')return $record+['paymentScheme'=>['paidWithMoney'=>(string)($total-($mode==='wrong-payment'?1:0))],'originalAmount'=>[
+        if($url===CM_OZON_CHECKOUT.'getOrderStatus')return $record+['remainingAmount'=>['currencyCode'=>'643','value'=>(string)($total-($mode==='partial'?1:0))],'paymentScheme'=>['paidWithMoney'=>(string)($total-($mode==='wrong-payment'?1:0))],'originalAmount'=>[
             'currencyCode'=>$mode==='dollar'?'840':'643','value'=>(string)($total+($mode==='wrong-amount'?1:0))]];
         if($url===CM_OZON_CHECKOUT.'getOrderDetails')return ['item'=>$record+['payLink'=>'https://'.$host.'/restored','paymentAlgorithm'=>'PAY_ALGO_SMS']];
         throw new LogicException('Unexpected Ozon payment operation');
@@ -95,7 +95,7 @@ try{
     check($url==='https://'.$host.'/pay'&&cm_pay_open($id,$buyer)===$url&&$attempts===1&&$p['amount']===$total);
     check($p['external']==='ozon-1'&&$p['nonce']===$issued['extId']&&!str_contains(cm_json($p),'fixture-'));
     $result='STATUS_PAID';
-    foreach(['wrong-id','wrong-session','wrong-amount','wrong-payment','dollar','production'] as $mode){
+    foreach(['wrong-id','wrong-session','wrong-amount','wrong-payment','partial','dollar','production'] as $mode){
         reject(fn()=>cm_verify_payment($p['id'],$buyer));check(cm_order($id)['payment']==='pending');
     }
     $mode='';$before=$reads;

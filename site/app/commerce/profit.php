@@ -13,12 +13,17 @@ function cm_fin_period(array $data):array {
     $channel=($data['channel']??'')!==''?cm_fin_channel($data):'';
     return compact('from','to','channel');
 }
-function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before=null):array {
+function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before=null,?array $onlyIds=null):array {
     ['from'=>$from,'to'=>$to,'channel'=>$channel]=$period;
     $where='o.created>=? AND o.created<?';$args=[$from,$to];
     if($channel!==''){
         [$market,$shop]=explode('.',$channel,2);
         $where.=' AND o.market=? AND o.shop=?';$args[]=$market;$args[]=(int)$shop;
+    }
+    if($onlyIds!==null){
+        if(!$onlyIds)return [];
+        cm_require(count($onlyIds)<=250,'Сократите число заказов на странице.');
+        $where.=' AND o.id IN ('.implode(',',array_map('intval',$onlyIds)).')';
     }
     if($before){
         $where.=' AND (o.created,o.id)<(?,?)';$args[]=$before[0];$args[]=$before[1];
@@ -38,6 +43,8 @@ function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before
     }
     $lines=[];
     foreach(q("SELECT l.id,l.sale,l.product,l.sku,l.qty,l.price,s.fees,s.purchase,s.captured,s.oldest,
+        (SELECT coalesce(sum(r.qty),0) FROM cm_return r WHERE r.line=l.id AND r.state IN ('received','closed')) returned_qty,
+        (SELECT coalesce(sum(r.amount),0) FROM cm_return r WHERE r.line=l.id AND r.state IN ('received','closed')) refund,
         (SELECT coalesce(sum(r.restock),0) FROM cm_return r WHERE r.line=l.id AND r.state IN ('received','closed')) restock
         FROM cm_order o JOIN cm_line l ON l.sale=o.id LEFT JOIN cm_snapshot s ON s.line=l.id WHERE $where ORDER BY l.id",$args) as $line)$lines[$line['sale']][]=$line;
     $ttl=(int)cm_cfg('offer_ttl',86400);
@@ -51,17 +58,18 @@ function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before
         $r['issue']='';
         try{
             cm_require($r['lines']&&$r['subtotal']>=0,'Нет состава заказа.');
-            $base=max(0,$r['total']-$r['freight']);$left=$base;
+            $base=max(0,$r['total']-$r['freight']);
+            $lineBases=cm_allocate($base,array_map(static fn($line)=>$line['qty']*$line['price'],$r['lines']));
+            $planned=[];$targets=[];
             foreach($r['lines'] as $i=>$l){
                 $fees=json_decode($l['fees']??'[]',true)?:[];
                 $cost=$l['purchase']??cm_cents(($fees['cost']??'')===''?0:$fees['cost']);
                 cm_require($cost&&$fees,'Нужна сверка себестоимости и тарифа на дату продажи.');
                 cm_require(empty($fees['tariff_at'])||$fees['tariff_at']>=$l['captured']-172800,'На дату продажи тариф площадки устарел.');
                 cm_require($l['oldest']===null||$l['oldest']>=$l['captured']-$ttl,'Закупка на дату продажи устарела. Сверьте затраты.');
+                $before=$est;
                 $qty=$l['qty'];$est['purchase']+=$cost*($qty-$l['restock']);
-                // Distribute discounts once. Last line absorbs fractional kopecks.
-                $lineBase=$i===count($r['lines'])-1?$left:(int)round($base*(($qty*$l['price'])/max(1,$r['subtotal'])));
-                $lineBase=min($left,$lineBase);$left-=$lineBase;
+                $lineBase=$lineBases[$i];
                 $rates=cm_fin_rate($fees);
                 // Split the combined, rounded fee without charging a rounding cent on every component.
                 $used=$bp=0;
@@ -71,8 +79,10 @@ function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before
                 }
                 $est['shipping']+=$qty*cm_cents($fees['logistics']??0);
                 $est['other']+=$qty*($rates['fixed']-$rates['reserve']-cm_cents($fees['logistics']??0));
+                foreach($est as $key=>$value)$planned[$i][$key]=$value-$before[$key];
+                if(array_key_exists('target',$fees))$targets[$i]=$rates['target'];
             }
-            $r['expected']=$est;
+            $r['expected']=$est;$r['planned_rows']=$planned;$r['targets']=$targets;
         }catch(DomainException $e){$r['issue']=$e->getMessage();}
         $actual=json_decode($r['amounts']??'[]',true);
         $checked=$actual&&($actual['returns']??0)===$r['last_return'];
@@ -156,7 +166,8 @@ function cm_fin_export(string $tab,array $q):never {
     cm_require(in_array($tab,['finance','cost'],true),'Откройте отчёт заново.');
     if($tab==='finance'){
         $period=cm_fin_period($q);
-        if($q['fin_export']==='compare')$lines=cm_perf_csv($period);
+        if($q['fin_export']==='mix')$lines=cm_mix_csv($period,cm_mix_filter($q));
+        elseif($q['fin_export']==='compare')$lines=cm_perf_csv($period);
         else{
         $rows=cm_fin_orders($period);
         if($q['fin_export']==='template')$lines=cm_doc_template($rows);

@@ -17,9 +17,10 @@ function cm_job(array $job):bool {
         case 'publish':cm_publish($data);break;
         case 'refund_status':cm_payback_poll($data['id']);break;
         case 'shipping_status':cm_shipping_status($data['id']);break;
+        case 'delivery_points':cm_points_sync($data);break;
         case 'delivery':cm_shipping($data['id']);break;
         case 'lookup':return cm_lookup_run($data);
-        case 'supplier':cm_supplier_load($data['supplier'],$data['sku'],$data['brand']);break;
+        case 'supplier':return cm_supplier_process($data);
         case 'payment':
             if(cm_verify_payment($data['id'],null,$data['candidate']??null)==='pending')throw new CmTransient('Платёж ещё не подтверждён. Сверьте статус у банка.');
             break;
@@ -34,8 +35,8 @@ function cm_work(int $max=12,int $seconds=25):int {
         AND NOT EXISTS (SELECT 1 FROM cm_job j WHERE j.uniq='payment:'||p.id) LIMIT 30",[time()-90]) as $p)
         cm_queue('payment','payment:'.$p['id'],$p);
     // Only idempotent jobs can be repeated after a timeout or a worker crash.
-    $safe=['accruals','ozon_import','refund_status','shipping_status','stock','order','payment','supplier','lookup','wb_media'];
-    q("UPDATE cm_job SET state=CASE WHEN kind IN ('accruals','ozon_import','refund_status','shipping_status','stock','order','payment','supplier','lookup') THEN 'retry' ELSE 'review' END,
+    $safe=['accruals','ozon_import','refund_status','delivery_points','shipping_status','stock','order','payment','supplier','lookup','wb_media'];
+    q("UPDATE cm_job SET state=CASE WHEN kind IN ('accruals','ozon_import','refund_status','delivery_points','shipping_status','stock','order','payment','supplier','lookup') THEN 'retry' ELSE 'review' END,
         error='Выполнение прервалось. Проверьте результат у получателя.', next=? WHERE state='running' AND updated<?",[time(),time()-900]);
     while($n<$max&&time()-$start<$seconds){
         $job=cm_tx(function(){
@@ -114,15 +115,12 @@ function cm_sync_cycle(int $seconds=30):int {
             q("INSERT INTO cm_sync(name,cursor,updated,error) VALUES(?,'',?,?) ON CONFLICT(name) DO UPDATE SET error=excluded.error,updated=excluded.updated",[$s['name'],time(),cm_safe($e)]);
         }
     }
-    foreach(q_all("SELECT o.*,s.connector FROM cm_offer o JOIN cm_supplier s ON o.supplier=s.id WHERE s.connector<>'' AND o.updated<?
-      AND NOT EXISTS (SELECT 1 FROM cm_job j WHERE j.uniq='supplier:'||o.id||':'||o.updated) ORDER BY o.updated LIMIT 30",[time()-max(300,(int)cm_cfg('supplier_interval',3600))]) as $o){
-        if(!isset(cm_cfg('suppliers',[])[$o['connector']]))continue;
-        cm_queue('supplier',"supplier:{$o['id']}:{$o['updated']}",array_intersect_key($o,array_flip(['supplier','sku','brand'])));
-    }
+    cm_supplier_schedule();
     if(time()-$start<$seconds)cm_price_day_cycle();
     if(time()-$start<$seconds)cm_fin_cycle();
     if(time()-$start<$seconds)cm_payback_cycle();
     if(time()-$start<$seconds)cm_shipping_cycle();
+    if(time()-$start<$seconds)cm_points_cycle();
     if(time()-$start<$seconds)$n+=cm_inbox_history($start+$seconds);
     if(time()-$start<$seconds)$n+=cm_fbo_cycle($start+$seconds);
     cm_phone_clean();

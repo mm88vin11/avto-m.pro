@@ -29,7 +29,9 @@ function cm_http(string $verb,string $url,array $headers=[],?array $body=null,bo
         $code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
         if(!$ozon||!$success||!in_array($code,[302,307],true))break;
         $location=(string)curl_getinfo($ch,CURLINFO_REDIRECT_URL);
-        cm_require(str_starts_with($location,'https://api-delivery.ozon.ru/'),'Служба доставки вернула сторонний адрес.');
+        cm_require(str_starts_with($location,'https://api-delivery.ozon.ru/')
+            &&parse_url($location,PHP_URL_PATH)===parse_url($url,PHP_URL_PATH)
+            &&!parse_url($location,PHP_URL_USER),'Служба доставки вернула другой адрес запроса.');
         curl_setopt($ch,CURLOPT_URL,$location);
     }
     if(!$success||$code>=500||in_array($code,[408,429],true))throw new CmTransient("Сервис временно недоступен ($code). Проверьте статус операции.");

@@ -82,10 +82,15 @@ function cm_methods():array {
 }
 function cm_delivery():array {
     $all=['pickup'=>['label'=>'Самовывоз','price'=>0]];
-    foreach(cm_cfg('delivery',[]) as $k=>$d) if(!empty($d['enabled'])&&count(cm_methods())>1&&cm_cfg('network')===true&&(($d['driver']??'')!=='cdek-v2'||cm_cdek_ready($d))) $all[$k]=['label'=>cm_text($d['label']),'price'=>cm_cents($d['price'])];
+    if(count(cm_methods())<=1||cm_cfg('network')!==true)return $all;
+    foreach(cm_cfg('delivery',[]) as $k=>$d){
+        if(empty($d['enabled'])||(($d['driver']??'')==='cdek-v2'&&!cm_cdek_ready($d)))continue;
+        if(!empty($d['dynamic_points'])&&!cm_points_active($k,$d))continue;
+        $all[$k]=['label'=>cm_text($d['label']),'price'=>cm_cents($d['price'])];
+    }
     return $all;
 }
-function cm_quote(int $customer,array $in):array {
+function cm_quote(int $customer,array $in,?array $verified=null):array {
     $cart=$in['items']??[];
     cm_require(is_array($cart)&&count($cart)>0&&count($cart)<=100,'Выберите от 1 до 100 позиций в корзине.');
     $items=[];
@@ -117,13 +122,15 @@ function cm_quote(int $customer,array $in):array {
     cm_require($delivery==='pickup'||$method!=='offline','Для доставки выберите онлайн-оплату. Оплатить при получении можно при самовывозе.');
     $freight=$routes[$delivery]['price'];
     $route=cm_cfg('delivery',[])[$delivery]??[];
-    $point=cm_shipping_point($route);
+    $chosen=!empty($route['dynamic_points'])?cm_point_choice($customer,$delivery,$in,$route):null;
+    $point=$chosen['code']??cm_shipping_point($route);
     $shipping_postcode='';
     if(($route['driver']??'')==='cdek-v2'&&!$point){
         $shipping_postcode=cm_shipping_postcode($in['shipping_postcode']??'');
     }
     $delivery_label=$routes[$delivery]['label'];
     $address=$delivery==='pickup'?trim((string)site('address')):($point?$delivery_label.' · ПВЗ '.$point:cm_address($in['address']??''));
+    if($chosen)$address=$chosen['address'].' · ПВЗ '.$point;
     if($shipping_postcode!=='')cm_require(mb_strlen($address)<=255,'Для СДЭК сократите адрес до 255 символов.');
     $discount=0;$coupon=mb_strtoupper(cm_text($in['coupon']??'',32,true));
     if($coupon!=='') {
@@ -135,7 +142,8 @@ function cm_quote(int $customer,array $in):array {
     cm_require($bonus<=min($subtotal-$discount,cm_balance($customer)['points']),'Проверьте сумму списания бонусов.');
     $total=$subtotal-$discount-$bonus+$freight;
     $quote=compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','shipping_postcode','freight','method','total');
-    if($method!=='offline'&&$total>0)cm_billing_basket($quote+compact('customer'),cm_payment_config($method));
+    if($chosen)$quote=cm_point_rate($customer,$quote,$in,$route,$chosen,$verified);
+    if($method!=='offline'&&$quote['total']>0)cm_billing_basket($quote+compact('customer'),cm_payment_config($method));
     return $quote;
 }
 function cm_notify(int $id,string $event):void {
@@ -146,11 +154,18 @@ function cm_notify(int $id,string $event):void {
 }
 function cm_checkout(int $customer,array $input,string $nonce,string $check):int {
     cm_require(preg_match('/^[a-f0-9]{32}$/D',$nonce),'Откройте корзину заново.');
-    return cm_tx(function()use($customer,$input,$nonce,$check){
+    $verified=null;
+    if(!empty(cm_cfg('delivery',[])[$input['delivery']??'']['dynamic_points'])){
+        if($id=q_val("SELECT id FROM cm_order WHERE market='site' AND shop=0 AND remote=?",[$customer.'-'.$nonce]))return (int)$id;
+        $verified=cm_quote($customer,$input);
+        cm_require(hash_equals(hash('sha256',cm_json($verified)),$check),'Тариф, срок или состав заказа изменились. Проверьте итог ещё раз.');
+    }
+    return cm_tx(function()use($customer,$input,$nonce,$check,$verified){
         $remote=$customer.'-'.$nonce;
         if($id=q_val("SELECT id FROM cm_order WHERE market='site' AND shop=0 AND remote=?",[$remote])) return (int)$id;
         cm_require(q_val('SELECT verified FROM cm_customer WHERE id=?',[$customer]),'Подтвердите почту в личном кабинете.');
-        $quote=cm_quote($customer,$input);
+        cm_conn_read(true);
+        $quote=cm_quote($customer,$input,$verified);
         cm_require(hash_equals(hash('sha256',cm_json($quote)),$check),'Данные заказа изменились. Сверьте получателя, товары и итог ещё раз.');
         $lines=$quote['lines'];unset($quote['lines']);
         $sale=q_ins('cm_order',$quote+compact('remote','customer')+['market'=>'site','shop'=>0,'state'=>'new','version'=>1,

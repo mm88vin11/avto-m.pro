@@ -1,6 +1,8 @@
 <?php
 if(!defined('AVTOM'))exit;
 
+require_once __DIR__.'/shipping_events.php';
+
 const CM_CDEK='https://api.cdek.ru/v2/';
 const CM_OZON_DELIVERY='https://api-delivery.ozon.ru/';
 const CM_YANDEX_CLAIMS='https://b2b.taxi.yandex.net/b2b/cargo/integration/v2/claims/';
@@ -28,6 +30,7 @@ function cm_shipping_postcode($value):string {
     return $value;
 }
 function cm_shipping_point(array $api):string {
+    if(!empty($api['dynamic_points']))return '';
     return match($api['driver']??''){
         'ozon-delivery'=>(string)cm_int($api['point_id']??'',1,99999999999),
         'cdek-v2'=>!empty($api['point'])?cm_cdek_point($api['point']):'',
@@ -55,6 +58,9 @@ function cm_shipping_route(array $o,?string $driver=null):array {
     $api['driver']??='bridge';
     cm_require($o['market']==='site'&&$o['delivery']!=='pickup'&&cm_cfg('network')===true&&!empty($api['enabled'])
         &&isset(CM_CONN_DRIVERS[$api['driver']])&&($driver===null||$api['driver']===$driver),'Проверьте подключение службы доставки в заказе.');
+    $s=cm_shipment($o['id']);
+    if(isset($s['account_ref']))cm_require($s['account_ref']===cm_carrier_account($api),
+        'Изменился аккаунт службы доставки. Для сверки восстановите исходное подключение.');
     return $api;
 }
 function cm_shipping_context(int $id):array {
@@ -65,15 +71,22 @@ function cm_shipping_context(int $id):array {
     cm_require($p,'Сохраните получателя и размеры посылки.');
     $lines=q_all('SELECT id,sku,title,qty,price FROM cm_line WHERE sale=? ORDER BY id',[$id]);
     cm_require($lines,'В заказе нет товаров.');
-    $point=cm_shipping_point($api);
-    if($point!=='')cm_require($o['address']===$api['label'].' · ПВЗ '.$point,'Пункт выдачи изменён. Сверьте адрес с покупателем.');
+    $point=cm_shipping_point($api);$destination='';
+    if($o['point_details']!==''||!empty($api['dynamic_points'])){
+        $saved=json_decode($o['point_details'],true);
+        cm_require(!empty($api['dynamic_points'])&&($saved['carrier']??null)===cm_point_account($api),
+            'Способ отгрузки изменился. Восстановите исходное подключение и проверьте ПВЗ.');
+        $point=$driver==='cdek-v2'?cm_cdek_point($saved['code']):(string)cm_int($saved['code'],1,99999999999);
+        $destination=cm_point_address($saved['address']);
+        cm_require($o['address']===$destination.' · ПВЗ '.$point,'Проверьте сохранённый адрес пункта выдачи.');
+    }elseif($point!=='')cm_require($o['address']===$api['label'].' · ПВЗ '.$point,'Пункт выдачи изменён. Сверьте адрес с покупателем.');
     if($driver==='cdek-v2'){
         cm_cdek_config($api);
         if(!$point)cm_shipping_postcode($o['shipping_postcode']);
     }
     $ref='avtom-'.$id;
     $digest=hash('sha256',cm_json([$o,$api,$p,$lines]));
-    return compact('id','o','api','driver','p','lines','point','ref','digest');
+    return compact('id','o','api','driver','p','lines','point','ref','digest','destination');
 }
 function cm_shipping_headers(array $api):array {
     $driver=$api['driver'];
@@ -127,6 +140,8 @@ function cm_cdek_plan(array $ctx,array $headers):array {
             &&($row['is_handout']??true)===true&&$p['weight']>1000*($row['weight_min']??0)
             &&(!isset($row['weight_max'])||$p['weight']<=1000*$row['weight_max']),'Пункт СДЭК недоступен для выдачи этой посылки.');
         $destination=cm_text($loc['address_full']??'',400);
+        if(!empty($g['dynamic_points']))cm_require($destination===($ctx['destination']??''),
+            'ПВЗ СДЭК изменился. Сверьте адрес с покупателем.');
         $to=['code'=>cm_int($loc['city_code']??'',1,2147483647)];
         $address=['delivery_point'=>$point];
     }else{
@@ -169,6 +184,7 @@ function cm_ozon_plan(array $ctx,array $headers):array {
     $post=['request_id'=>$id,'shipment_method_id'=>cm_int($g['shipment_method_id']??'',1,99999999999),'cutoff_at'=>null,
         'declared_value'=>['amount'=>cm_decimal($o['total']-$o['freight']),'currency_code'=>'RUB'],
         'dimensions'=>['weight_g'=>$p['weight'],'length_mm'=>$p['length']*10,'width_mm'=>$p['width']*10,'height_mm'=>$p['height']*10]];
+    $destination=!empty($g['dynamic_points'])?cm_point_confirm_ozon($headers,$post,$point,$ctx['destination']):'';
     $body=['postings'=>[$post],'delivery'=>['delivery_point'=>['delivery_point_id'=>(int)$point]]];
     $results=cm_http('POST',CM_OZON_DELIVERY.'v2/order/checkout',$headers,$body)['results']??[];
     $r=$results[0]??[];$q=$r['posting']??[];
@@ -180,7 +196,6 @@ function cm_ozon_plan(array $ctx,array $headers):array {
         $price+=cm_cents($q[$k]['amount']);
     }
     $term='Дней в пути · '.cm_int($q['estimated_delivery_days']??'',0,365);
-    $destination='';
     $body+=['order_external_id'=>$ref,'recipient'=>$recipient+['full_name'=>$p['recipient']]];
     $body['postings'][0]+=['posting_external_id'=>$ref.'-1','description'=>'Автозапчасти, заказ №'.$id];
     return compact('price','term','destination','body');
@@ -203,6 +218,13 @@ function cm_shipping_plan(array $ctx):array {
                 ['point_id'=>2,'visit_order'=>2,'type'=>'destination','external_order_id'=>$ref,
                  'address'=>['fullname'=>$o['address']],'contact'=>['name'=>$p['recipient'],'phone'=>$p['phone']]]],
             'client_requirements'=>['taxi_class'=>$g['class']??'courier'],'skip_client_notify'=>false];
+        if(!empty($g['status_push'])){
+            $ticket=cm_id();
+            $callback=site_url('/shipping-notification?ticket='.$ticket.'&');
+            cm_require(CM_CANONICAL&&str_starts_with($callback,'https://'),'Укажите постоянный HTTPS-адрес для уведомлений о доставке.');
+            $body['callback_properties']=['callback_url'=>$callback];
+            return compact('headers','body')+['price'=>null,'term'=>'','destination'=>'','callback_ref'=>hash('sha256',$ticket)];
+        }
     }else{
         cm_require(cm_conn_adapter($g)&&!empty($g['token']),'Подключите адаптер доставки.');
         $items=array_map(static fn($l)=>array_diff_key($l,['id'=>1]),$ctx['lines']);
@@ -283,10 +305,10 @@ function cm_shipping(int $id):void {
     $plan=cm_shipping_plan($ctx);
     // Finish all read-only requests first. Commit a unique guard before the
     // mutating call. A timeout, lost response or crash must leave the guard in place.
-    cm_tx(function()use($id,$driver,$approval,$plan){
+    cm_tx(function()use($id,$driver,$approval,$plan,$ctx){
         cm_conn_read(true);
         cm_require(cm_shipping_approval(cm_shipping_context($id),$plan)===$approval,'Условия изменились. Обновите данные заказа.');
-        q_ins('cm_shipment',['sale'=>$id,'driver'=>$driver,'price'=>$plan['price'],'term'=>$plan['term'],'created'=>time()]);
+        q_ins('cm_shipment',['sale'=>$id,'driver'=>$driver,'account_ref'=>cm_carrier_account($ctx['api']),'callback_ref'=>$plan['callback_ref']??null,'price'=>$plan['price'],'term'=>$plan['term'],'created'=>time()]);
     });
     try{
         [$remote,$tracking]=cm_shipping_create($ctx,$plan);
@@ -364,12 +386,13 @@ function cm_shipping_remote_status(array $s,array $headers,string $candidate):ar
         cm_require(($entity['number']??'')===$ref,$mismatch);
         if(empty($entity['statuses'])||empty($entity['cdek_number']))throw new CmTransient('Ожидается накладная СДЭК.');
         $tracking=cm_shipping_identifier($entity['cdek_number']);
-        $at=0;
+        $at=0;$history=[];
+        cm_require(is_array($entity['statuses'])&&count($entity['statuses'])<=500,'Проверьте историю отправления СДЭК.');
         foreach($entity['statuses'] as $event){
             $time=cm_shipping_timestamp($event['date_time']??'');
-            if($time>$at){
-                $at=$time;$status=cm_text($event['code']??'',80);$title=cm_text($event['name']??'',150);
-            }
+            $code=cm_text($event['code']??'',80);$name=cm_text($event['name']??'',150);
+            $history[]=[$code,$name,$time];
+            if($time>$at){$at=$time;$status=$code;$title=$name;}
         }
         $terminal=in_array($status,['DELIVERED','REMOVED','INVALID','CANCELED'],true);
     }elseif($driver==='ozon-delivery'){
@@ -395,7 +418,8 @@ function cm_shipping_remote_status(array $s,array $headers,string $candidate):ar
         $terminal=in_array($status,['cancelled','cancelled_by_taxi','cancelled_with_payment','cancelled_with_items_on_hands','failed','delivered_finish','returned_finish'],true);
     }
     cm_require($title!==''&&(!$s['tracking']||$s['tracking']===$tracking),'Проверьте новый статус или номер отправления у перевозчика.');
-    return compact('remote','tracking','status','title','at','terminal');
+    cm_require($at<=(time()+300)*1000000,'Перевозчик вернул дату из будущего. Проверьте время на сервере.');
+    return compact('remote','tracking','status','title','at','terminal')+['history'=>$history??[]];
 }
 function cm_shipping_status(int $id,string $candidate=''):void {
     $o=cm_order($id);$s=cm_shipment($id);
@@ -406,13 +430,22 @@ function cm_shipping_status(int $id,string $candidate=''):void {
         $s=['sale'=>$id,'driver'=>$driver,'remote'=>$o['tracking'],'tracking'=>$driver==='yandex-express'?$o['tracking']:null];
     }
     cm_require($s&&$driver!=='bridge'&&($s['remote']||$candidate!==''),'Сначала сверьте заявку со службой доставки.');
-    $data=cm_shipping_remote_status($s,cm_shipping_headers($api),$candidate);
-    cm_tx(function()use($id,$data,$driver,$legacy,$s){
+    $headers=cm_shipping_headers($api);
+    $data=cm_shipping_remote_status($s,$headers,$candidate);
+    $historyFailed=false;
+    if($driver==='ozon-delivery'&&(($s['status_at']??0)<$data['at']||!empty($s['history_errors']))){
+        try{$data['history']=cm_ozon_shipping_history($headers,$data);}
+        catch(DomainException){$historyFailed=true;} // Keep the independently verified current state.
+    }
+    cm_tx(function()use($id,$data,$driver,$legacy,$s,$api,$historyFailed){
+        cm_conn_read(true);
+        cm_require(cm_carrier_account(cm_shipping_route(cm_order($id),$driver))===cm_carrier_account($api),
+            'При проверке изменился аккаунт службы доставки. Обновите заказ.');
         ['remote'=>$remote,'tracking'=>$tracking,'status'=>$status,'title'=>$title,'at'=>$at,'terminal'=>$terminal]=$data;
         $sale=$id;$now=time();
         if($legacy){
             cm_require(!cm_shipment($id)&&cm_order($id)['tracking']===$s['remote'],'Обновите заказ.');
-            q_ins('cm_shipment',compact('sale','driver')+['created'=>$now]);
+            q_ins('cm_shipment',compact('sale','driver')+['account_ref'=>cm_carrier_account($api),'created'=>$now]);
         }
         $current=cm_shipment($id);
         cm_require($current&&(!$current['remote']||$current['remote']===$remote)&&(!$current['tracking']||$current['tracking']===$tracking)
@@ -420,10 +453,18 @@ function cm_shipping_status(int $id,string $candidate=''):void {
             'Номер уже привязан к другому отправлению. Сверьте заказ.');
         if($current['status_at']>$at||($current['status_at']===$at&&$current['status']!==$status))
             throw new CmTransient('Служба доставки вернула устаревшее состояние. Запросите статус позже.');
+        $errors=$historyFailed?$current['history_errors']+1:0;
         $next=$terminal?null:$now+($driver==='yandex-express'?120:1800);
-        q('UPDATE cm_shipment SET remote=?,tracking=?,status=?,title=?,status_at=?,checked=?,next_check=? WHERE sale=?',
-            [$remote,$tracking,$status,$title,$at,$now,$next,$id]);
-        if($current['status']!==$status)q_ins('cm_shipping_event',compact('sale','status','title')+['created'=>intdiv($at,1000000)]);
+        if($errors&&$errors<=3)$next=$now+1800;
+        // A callback can precede the carrier's read replica. Do a short
+        // bounded recheck without trusting the callback as a status.
+        if(!$terminal&&$current['hint_at']>$at&&$current['hint_received']>$now-90)$next=$now+15;
+        q('UPDATE cm_shipment SET remote=?,tracking=?,status=?,title=?,status_at=?,checked=?,next_check=?,history_errors=? WHERE sale=?',
+            [$remote,$tracking,$status,$title,$at,$now,$next,$errors,$id]);
+        foreach($data['history']??[] as [$code,$name,$stamp]){
+            if($stamp<$at)cm_shipping_event_insert($id,$code,$name,$stamp);
+        }
+        if($current['status']!==$status)cm_shipping_event_insert($id,$status,$title,$at);
         if($tracking&&cm_order($id)['tracking']!==$tracking)cm_shipping_tracking($id,$tracking,$driver);
         q("UPDATE cm_job SET state='done',error='',updated=? WHERE uniq IN (?,?) AND state IN ('review','retry','pending')",
             [$now,"delivery:$id","shipping_status:$id"]);
@@ -435,13 +476,18 @@ function cm_shipping_summary(array $o):void {
         if($o['tracking'])echo '<p>Заявка на доставку №'.h($o['tracking']).'</p>';
         return;
     }
-    if(!$s['remote'])return;
+    if(!$s['remote']){
+        echo '<p>Уточняем регистрацию отправления у перевозчика.</p>';
+        return;
+    }
     $label=$s['driver']==='yandex-express'?'Заявка':'Отправление';
     echo '<div class="cm-row"><strong>'.($s['tracking']?$label.' №'.h($s['tracking']):'Заявка на доставку').'</strong>';
     echo '<span>'.h($s['title']?:($s['driver']==='bridge'?'Зарегистрировано':'Ожидаем подтверждения перевозчика')).'</span>';
     if($s['checked'])echo '<small>Проверено '.cm_time($s['checked']).'</small>';
     echo '</div>';
-    $events=q_all('SELECT * FROM cm_shipping_event WHERE sale=? ORDER BY id DESC LIMIT 30',[$o['id']]);
+    if($s['next_check']&&$s['next_check']<time()-7200)
+        echo '<p>Сведения о доставке могут быть устаревшими. Сверьте отправление у перевозчика.</p>';
+    $events=q_all('SELECT * FROM cm_shipping_event WHERE sale=? ORDER BY created DESC,event_at DESC,id DESC LIMIT 30',[$o['id']]);
     if(count($events)>1){
         echo '<details><summary>История доставки</summary>';
         foreach($events as $event)echo '<div class="cm-row"><small>'.cm_time($event['created']).'</small><span>'.h($event['title']).'</span></div>';
@@ -458,11 +504,19 @@ function cm_shipping_label(int $id):?string {
         cm_require(in_array($s['status'],CM_OZON_PRINTABLE,true),'Подтвердите отгрузку в Ozon и обновите статус.');
         $pdf=cm_http('POST',CM_OZON_DELIVERY.'v1/posting/label',cm_shipping_headers($api),['posting_number'=>$s['tracking']],true);
     }else{
+        cm_require(!in_array($s['status'],['INVALID','REMOVED','CANCELED'],true),'Отправление СДЭК отменено или отклонено.');
         $headers=cm_shipping_headers($api);
         if(!$s['print_uuid']){
+            // A short lease covers concurrent requests and a lost response.
+            // An expired lease can start a new print job, never a new shipment.
+            $started=time();
+            cm_require(q("UPDATE cm_shipment SET print_requested=? WHERE sale=? AND remote=? AND print_uuid IS NULL
+                AND (print_requested IS NULL OR print_requested<?) AND status NOT IN ('INVALID','REMOVED','CANCELED')",
+                [$started,$id,$s['remote'],$started-120])->rowCount(),'Этикетка уже запрошена. Подождите две минуты и обновите заказ.');
             $r=cm_http('POST',CM_CDEK.'print/barcodes',$headers,['orders'=>[['order_uuid'=>$s['remote']]],'format'=>'A6','copy_count'=>1]);
             $uuid=cm_cdek_created($r);
-            q('UPDATE cm_shipment SET print_uuid=? WHERE sale=? AND print_uuid IS NULL',[$uuid,$id]);
+            cm_require(q('UPDATE cm_shipment SET print_uuid=?,print_requested=NULL WHERE sale=? AND print_uuid IS NULL AND print_requested=?',
+                [$uuid,$id,$started])->rowCount(),'Запрос печати уже изменился. Обновите заказ.');
             return null;
         }
         $uuid=cm_shipping_identifier($s['print_uuid'],true);

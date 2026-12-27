@@ -93,7 +93,7 @@
     let safeFloor=minPrice;
     if(rate && target){
       const guaranteed=ceil((cost+fixed+1)*10000/(10000-rate-target));
-      for(let test=guaranteed-1;test>minPrice;test--){
+      for(let test=Math.min(p,guaranteed)-1;test>minPrice;test--){
         if(test-cost-fixed-charge(test,rate)<charge(test,target)){safeFloor=test+1;break;}
       }
     }
@@ -104,4 +104,81 @@
   }
   form.addEventListener('input',recalc);
   recalc();
+})();
+
+(() => {
+  const form=document.querySelector('.cm-placement');
+  if (!form) return;
+  const placement=form.closest('#placement');
+  const warning=placement.querySelector('[data-placement-warning]');
+  const destination=warning || placement.querySelector('[data-results] [role="status"]') || document.querySelector('#listing-preview');
+  if (destination) {
+    const show=()=>{
+      destination.focus({preventScroll:true});
+      destination.scrollIntoView({block:warning?'center':'start',behavior:'instant'});
+    };
+    if (document.readyState==='complete')show();
+    else window.addEventListener('load',show,{once:true});
+  }
+  form.querySelectorAll('.cm-param-filter').forEach(label=>{
+    const input=label.querySelector('input'),group=label.nextElementSibling;
+    const fields=[...group.children].map(node=>[node,node.querySelector('.cm-field span').textContent.toLocaleLowerCase('ru')]);
+    label.hidden=false;
+    const apply=()=>{
+      const terms=input.value.trim().toLocaleLowerCase('ru').split(/\s+/);
+      let count=0;
+      for (const [node,text] of fields){
+        node.hidden=!terms.every(term=>text.includes(term));
+        if (!node.hidden)count++;
+      }
+      label.querySelector('[role=status]').textContent=input.value ? 'Найдено '+count+' из '+fields.length : '';
+    };
+    input.addEventListener('input',apply);
+    input.addEventListener('keydown',event=>{
+      if(event.key==='Enter'){event.preventDefault();group.querySelector('.cm-param:not([hidden]) :is(input,select,textarea)')?.focus();}
+    });
+    apply();
+  });
+  form.addEventListener('invalid',event=>{
+    const node=event.target.closest('.cm-param');
+    if (!node)return;
+    const group=node.parentNode;
+    const search=group.previousElementSibling?.querySelector('input[type=search]');
+    if (node.hidden&&search){
+      search.value='';
+      search.dispatchEvent(new Event('input'));
+    }
+    const details=group.closest('details');
+    if(details)details.open=true;
+  },true);
+  form.addEventListener('click',event=>{
+    const button=event.target.closest('[data-add-param]');
+    if(!button)return;
+    const field=button.closest('.cm-param').querySelector('input,textarea');
+    const value=button.dataset.addParam;
+    if(field.tagName==='TEXTAREA'){
+      const lines=field.value.split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+      if(lines.length&&!/^\d+ — .+/.test(lines.at(-1)))lines.pop();
+      if(!lines.includes(value))lines.push(value);
+      field.value=lines.join('\n');
+    }else field.value=value;
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+    field.focus();
+  });
+  form.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.target.tagName!=='INPUT'||event.isComposing)return;
+    const search=event.target.closest('.cm-param')?.querySelector('[name=search_option]');
+    if(search){event.preventDefault();search.click();}
+  });
+  const reviewed=document.getElementById('listing-preview');
+  if (reviewed){
+    const stale=()=>{
+      const submit=reviewed.querySelector('form button');
+      if(!submit)return;
+      submit.disabled=true;
+      submit.textContent='Вы изменили данные. Проверьте карточку ещё раз';
+    };
+    form.addEventListener('input',event=>{if(!event.target.closest('.cm-param-filter'))stale();});
+    form.addEventListener('change',event=>{if(!event.target.closest('.cm-param-filter'))stale();});
+  }
 })();

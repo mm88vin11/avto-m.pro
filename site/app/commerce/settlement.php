@@ -58,37 +58,4 @@ function cm_docs_apply(array $v,string $actor):array {
     unset($_SESSION['cm_docs']);
     return ['text'=>'Сверено заказов по документам — '.count($p['batch']).'.'];
 }
-function cm_fin_assortment(array $sales):array {
-    $rows=[];
-    foreach($sales as $sale){
-        if($sale['state']!=='done'||!$sale['lines'])continue;
-        $weight=[];$qty=[];
-        foreach($sale['lines'] as $i=>$line){
-            $qty[$i]=max(0,$line['qty']-$line['restock']);
-            $weight[$i]=$qty[$i]*$line['price'];
-        }
-        $sum=array_sum($weight);
-        if(!$sum){$weight=array_column($sale['lines'],'qty');$sum=array_sum($weight);}
-        $left=$sale['revenue'];$remaining=abs($sale['profit']??0);$unknown=$sale['profit']===null;
-        foreach($sale['lines'] as $i=>$l){
-            $id=$l['product'];$last=$i===array_key_last($sale['lines']);
-            $rows[$id]??=['sku'=>$l['sku'],'count'=>0,'rev'=>0,'profit'=>0,'unknown'=>0,'est'=>0,'units'=>0];
-            $portion=$weight[$i]/$sum;
-            $revenue=$last?$left:min($left,(int)round($sale['revenue']*$portion));
-            $profit=$last?$remaining:min($remaining,(int)round(abs($sale['profit']??0)*$portion));
-            $left-=$revenue;$remaining-=$profit;
-            $rows[$id]['rev']+=$revenue;$rows[$id]['units']+=$qty[$i];
-            $rows[$id]['profit']+=$profit*($sale['profit']<0?-1:1);
-            if($unknown)$rows[$id]['unknown']++;
-            if($sale['basis']!=='actual'||count($sale['lines'])>1)$rows[$id]['est']++;
-        }
-    }
-    uasort($rows,fn($a,$b)=>$b['rev']<=>$a['rev']);
-    $total=array_sum(array_column($rows,'rev'));$before=0;
-    foreach($rows as &$r){
-        $r['class']=!$r['rev']?'—':($before<$total*0.8?'A':($before<$total*0.95?'B':'C'));
-        $before+=$r['rev'];
-        $r['share']=$total?round($r['rev']*100/$total,2):null;
-    }
-    return $rows;
-}
+require_once __DIR__.'/assortment.php';

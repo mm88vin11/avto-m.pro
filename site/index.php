@@ -12,7 +12,7 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
 try {
   if (($seg[0] ?? '') === 'admin') { require APP_DIR . '/admin/router.php'; exit; }
-  if (in_array($seg[0]??'', ['account','checkout','payment-notification'],true)) {
+  if (in_array($seg[0]??'', ['account','checkout','payment-notification','shipping-notification'],true)) {
     require APP_DIR.'/commerce/public.php'; exit;
   }
   if (($seg[0] ?? '') === 'api') { $GLOBALS['public_catalog_cache']=!preview_mode(); require APP_DIR . '/lib/api.php'; api_route($seg[1] ?? '', $method); exit; }

@@ -70,7 +70,7 @@ function cm_margin(int $cost,int $price,array $fees,?int $median=null):array {
     $safeFloor=$minPrice;
     if($rate&&$target){
         $guaranteed=intdiv(($cost+$fixed+1)*10000+9999-$rate-$target,10000-$rate-$target);
-        for($test=$guaranteed-1;$test>$minPrice;$test--){
+        for($test=min($guaranteed,$price)-1;$test>$minPrice;$test--){
             if($test-$cost-$fixed-cm_charge($test,$rate)<cm_charge($test,$target)){$safeFloor=$test+1;break;}
         }
     }

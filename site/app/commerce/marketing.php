@@ -1,6 +1,8 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+require_once __DIR__.'/crm.php';
+
 const CM_MKT_STATES=['queued'=>'В очереди','sending'=>'Отправляется','sent'=>'Принято почтой',
     'skipped'=>'Пропущено','review'=>'Требуется проверка','cancelled'=>'Отменено'];
 const CM_MKT_GARAGE=[''=>'Любой','yes'=>'Есть автомобиль','no'=>'Без автомобиля'];
@@ -20,7 +22,7 @@ function cm_marketing_date($value,bool $withTime=false):?int {
     return $date->getTimestamp();
 }
 function cm_marketing_input(array $v):array {
-    $segment=['history'=>cm_text($v['history']??'',3,true),'model'=>cm_text($v['model']??'',100,true)];
+    $segment=cm_crm_segment($v)+['history'=>cm_text($v['history']??'',3,true),'model'=>cm_text($v['model']??'',100,true)];
     $segment['garage']=cm_text($v['garage']??'',3,true);
     cm_require(isset(CM_MKT_GARAGE[$segment['garage']]),'Проверьте условие для гаража.');
     cm_require(isset(CM_MKT_HISTORY[$segment['history']]),'Выберите историю покупок.');
@@ -47,7 +49,7 @@ function cm_marketing_input(array $v):array {
     return cm_marketing_text($v)+['starts'=>$starts,'segment'=>$segment,'bonus'=>cm_cents($v['bonus']??'0'),
         'coupon'=>$code===''?'':cm_code($code)];
 }
-function cm_marketing_audience(array $input):PDOStatement {
+function cm_marketing_audience(array $input,?int $only=null):PDOStatement {
     cm_wh_register();
     $s=$input['segment'];
     $where=['c.verified=1','c.consent=1'];$args=[];$car=['g.customer=c.id'];
@@ -75,13 +77,18 @@ function cm_marketing_audience(array $input):PDOStatement {
         $where[]='NOT EXISTS (SELECT 1 FROM cm_use u WHERE u.customer=c.id AND u.code=?)';
         $args[]=$input['coupon'];
     }
-    // Separate aggregates prevent multiplying order totals by the garage or ledger size.
-    return q("WITH sales AS (
-        SELECT o.customer,MAX(COALESCE((SELECT MIN(h.created) FROM cm_history h WHERE h.sale=o.id AND h.state='done'),o.updated)) received,
-               SUM(o.total-COALESCE((SELECT SUM(f.amount) FROM cm_refund f WHERE f.sale=o.id),0)) turnover
-        FROM cm_order o WHERE o.customer IS NOT NULL AND o.state='done' GROUP BY o.customer
-    ), b AS (SELECT customer,SUM(bonus) points FROM cm_ledger GROUP BY customer)
-    SELECT c.id,c.email,c.name,c.consent_version,sales.received,COALESCE(sales.turnover,0) turnover,COALESCE(b.points,0) points
+    cm_crm_conditions($s,$where,$args);
+    $selected='';
+    if($only!==null){
+        $selected='WHERE customer='.$only;
+        $where[]='c.id=?';$args[]=$only;
+    }
+    // Restrict work to one customer on the final delivery check.
+    return q("WITH sales AS (SELECT * FROM cm_crm_sales $selected),
+        b AS (SELECT customer,SUM(bonus) points FROM cm_ledger $selected GROUP BY customer)
+    SELECT c.id,c.email,c.name,c.consent_version,sales.received,COALESCE(sales.purchases,0) purchases,
+        COALESCE(sales.turnover,0) turnover,COALESCE(b.points,0) points,
+        (SELECT MAX(m.updated) FROM cm_mkt_member m WHERE m.customer=c.id AND m.state='sent') last_sent
     FROM cm_customer c LEFT JOIN sales ON sales.customer=c.id LEFT JOIN b ON b.customer=c.id
     WHERE ".implode(' AND ',$where).' ORDER BY c.id',$args);
 }
@@ -198,13 +205,17 @@ function cm_marketing_send(int $campaign,int $customer):bool {
               AND NOT EXISTS (SELECT 1 FROM cm_use WHERE code=p.code AND customer=?)',
               [$row['coupon'],$row['bp'],$row['expires'],time(),$customer])){
             $reason='Промокод недоступен или уже использован.';
+        }else{
+            $segment=json_decode($row['segment'],true,30,JSON_THROW_ON_ERROR);
+            if(!cm_marketing_audience(['segment'=>$segment,'coupon'=>$row['coupon']],$customer)->fetch())
+                $reason='Клиент больше не входит в выбранную аудиторию.';
         }
         if($reason!==''){
             q("UPDATE cm_mkt_member SET state='skipped',note=?,updated=? WHERE campaign=? AND customer=?",[$reason,time(),$campaign,$customer]);
             return null;
         }
         cm_require(cm_marketing_ready(),'Проверьте разрешения почты и обмена перед запуском.');
-        $url=cm_marketing_link(['id'=>$customer,'consent_version'=>$row['version']]);
+        $url=cm_marketing_link(['id'=>$customer,'consent_version'=>$row['version']],$campaign);
         cm_require($url,'Проверьте согласие получателя.');
         q("UPDATE cm_mkt_member SET state='sending',updated=? WHERE campaign=? AND customer=?",[time(),$campaign,$customer]);
         if($row['bonus'])cm_entry($customer,null,'Бонусы по акции',0,$row['bonus'],"campaign:{$row['batch']}:$customer");
@@ -220,13 +231,13 @@ function cm_marketing_send(int $campaign,int $customer):bool {
         q("UPDATE cm_mkt_member SET state=?,updated=? WHERE campaign=? AND customer=? AND state='sending'",[$state,time(),$campaign,$customer]);
     }
 }
-function cm_marketing_link(array $c):?string {
-    return cm_tx(function()use($c){
+function cm_marketing_link(array $c,?int $campaign=null):?string {
+    return cm_tx(function()use($c,$campaign){
         if(!q_val('SELECT 1 FROM cm_customer WHERE id=? AND consent=1 AND verified=1 AND consent_version=?',
             [$c['id'],$c['consent_version']]))return null;
         $token=bin2hex(random_bytes(32));
         q('DELETE FROM cm_mkt_leave WHERE expires<?',[time()]);
-        q_ins('cm_mkt_leave',['digest'=>hash('sha256',$token),'customer'=>$c['id'],'version'=>$c['consent_version'],'expires'=>time()+365*86400]);
+        q_ins('cm_mkt_leave',['digest'=>hash('sha256',$token),'customer'=>$c['id'],'version'=>$c['consent_version'],'expires'=>time()+365*86400,'campaign'=>$campaign]);
         // The URL fragment stays in the browser, outside access logs and request paths.
         return site_url('/account/unsubscribe#'.$token);
     });
@@ -234,10 +245,12 @@ function cm_marketing_link(array $c):?string {
 function cm_marketing_leave(string $token):bool {
     if(!preg_match('/^[a-f0-9]{64}$/D',$token))return false;
     return cm_tx(function()use($token){
-        $u=q_one('SELECT customer,version FROM cm_mkt_leave WHERE digest=? AND expires>=?',[hash('sha256',$token),time()]);
+        $u=q_one('SELECT customer,version,campaign FROM cm_mkt_leave WHERE digest=? AND expires>=?',[hash('sha256',$token),time()]);
         if(!$u)return false;
-        return q('UPDATE cm_customer SET consent=0,consent_at=? WHERE id=? AND consent=1 AND consent_version=?',
+        $changed=q('UPDATE cm_customer SET consent=0,consent_at=? WHERE id=? AND consent=1 AND consent_version=?',
             [time(),$u['customer'],$u['version']])->rowCount()===1;
+        if($changed)cm_crm_consent_source($u['customer'],'letter',$u['campaign']);
+        return $changed;
     });
 }
 function cm_marketing_unsubscribe_page(string $method):never {

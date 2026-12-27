@@ -8,7 +8,13 @@ $busy=cm_shipping_busy($id);
 ?>
 <section class="cm-sheet">
 <div class="cm-top"><h2>Посылка</h2><span><?= h(cm_destination($o)) ?></span></div>
-<?php if($parcel): ?>
+<?php $quoted=json_decode($o['point_details']??'',true);
+if(!empty($quoted['package'])){
+    $pack=$quoted['package'];
+    cm_empty('При покупке · '.$pack['length'].' × '.$pack['width'].' × '.$pack['height'].' см · '.$pack['weight'].' г · '.cm_rub($o['freight']).' · '.$quoted['term']);
+    cm_empty('Измерьте собранную посылку и сохраните фактические размеры. Стоимость для покупателя уже зафиксирована.');
+}
+if($parcel): ?>
 <div class="cm-row"><span><?= h($parcel['recipient'].' · '.$parcel['phone']) ?></span>
 <b><?= $parcel['length'].' × '.$parcel['width'].' × '.$parcel['height'].' см · '.$parcel['weight'].' г' ?></b></div>
 <?php endif ?>
@@ -17,6 +23,7 @@ $busy=cm_shipping_busy($id);
 <?php endif ?>
 <?php if($shipment||$o['tracking']):
     cm_shipping_summary($o);
+    if(!empty($shipment['history_errors']))cm_empty('Последний статус подтверждён. История Ozon загружена не полностью. Обновите статус позже.');
     if($shipment&&$shipment['remote']!==$shipment['tracking']&&$shipment['remote'])cm_empty('Заявка · '.$shipment['remote']);
     if(is_owner()&&isset($shipment['price']))cm_empty('Расчёт при отправке · '.cm_rub($shipment['price']).' · '.$shipment['term']);
     if(is_owner()&&$driver!=='bridge'):
@@ -32,7 +39,7 @@ $busy=cm_shipping_busy($id);
             if($driver==='yandex-express')cm_empty('Стоимость и вызов курьера подтвердите в кабинете Яндекс Доставки.');
             if($driver==='ozon-delivery')cm_empty('Подтвердите отгрузку в Ozon. Обновите статус, чтобы скачать этикетку.');
             echo '<div class="cm-actions">'.cm_form('shipping_status',compact('id'),'').cm_end('Обновить статус доставки',false);
-            $cdek=$driver==='cdek-v2'&&!empty($shipment['tracking']);
+            $cdek=$driver==='cdek-v2'&&!empty($shipment['tracking'])&&!in_array($shipment['status'],['INVALID','REMOVED','CANCELED'],true);
             if($o['state']!=='cancelled'&&($cdek||($driver==='ozon-delivery'&&in_array($shipment['status']??'',CM_OZON_PRINTABLE,true))))
                 echo cm_form('shipping_label',compact('id'),'').cm_end($cdek&&!$shipment['print_uuid']?'Запросить этикетку СДЭК':'Скачать этикетку');
             echo '</div>';
@@ -62,7 +69,7 @@ elseif(in_array($o['state'],['new','packing','packed'],true)):
                 $rate=q_one('SELECT * FROM cm_shipping_quote WHERE sale=?',[$id]);
                 if($rate&&$rate['digest']===$ctx['digest']){
                     echo '<div class="cm-row"><strong>Для магазина '.cm_rub($rate['price']).'</strong><span>'.h($rate['term']).'</span><small>'.cm_time($rate['created']).'</small></div>';
-                    if($rate['destination'])echo '<p>Адрес ПВЗ по данным СДЭК · '.h($rate['destination']).'</p>';
+                    if($rate['destination'])echo '<p>Адрес ПВЗ у перевозчика · '.h($rate['destination']).'</p>';
                 }
             }
             $approval=cm_shipping_approval($ctx);

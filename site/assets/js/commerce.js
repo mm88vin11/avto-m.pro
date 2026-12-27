@@ -123,6 +123,32 @@
           postcode.disabled = !needed;
           postcode.required = needed;
         }
+        const search = form.querySelector('[data-search-points]');
+        if (search) {
+          const enabled = JSON.parse(search.dataset.searchPoints).includes(delivery.value);
+          const check = enabled && JSON.parse(search.dataset.checkOzon).includes(delivery.value);
+          search.hidden = !enabled;
+          search.querySelectorAll('input,select,button').forEach(el => { el.disabled = !enabled; });
+          const ozon = form.elements.ozon_check;
+          if (ozon) {
+            ozon.closest('label').hidden = !check;
+            ozon.required = check;
+            ozon.disabled = !check;
+          }
+          const result = search.querySelector('[data-points-for]');
+          if (result) {
+            const choice = form.elements.point_choice;
+            const visible = enabled && result.dataset.pointsFor === delivery.value;
+            result.hidden = !visible;
+            choice.required = visible;
+            choice.disabled = !visible;
+            const display = () => {
+              result.querySelector('[data-selected-point]').textContent = choice.value ? choice.selectedOptions[0].textContent : '';
+            };
+            choice.onchange = display;
+            display();
+          }
+        }
         const pickup = form.querySelector('[data-pickup]');
         if (pickup) pickup.hidden = delivery.value !== 'pickup';
         const method = form.elements.namedItem('method');

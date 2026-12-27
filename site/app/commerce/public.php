@@ -3,6 +3,15 @@ if (!defined('AVTOM')) exit;
 
 require_once __DIR__.'/core.php';
 require_once __DIR__.'/forms.php';
+if($seg===['shipping-notification']){
+    header('Cache-Control: no-store');
+    if($method!=='POST'){http_response_code(405);exit;}
+    if(rate_hit('cmship'.ip_hash(),120,60)){
+        $event=json_decode(file_get_contents('php://input',false,null,0,32768),true,12);
+        cm_shipping_hint($_GET,is_array($event)?$event:[]);
+    }
+    http_response_code(200);exit;
+}
 if($seg[0]==='payment-notification'){
     // The callback is a hint only. The merchant account is queried directly.
     header('Cache-Control: no-store');
@@ -103,7 +112,7 @@ try{
         switch($task){
             case 'register':
                 cm_require(!$client&&!empty($in['terms']),'Подтвердите согласие на обработку данных.');
-                cm_register($in['name'],$in['email'],$in['password'],isset($in['consent']));
+                cm_register($in['name'],$in['email'],$in['password'],($in['consent']??null)==='1');
                 cm_back('/account/login','Если адрес новый, мы направим письмо для подтверждения. Если вы уже зарегистрированы, войдите или восстановите пароль.');
             case 'login':
                 $r=cm_auth($in['email'],$in['password']);
@@ -126,7 +135,7 @@ try{
             cm_mail_token($cid,'verify');cm_back('/account/profile','Письмо поставлено в очередь.');
         }
         if($task==='consent'){
-            q_upd('cm_customer',['consent'=>(int)isset($in['consent']),'consent_at'=>time()],$cid);
+            cm_marketing_consent($cid,($in['consent']??null)==='1');
             cm_back('/account/profile','Настройки сохранены.');
         }
         cm_require($client['verified'],'Подтвердите почту. Новое письмо можно запросить в профиле.');
@@ -165,6 +174,13 @@ try{
                 cm_back('/account/orders',match($status){'paid'=>'Платёж подтверждён.','cancelled'=>'Платёж отменён.',default=>'Банк ещё обрабатывает платёж.'});
             case 'quote':
                 $section='checkout';
+                if(isset($in['find_points'])){
+                    cm_require(rate_hit('cm-points:'.$cid,30,60),'Слишком много запросов ПВЗ. Повторите поиск через минуту.');
+                    cm_points_search($cid,cm_text($in['delivery']??'',64),cm_text($in['point_query']??'',100,true));
+                    unset($values['point_choice']);
+                    break;
+                }
+                if(!empty($in['point_choice']))cm_require(rate_hit('cm-point-rate:'.$cid,12,60),'Слишком много проверок тарифа. Повторите через минуту.');
                 cm_require($buy!==null||(is_string($in['cart']??null)&&strlen($in['cart'])<=16384),'Проверьте состав корзины.');
                 $in['items']=$buy===null?json_decode($in['cart'],true,8):[['id'=>$buy,'qty'=>cm_int($in['qty']??1,1,99)]];
                 $in['recipient']=$in['recipient']??'';
@@ -179,11 +195,12 @@ try{
                         'Корзина изменилась. Выберите товары ещё раз.');
                 }
                 $nonce=cm_id();
-                $_SESSION['checkout']=['nonce'=>$nonce,'path'=>$checkoutPath,'direct'=>$buy!==null,'input'=>array_intersect_key($in,array_flip(['items','supply','qty','recipient','phone','delivery','method','address','shipping_postcode','coupon','bonus'])),'check'=>hash('sha256',cm_json($quote))];
+                $_SESSION['checkout']=['nonce'=>$nonce,'path'=>$checkoutPath,'direct'=>$buy!==null,'input'=>array_intersect_key($in,array_flip(['items','supply','qty','recipient','phone','delivery','method','address','shipping_postcode','coupon','bonus','point_query','point_choice','ozon_check'])),'check'=>hash('sha256',cm_json($quote))];
                 break;
             case 'buy':
                 $draft=$_SESSION['checkout']??[];
                 cm_require(($draft['path']??null)===$checkoutPath&&!empty($draft['input']['phone'])&&!empty($in['agreement'])&&hash_equals($draft['nonce']??'',(string)($in['nonce']??'-')),'Проверьте заказ и подтвердите условия покупки.');
+                if(!empty($draft['input']['point_choice']))cm_require(rate_hit('cm-point-rate:'.$cid,12,60),'Повторите проверку тарифа через минуту.');
                 $sale=cm_checkout($cid,$draft['input'],$draft['nonce'],$draft['check']);
                 if(empty($draft['direct']))$_SESSION['completed']=$draft['input']['items'];
                 unset($_SESSION['checkout']);

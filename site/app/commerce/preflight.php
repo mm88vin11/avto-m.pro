@@ -73,13 +73,13 @@ function cm_preflight():array {
         if(!empty($v['sandbox']))$warn[]="$label — проверьте тестовый режим и ключи";
     }
     $delivery=['Самовывоз'];
-    foreach(cm_cfg('delivery',[]) as $v)if(!empty($v['enabled'])){
+    foreach(cm_cfg('delivery',[]) as $route=>$v)if(!empty($v['enabled'])){
         $driver=$v['driver']??'bridge';
         $label=CM_CONN_DRIVERS[$driver]??'Доставка';
         if(count(cm_methods())===1)$warn[]="$label — подключите онлайн-оплату";
         $valid=match($driver){
             'cdek-v2'=>cm_cdek_ready($v),
-            'ozon-delivery'=>!empty($v['point_id'])&&!empty($v['shipment_method_id'])&&!empty($v['client'])&&!empty($v['secret']),
+            'ozon-delivery'=>(!empty($v['point_id'])||!empty($v['dynamic_points']))&&!empty($v['shipment_method_id'])&&!empty($v['client'])&&!empty($v['secret']),
             'yandex-express'=>!empty($v['sender']['address']['fullname'])&&!empty($v['sender']['contact']['name'])&&!empty($v['sender']['contact']['phone'])&&!empty($v['token']),
             default=>cm_conn_adapter($v)&&!empty($v['token'])
         };
@@ -88,6 +88,7 @@ function cm_preflight():array {
             cm_text($v['label']??'');
         }catch(Throwable $e){$valid=false;}
         if(!$valid)$warn[]="$label — проверьте реквизиты, адрес и тариф";
+        elseif(!empty($v['dynamic_points'])&&!cm_points_active($route,$v))$warn[]="$label — загрузите актуальный список пунктов выдачи";
         elseif(count(cm_methods())>1&&cm_cfg('network')===true)$delivery[]=$v['label'];
     }
     foreach(cm_cfg('suppliers',[]) as $api){

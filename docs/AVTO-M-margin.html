@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>AVTO-M · Расчёт цены и маржи</title>
+<style>
+:root{color-scheme:light;--bg:#f2f5f9;--card:#fff;--text:#102347;--muted:#455878;--line:#ccd6e7;--blue:#144fc9;--loss:#aa2921;--ok:#08714a;--bar:#0b204a;--onbar:#fff}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0a1324;--card:#121e32;--text:#eef4ff;--muted:#b0c1db;--line:#32445f;--blue:#8ab3ff;--loss:#ff9b91;--ok:#68d8a5;--bar:#14294f}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 Onest,system-ui,sans-serif;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--text)}
+header{background:var(--bar);color:var(--onbar)}
+main,header>div{max-width:1260px;margin:auto;padding:18px clamp(14px,3vw,34px)}
+main{display:grid;gap:18px}
+section,details{padding:clamp(16px,2vw,24px);border-radius:14px;border:1px solid var(--line);background:var(--card);min-width:0}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(23px,3vw,33px);letter-spacing:-.025em}h2{font-size:20px}
+h3{font-size:17px}
+p,small,dt{color:var(--muted)}
+p{margin-top:6px;max-width:85ch}
+header>div,.row{display:flex;gap:10px 24px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+strong{font-weight:680}
+label,summary{font-weight:550;font-size:14px}
+label{display:grid;gap:5px;min-width:0}
+button,input,select{font:inherit;min-height:44px;min-width:0;border:1px solid var(--line);border-radius:9px;padding:8px 12px;color:var(--text);background:var(--card)}
+input,select{width:100%;font-weight:400;font-size:16px}
+button,summary{color:var(--blue);cursor:pointer}button{font-size:15px;font-weight:600}
+button:disabled{opacity:.55;cursor:default}
+header button{color:var(--onbar);background:transparent;border-color:currentColor}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+header :focus-visible{outline-color:var(--onbar)}
+@media(hover:hover){button:hover:not(:disabled){text-decoration:underline}}
+.grid,.part{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr));gap:12px;align-items:end;margin-top:16px}
+.part{grid-template-columns:minmax(150px,2fr) 1fr 1fr auto;align-items:end}
+.part button{width:100%}
+.totals{padding-top:14px;margin-top:16px;border-top:1px solid var(--line)}
+.totals output{font-weight:700;font-size:20px}
+#shops{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#shops section{padding:16px}
+#shops .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#shops input{padding-inline:8px}
+label>span{overflow-wrap:anywhere}
+ol{margin-bottom:0;padding-left:20px}li+li{margin-top:8px}
+.message{margin-top:12px;min-height:2.8em}
+[data-level=ok]{color:var(--ok)}
+[data-level=loss]{color:var(--loss)}
+dl{margin:12px 0 0}
+dl>div{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;padding:9px 0;gap:3px 10px;border-top:1px solid var(--line)}
+dd{margin:0;font-weight:650;overflow-wrap:anywhere}
+dt,small{font-size:14px}
+.primary dd{font-size:22px}
+table{width:100%;border-collapse:collapse;margin-top:12px}
+td,th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:right;overflow-wrap:anywhere}
+td:first-child,th:first-child{text-align:left}
+@media(max-width:1040px){
+ #shops{grid-template-columns:1fr}
+ #shops .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}
+}
+@media(max-width:740px){
+ .part{grid-template-columns:1fr 1fr;padding-block:8px;border-bottom:1px solid var(--line)}
+ .part label:first-child,.part button{grid-column:1/-1}
+ #shops .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ dl{display:block}
+ table,tbody,td,tr{display:block}
+ thead{position:absolute;clip:rect(0 0 0 0);height:1px;width:1px;overflow:hidden}
+ td,td:first-child{display:flex;justify-content:space-between;text-align:right;gap:10px;flex-wrap:wrap;padding-inline:0}
+ td:before{content:attr(data-label);color:var(--muted)}
+ tr+tr{margin-top:20px}
+}
+@media(max-width:360px){#shops .grid,.part{grid-template-columns:1fr}}
+@media print{
+ :root{color-scheme:light;--bg:white;--card:white;--line:#bbb;--text:black;--muted:#333;--loss:black;--ok:black}
+ body{font-size:11pt}
+ header,.no-print,button,details{display:none!important}
+ main{padding:0;display:block}section{break-inside:avoid;margin:8px 0}
+ #shops{display:block}
+ #shops .grid,.grid{grid-template-columns:repeat(4,1fr)}
+ input,select{min-height:0;padding:2px;border:0;font-size:10pt}
+ dl{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}dl>div{padding:3px 0}.primary dd{font-size:13pt}
+}
+</style>
+</head><body>
+<header><div><strong>AVTO-M</strong><span>Цены и маржа</span><button id="print" type="button">Распечатать расчёт</button></div></header>
+<main>
+<div><h1>Сравнение условий продажи</h1>
+<p>Можно считать без интернета. Данные остаются в этом окне и исчезнут после закрытия. Для сохранения выберите «Распечатать расчёт» и сохраните в PDF.</p></div>
+<section>
+<div class="row"><h2>Закупка и цель</h2><button id="add" type="button">Добавить деталь в комплект</button></div>
+<div id="kit"></div>
+<div class="row totals"><span>Себестоимость одного комплекта</span><output id="cost">—</output></div>
+<div id="common" class="grid"></div>
+<p id="issue" role="status"></p>
+</section>
+<section><div class="row"><h2>Сравнение площадок</h2><strong id="median">Медиана —</strong></div>
+<p id="summary" aria-live="polite">Заполните закупку и тарифы ниже.</p>
+<table><thead><tr><th>Магазин</th><th>Цена</th><th>Прибыль</th><th>Маржа</th><th>До цели</th></tr></thead><tbody id="comparison"></tbody></table>
+<small>Медиана учитывает только введённые цены. Без цены расчёт построен по рекомендации, такие строки отмечены отдельно.</small>
+</section>
+<div id="shops"></div>
+<details><summary>Как проверить расчёт</summary><ol>
+<li>Укажите цену одной детали у поставщика и число деталей на комплект. Для одиночного товара достаточно одной строки с количеством 1.</li>
+<li>Вводите суммы в рублях, ставки в процентах от цены продажи. Для расходов, которых нет, поставьте 0. Цену можно пропустить и получить расчёт по рекомендации.</li>
+<li>Доставка, упаковка и дополнительные затраты относятся к одной продаже. В поле потерь на возврат указывайте дополнительные расходы на один возврат, включая обратную доставку. Резерв на одну удержанную продажу равен потерям, умноженным на долю возвратов и делённым на долю выкупов.</li>
+<li>Процентные расходы суммируются и округляются вверх до копейки. Для фактической сверки используйте отчёт площадки. Налог задан как доля выручки. Условия конкретного налогового режима проверьте отдельно.</li>
+<li>Маржа равна прибыли, делённой на цену продажи. Безубыточность означает нулевую или положительную прибыль. Рекомендация учитывает заданную цель и шаг цены. Медиана служит ориентиром.</li>
+<li>Безопасная скидка показывает максимальное непрерывное снижение цены с сохранением целевой маржи при текущих условиях. Финальная цена на площадке может зависеть от её правил округления и скидок.</li>
+</ol></details>
+</main>
+<script>
+function marginLab() {
+  'use strict';
+  const max = 1000000000;
+  function expect(ok, message) { if (!ok) throw new Error(message); }
+  function parse(value, label, limit = max, optional = false) {
+    let text = String(value ?? '').trim().replace(/[\u00a0\u202f]/g,' ');
+    if (!text && optional) return 0;
+    expect(/^(?:[0-9]{1,10}|[0-9]{1,3}(?: [0-9]{3}){1,3})(?:[.,][0-9]{1,2})?$/.test(text),
+           label + ' — укажите неотрицательное число с точностью до сотых.');
+    const [units, decimals = ''] = text.replaceAll(' ','').replace(',','.').split('.');
+    const result = Number(units) * 100 + Number(decimals.padEnd(2,'0'));
+    expect(Number.isSafeInteger(result) && result <= limit, label + ' — значение превышает допустимое.');
+    return result;
+  }
+  function median(prices) {
+    const p = prices.filter(x => x > 0).sort((a,b)=>a-b);
+    if (!p.length) return null;
+    const n = p.length >> 1;
+    return p.length%2 ? p[n] : Math.ceil((p[n-1]+p[n])/2);
+  }
+  function costOf(items) {
+    expect(items.length && items.length<=100, 'Добавьте от 1 до 100 позиций комплекта.');
+    let sum=0;
+    items.forEach(({cost,qty},i)=>{
+      const n=String(qty).trim();
+      expect(/^[1-9]\d{0,4}$/.test(n),'Количество в строке '+(i+1)+' должно быть целым, от 1 до 99 999.');
+      const c=parse(cost,'Закупка в строке '+(i+1));
+      expect(c>0,'Заполните закупочную цену в строке '+(i+1)+'.');
+      sum+=c*Number(n);
+      expect(sum<=max,'Закупка комплекта превышает 10 млн ₽.');
+    });
+    return sum;
+  }
+  function quote(cost, opts, terms) {
+    expect(Number.isSafeInteger(cost) && cost>0 && cost<=max,'Проверьте себестоимость.');
+    const target=parse(opts.target,'Целевая маржа',9999);
+    const step=parse(opts.step,'Шаг цены');
+    expect(step>0,'Шаг цены должен быть положительным.');
+    const commission=parse(terms.commission,'Комиссия',9999);
+    const acquiring=parse(terms.acquiring,'Эквайринг',9999);
+    const tax=parse(opts.tax,'Налог',9999);
+    const ads=parse(terms.ads,'Реклама',9999);
+    const rate=commission+acquiring+tax+ads;
+    expect(rate+target<10000,'Цель и все процентные расходы вместе должны быть меньше 100%.');
+    const returns=parse(terms.returns,'Возвраты',9999);
+    const reverse=returns ? parse(terms.reverse,'Потери при возврате') : 0;
+    const reserve=Math.ceil(returns*reverse/(10000-returns));
+    const fixed=reserve+parse(terms.logistics,'Доставка')+parse(opts.packing,'Упаковка')+parse(terms.other,'Дополнительные затраты');
+    const base=cost+fixed;
+    expect(base<=max,'Затраты превышают лимит цены 10 млн ₽. Проверьте резерв на возвраты.');
+    const denom=10000-rate-target;
+    const fee=(p,r)=>Math.ceil(p*r/10000);
+    const profit=p=>p-base-fee(p,rate);
+    const meets=p=>profit(p)>=fee(p,target);
+    const breakEven=Math.ceil(base*10000/(10000-rate));
+    let minimum=Math.ceil(base*10000/denom);
+    expect(minimum<=max,'Достичь такой маржи в пределах 10 млн ₽ невозможно.');
+    while(!meets(minimum) && minimum<=max)minimum++;
+    let recommended=Math.ceil(minimum/step)*step;
+    while(recommended<=max && !meets(recommended))recommended+=step;
+    expect(recommended<=max,'Цена с учётом шага выше 10 млн ₽. Проверьте настройки.');
+    const provided=String(terms.price??'').trim()!=='';
+    const price=provided ? parse(terms.price,'Цена продажи') : recommended;
+    expect(price>0,'Введите положительную цену или оставьте поле пустым для расчёта по рекомендации.');
+    // Adjacent prices can fail in isolation when commission and target round separately.
+    let floor=minimum;
+    if(meets(price) && rate && target) {
+      const guaranteed=Math.ceil((base+1)*10000/denom);
+      for(let i=Math.min(price,guaranteed)-1;i>minimum;--i){
+        if(!meets(i)){floor=i+1;break;}
+      }
+    }
+    const net=profit(price);
+    const allowance=meets(price)?price-floor:0;
+    return {cost,rate,fixed,base,reserve,target,price,provided,minimum,breakEven,recommended,
+      fees:fee(price,rate),net,margin:100*net/price,roi:100*net/cost,meets:meets(price),
+      allowance,discount:Math.floor(allowance*10000/price),gap:net-fee(price,target)};
+  }
+  return {parse,median,costOf,quote};
+}
+(() => {
+  const $=key=>document.getElementById(key);
+  const lab=marginLab(), format=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const money=v=>format.format(v/100)+' ₽', percent=v=>format.format(v)+'%';
+  const create=(tag,parent,txt)=>{
+    const el=document.createElement(tag);
+    if(txt!=null)el.textContent=txt;
+    if(parent)parent.append(el);
+    return el;
+  };
+  function field(parent,name,label,initial='',kind='decimal'){
+    const wrap=create('label',parent);
+    create('span',wrap,label);
+    const input=create('input',wrap);
+    input.inputMode=kind;input.value=initial;input.name=name;
+    input.maxLength=kind==='text'?100:20;input.autocomplete='off';
+    return input;
+  }
+  function read(node){
+    return Object.fromEntries([...node.querySelectorAll('input')].map(el=>[el.name,el.value]));
+  }
+  const common=$('common'),kit=$('kit'),shops=$('shops');
+  field(common,'packing','Упаковка, ₽');
+  field(common,'tax','Налог, %');
+  field(common,'target','Целевая маржа, %');
+  field(common,'step','Шаг цены, ₽','1');
+  function part(focus=false){
+    if(kit.children.length>=100)return;
+    const row=create('div',kit);row.className='part';
+    const sku=field(row,'sku','Артикул или название','','text');
+    field(row,'qty','Количество, шт.','1','numeric');
+    field(row,'cost','Закупка за шт., ₽');
+    const remove=create('button',row,'Убрать деталь');
+    remove.type='button';
+    remove.addEventListener('click',()=>{
+      if(kit.children.length>1){
+        row.remove();syncParts();update();
+        $('add').focus();
+      }
+    });
+    syncParts();
+    if(focus)sku.focus();
+  }
+  function syncParts(){
+    const n=kit.children.length;
+    $('add').disabled=n>=100;
+    [...kit.children].forEach((r,i)=>{
+      const btn=r.querySelector('button');
+      btn.hidden=n===1;
+      btn.setAttribute('aria-label','Убрать деталь из строки '+(i+1));
+    });
+  }
+  part();
+  const fields=[
+    ['price','Цена продажи, ₽'],['commission','Комиссия, %'],['acquiring','Эквайринг, %'],
+    ['ads','Реклама, %'],['logistics','Доставка, ₽'],['other','Прочие затраты, ₽'],
+    ['returns','Возвраты, %'],['reverse','Потери на возврат, ₽']
+  ];
+  const presets=['Wildberries','Ozon','Яндекс Маркет'];
+  presets.forEach((name,i)=>{
+    const shop=create('section',shops);
+    const key=field(shop,'title','Магазин '+(i+1),name,'text');
+    key.maxLength=48;
+    const grid=create('div',shop);grid.className='grid';
+    fields.forEach(([id,label])=>field(grid,id,label));
+    create('p',shop).className='message';
+    create('dl',shop);
+  });
+  const levels=(node,message,level)=>{node.textContent=message;node.dataset.level=level;};
+  const results=(dl,entries)=>{
+    dl.replaceChildren();
+    entries.forEach(([label,v,primary])=>{
+      const row=create('div',dl);
+      if(primary)row.className='primary';
+      create('dt',row,label);create('dd',row,v);
+    });
+  };
+  function update(){
+    let cost;
+    try{
+      cost=lab.costOf([...kit.children].map(read));
+      $('cost').textContent=money(cost);levels($('issue'),'','');
+    }catch(err){
+      $('cost').textContent='—';levels($('issue'),err.message,'loss');
+    }
+    const opts=read(common),prices=[],out=[];
+    const items=[...shops.children].map((node,i)=>{
+      const x=read(node),message=node.querySelector('.message'),dl=node.querySelector('dl');
+      const name=x.title.trim()||'Магазин '+(i+1);
+      try{
+        if(String(x.price).trim()){
+          const p=lab.parse(x.price,'Цена продажи');
+          if(p>0)prices.push(p);
+        }
+        if(!cost)throw new Error('Для расчёта нужна закупка.');
+        const quote=lab.quote(cost,opts,x);
+        const q=quote;
+        levels(message,q.meets?'Целевая маржа достигнута.':q.net<0?'Продажа убыточна. Проверьте затраты.':'Прибыль ниже цели. Сверьте рекомендацию.',q.meets?'ok':'loss');
+        results(dl,[
+          ['Рекомендация',money(q.recommended),true],['Безубыточность',money(q.breakEven)],
+          ['Минимум для цели',money(q.minimum)],['Резерв на возвраты',money(q.reserve)],
+          ['Все затраты сверх закупки',money(q.fees+q.fixed)],
+          [q.provided?'Прибыль по вашей цене':'Прибыль по рекомендации',money(q.net),true],['Маржа',percent(q.margin)],
+          ['Прибыль к закупке',percent(q.roi)],['Безопасная скидка',money(q.allowance)+' · '+percent(q.discount/100)]
+        ]);
+        out.push({name,quote});
+        return {name,q};
+      }catch(err){
+        levels(message,err.message,'');dl.replaceChildren();
+        return {name};
+      }
+    });
+    const m=lab.median(prices);
+    $('median').textContent='Медиана · '+(m===null?'—':money(m))+' ('+prices.length+' из 3)';
+    const tbody=$('comparison');tbody.replaceChildren();
+    const labels=[...document.querySelectorAll('th')].map(el=>el.textContent);
+    items.forEach(({name,q})=>{
+      const row=create('tr',tbody);
+      const values=q ? [name,money(q.price)+(q.provided?'':' · расчёт'),money(q.net),percent(q.margin),
+        q.meets?'В пределах цели':money(-q.gap)] : [name,'—','—','—','Нужны данные'];
+      values.forEach((v,i)=>{
+        const td=create('td',row,v);td.dataset.label=labels[i];
+        if(q && i===4)td.dataset.level=q.meets?'ok':'loss';
+      });
+    });
+    const actual=out.filter(item=>item.quote.provided);
+    actual.sort((a,b)=>b.quote.net-a.quote.net);
+    let status='Заполните закупку и тарифы ниже. Нулевые затраты укажите явно.';
+    if(actual.length>=2){
+      const best=actual[0], next=actual[1];
+      status=best.quote.net===next.quote.net?'Максимальная прибыль одинакова у нескольких магазинов.':
+        best.quote.net<0?'При всех введённых ценах и заполненных тарифах продажа убыточна.':
+        'Лучшая прибыль по введённым ценам у «'+best.name+'» · '+money(best.quote.net)+' на продажу.';
+    }else if(out.length) status='Рассчитано магазинов · '+out.length+'. Для сравнения введите две цены и тарифы.';
+    $('summary').textContent=status;
+  }
+  $('print').addEventListener('click',()=>window.print());
+  $('add').addEventListener('click',()=>{part(true);update();});
+  document.addEventListener('input',update);
+  update();
+})();
+</script></body></html>

@@ -233,11 +233,11 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
         $options['new-ozon']='+ Добавить ПВЗ Ozon';
         cm_require(isset($options[$key]),'Выберите способ доставки.');
         $api=$routes[$key]??cm_conn_templates()['delivery'][$key==='new-cdek'?'cdek-v2':'ozon'];
-        $driver=$api['driver']??'bridge';
+        $driver=$api['driver']??'bridge';$dynamic=!empty($api['dynamic_points']);
         cm_conn_picker($section,$options,$key); ?>
         <section class="cm-sheet">
             <div class="cm-top"><h2><?= h(CM_CONN_DRIVERS[$driver]??'Доставка') ?></h2><span><?= !empty($api['enabled'])?'Включено':'Выключено' ?></span></div>
-            <p class="cm-quiet">Для доставки нужна онлайн-оплата. Покупатель увидит название и фиксированную стоимость. Сохранённые ключи заменяются только при заполнении поля.</p>
+            <p class="cm-quiet">Для доставки нужна онлайн-оплата. Сохранённые ключи заменяются только при заполнении поля.</p>
             <?= cm_conn_form('delivery',$key) ?>
             <div class="cm-grid">
                 <?= cm_field('label','Название на сайте',$api['label']??'').cm_field('price','Для покупателя, ₽',$api['price']??0,'money') ?>
@@ -252,13 +252,13 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
                     <?= cm_field('contact','Контакт отправителя',$api['contact']??'','text',false,'maxlength="80"') ?>
                     <?= cm_field('phone','Телефон отправителя',$api['phone']??'','tel',false) ?>
                     <?= cm_field('tariff','Код тарифа',($api['tariff']??0)?:'','number',false,'min="1"') ?>
-                    <?= cm_field('point','Код ПВЗ для получения',$api['point']??'','text',$key==='new-cdek','maxlength="32"') ?>
+                    <?php if(!$dynamic)echo cm_field('point','Код ПВЗ для получения',$api['point']??'','text',$key==='new-cdek','maxlength="32"') ?>
                 </div>
-                <p class="cm-quiet">Для курьера оставьте код ПВЗ пустым. Для пункта выдачи укажите его город и адрес в названии на сайте. Сверьте адрес, который вернёт СДЭК при расчёте.</p>
+                <?php if(!$dynamic): ?><p class="cm-quiet">Для курьера оставьте код ПВЗ пустым. Для пункта выдачи укажите его город и адрес в названии на сайте. Сверьте адрес, который вернёт СДЭК при расчёте.</p><?php endif ?>
             <?php elseif($driver==='ozon-delivery'): ?>
-                <p class="cm-quiet">Укажите в названии адрес ПВЗ. Нужны отдельные ключи Ozon Доставки и способ отгрузки этого склада.</p>
+                <p class="cm-quiet">Нужны отдельные ключи Ozon Доставки и способ отгрузки этого склада.</p>
                 <div class="cm-grid">
-                    <?= cm_field('point_id','ID пункта выдачи',($api['point_id']??0)?:'','number',false,'min="1"') ?>
+                    <?php if(!$dynamic)echo cm_field('point_id','ID пункта выдачи',($api['point_id']??0)?:'','number',false,'min="1"') ?>
                     <?= cm_field('shipment_method_id','ID способа отгрузки',($api['shipment_method_id']??0)?:'','number',false,'min="1"') ?>
                 </div>
                 <div class="cm-grid"><?= cm_conn_password('client','Client ID',$api).cm_conn_password('secret','Секретный ключ',$api) ?></div>
@@ -276,13 +276,28 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
                 <p><?= cm_conn_adapter($api)?'Адрес адаптера задан на сервере.':'Для отправки заявок задайте адрес адаптера в закрытых настройках сервера.' ?></p>
                 <?= cm_conn_password('token','Токен адаптера',$api) ?>
             <?php endif ?>
+            <?php if(in_array($driver,['cdek-v2','yandex-express'],true)): ?>
+                <?= cm_check('status_push','Ускорять проверку статуса по уведомлению перевозчика',!empty($api['status_push'])) ?>
+                <small><?= $driver==='cdek-v2'?'Подключите ORDER_STATUS в СДЭК с адресом сайта и путём /shipping-notification.':'Адрес для уведомлений будет передан для новых заявок Яндекс Доставки.' ?> Статус проверяется по API.</small>
+            <?php endif ?>
+            <?php if($dynamic): ?>
+                <h3>Стоимость доставки в ПВЗ</h3>
+                <p>Покупатель ищет пункт выдачи по адресу. С фиксированной ценой применяется сумма «Для покупателя». При расчёте у перевозчика магазин запрашивает стоимость доставки со страховкой для каждой корзины.</p>
+                <?= cm_check('auto_rate','Рассчитывать цену у перевозчика по размерам товаров',!empty($api['auto_rate'])) ?>
+                <div class="cm-grid">
+                    <?= cm_field('tare','Масса внешней упаковки, г',$api['tare']??0,'number',false,'min="0" max="50000"') ?>
+                    <?= cm_field('padding','Запас с каждой стороны, см',$api['padding']??0,'number',false,'min="0" max="50"') ?>
+                </div>
+                <small>Позиции складываем друг на друга в одну посылку. Для расчёта нужны размеры и масса каждой детали. При нехватке данных способ с расчётом будет недоступен для этой корзины.</small>
+            <?php endif ?>
             <?= cm_check('enabled','Предлагать доставку покупателям',!empty($api['enabled'])).cm_conn_submit('Сохранить доставку','Проверил тариф, данные службы и условия доставки') ?>
         </section>
+        <?php if($dynamic)require __DIR__.'/admin_points.php'; ?>
     <?php elseif($section==='services'):
         $ai=$cfg['ai']??[];
         $suppliers=$cfg['suppliers']??[]; ?>
         <section class="cm-sheet">
-            <div class="cm-top"><h2>Поставщики</h2><a href="/admin/commerce/suppliers">Условия и наценки</a></div>
+            <div class="cm-top"><h2>Поставщики</h2><div class="cm-actions"><a href="/admin/commerce/suppliers">Условия и наценки</a><a href="/admin/commerce/suppliers?mapping=1">Настроить поля API</a></div></div>
             <p class="cm-quiet">Выберите разрешённое сервером подключение. После подключения укажите его в карточке поставщика для обновления предложений по артикулу и бренду.</p>
             <?php if(!$suppliers): ?>
                 <p>Нет подключений. Укажите адрес HTTPS и схему прямого REST API или адрес адаптера в разделе <code>suppliers</code> закрытого файла настроек. Цены можно вводить вручную.</p>
@@ -296,7 +311,7 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
                 if(isset($api['rest'])){
                     try{
                         $rest=cm_supplier_rest_config($api);
-                        cm_empty('Прямое подключение REST · '.$rest['method'].' · JSON. Сопоставление полей задано на сервере.');
+                        cm_empty('Прямое подключение REST · '.$rest['method'].' · JSON. '.(isset($api['mapping'])?'Поля ответа настроены владельцем.':'Используется схема ответа с сервера.'));
                     }catch(DomainException $e){cm_empty($e->getMessage());}
                 }else cm_empty('Через адаптер поставщика · POST · JSON');
                 echo cm_conn_form('supplier',$key); ?>

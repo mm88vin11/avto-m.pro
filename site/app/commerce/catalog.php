@@ -41,15 +41,28 @@ function cm_offer(int $supplier,array $data):int {
         [$supplier,$sku,$brand,cm_text($data['title'],300),cm_text($data['description']??'',8000,true),$cost,cm_int($data['qty']),cm_int($data['days'],0,365),time()]);
     return (int)q_val('SELECT id FROM cm_offer WHERE supplier=? AND sku=? AND brand=?',[$supplier,$sku,$brand]);
 }
-function cm_supplier_load(int $supplier,string $sku,string $brand):int {
+function cm_supplier_load(int $supplier,string $sku,string $brand,?array $job=null):int {
     $sku=cm_code($sku);$brand=cm_code($brand);
+    cm_conn_read(true);
     $key=q_val('SELECT connector FROM cm_supplier WHERE id=?',[$supplier]);
     $api=cm_cfg('suppliers',[])[$key]??null;
+    $read=fn()=>q_one('SELECT * FROM cm_offer WHERE supplier=? AND sku=? AND brand=?',[$supplier,$sku,$brand]);
+    $before=$read();
+    if($job!==null&&(!$api||!$before||$job['scope']!==cm_supplier_scope($key,$api)
+       ||$job['source']!==hash('sha256',cm_json($before))||$before['updated']>time()-cm_supplier_interval($api)))return 0;
     cm_require($api,'У этого поставщика нет подключения. Введите цену вручную.');
+    cm_require(!isset($api['mapping'])||isset($api['rest']),'Изменился способ подключения. Проверьте схему поставщика.');
     $r=isset($api['rest'])?cm_supplier_rest_offer($api,$sku,$brand):cm_bridge($api,'offer',compact('sku','brand'));
     cm_require(isset($r['sku'],$r['brand'],$r['title'],$r['cost'],$r['qty'],$r['days'])&&($r['currency']??'')==='RUB'&&cm_code($r['sku'])===$sku&&cm_code($r['brand'])===$brand,
         'Нет точного совпадения бренда, артикула и цены в рублях. Проверьте ответ поставщика.');
-    return cm_offer($supplier,$r);
+    // Never hold a write lock during HTTP. A simultaneous CSV import, edit or rebind wins over a late reply.
+    return cm_tx(function()use($supplier,$key,$api,$before,$read,$r){
+        cm_conn_read(true);
+        cm_require(q_val('SELECT connector FROM cm_supplier WHERE id=?',[$supplier])===$key
+            &&(cm_cfg('suppliers',[])[$key]??null)===$api&&$read()===$before,
+            'Пока поставщик отвечал, изменились подключение или предложение. Сверьте актуальные условия.');
+        return cm_offer($supplier,$r+['description'=>$before['description']??'']);
+    });
 }
 function cm_public_offers(string $query):array {
     if(trim($query)===''||mb_strlen($query)>100) return [];
