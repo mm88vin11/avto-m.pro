@@ -167,6 +167,7 @@ if ($sub === 'list-edit' && a_require_post()) {
       if (!$original || $original['updated_at']!==($_POST['stamp'] ?? '')) throw new DomainException('Обновите строку: товар изменился.');
       $sku=trim($_POST['sku'] ?? '');
       if ($sku==='' || mb_strlen($sku)>120 || q_val('SELECT id FROM products WHERE sku=? AND id!=?',[$sku,$id])) throw new DomainException('Проверьте артикул.');
+      if ($original['sku']!==$sku && ($issue=product_package_change($id,['sku'=>$sku]))) throw new DomainException($issue);
       $name = trim((string)($_POST['product_name'] ?? $original['name']));
       $category = (int)($_POST['category_id'] ?? $original['category_id']);
       if ($name === '' || mb_strlen($name) > 250) throw new DomainException('Укажите название до 250 символов.');

@@ -52,10 +52,7 @@ function cm_customer_order(array $o):void {
     cm_timeline($id);
     if($o['market']==='site'&&$o['delivery']!=='pickup')cm_shipping_summary($o);
     if($o['payment']==='pending'&&$o['method']!=='offline'){
-        $invoice=q_one("SELECT id,state,url FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$id]);
-        if(!$invoice||$invoice['url'])echo cm_form('pay',['id'=>$id],'cm-row').cm_end('Оплатить '.cm_rub($o['total']));
-        else cm_empty('Магазин сверяет счёт с платёжной системой. Дождитесь подтверждения, прежде чем оплачивать заказ.');
-        if($invoice&&$invoice['state']==='pending')echo cm_form('check',['id'=>$invoice['id']],'cm-row').cm_end('Проверить оплату',false);
+        cm_buyer_invoice_actions($o);
     }
     if($o['state']==='new'&&$o['payment']==='pending'&&!q_val("SELECT id FROM cm_payment WHERE sale=? AND state IN ('pending','opening')",[$id]))
         echo cm_form('cancel',['id'=>$id],'cm-row').cm_end('Отменить заказ',false,'data-confirm="Отменить заказ и освободить резерв?"');
@@ -63,6 +60,30 @@ function cm_customer_order(array $o):void {
     if($o['market']==='site'&&in_array($o['state'],['done','cancelled'],true))
         echo '<a class="cm-button" href="/checkout?repeat='.$id.'">Повторить заказ</a>';
     echo '</div></article>';
+}
+function cm_buyer_invoice_actions(array $o):void {
+    $id=$o['id'];
+    $p=q_one("SELECT * FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$id]);
+    $support='<a href="/contacts">Связаться с магазином</a>';
+    try{$g=$p?cm_billing_config($p):cm_payment_config($o['method']);}
+    catch(DomainException){
+        cm_empty($p?'Проверка счёта временно недоступна. Не платите повторно. Сообщите магазину номер заказа.':
+            'Оплата временно недоступна. Попробуйте позже или сообщите магазину номер заказа.');
+        echo $support;return;
+    }
+    if(!$p){echo cm_form('pay',['id'=>$id],'cm-row').cm_end('Оплатить '.cm_rub($o['total']));return;}
+    if($retry=cm_billing_retry_at($p['id'])){
+        cm_empty('Следующая проверка возможна после '.date('d.m.Y, H:i:s',$retry).' по Москве. Дождитесь ответа банка.');
+        echo $support;return;
+    }
+    $link=$p['state']==='pending'&&cm_invoice_url($p['gateway'],$g,$p['url']);
+    $check=$p['external']||in_array($p['gateway'],['yandex','ozon-checkout'],true);
+    if(!$link)cm_empty('Магазин сверяет счёт с платёжной системой. Если деньги списаны, не платите повторно.');
+    echo '<div class="cm-actions">';
+    if($check)echo cm_form('check',['id'=>$p['id']],'').cm_end('Проверить оплату',false);
+    if($link)echo cm_form('pay',['id'=>$id],'').cm_end('Продолжить оплату · '.cm_rub($o['total']));
+    else echo $support;
+    echo '</div>';
 }
 function cm_destination(array $o):string {
     $label=cm_delivery_name($o);

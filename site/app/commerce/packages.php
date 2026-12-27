@@ -44,12 +44,19 @@ function cm_package_cart(array $items,array $versions):void {
     }
 }
 // Reject stale marketplace data before creating any local order, even in a larger transaction.
-function cm_package_external(array $lines,int $created,string $remote):void {
+function cm_package_delayed(array $lines,int $created):array {
+    $delayed=[];
     foreach(array_unique(array_column($lines,'product')) as $product){
-        $v=q_one('SELECT v.sku,v.changed FROM cm_package p JOIN cm_package_version v ON v.id=p.version WHERE p.product=?',[$product]);
-        cm_require(!$v||$created>$v['changed'],
-            "Заказ $remote создан до смены состава или одновременно с ней. Сверьте фактический резерв по артикулу ".($v['sku']??'').'.');
+        $v=q_one('SELECT v.* FROM cm_package p JOIN cm_package_version v ON v.id=p.version WHERE p.product=?',[$product]);
+        if($v&&$created<=$v['changed'])$delayed[$product]=$v;
     }
+    return $delayed;
+}
+function cm_package_external(array $lines,string $market,int $shop,array $event,?string $accepted):void {
+    $delayed=cm_package_delayed($lines,(int)$event['created']);
+    if(!$delayed)return;
+    cm_require($accepted!==null&&is_owner()&&hash_equals($accepted,hash('sha256',cm_json([$market,$shop,$event,$delayed]))),
+        'Заказ '.$event['id'].' создан до смены состава или одновременно с ней. Сверьте фактический резерв по артикулам '.implode(', ',array_column($delayed,'sku')).'.');
 }
 // The immutable version is shared across order lines, including split kopeck allocations.
 function cm_package_reserve(int $line,array $row,int $sale,string $actor,bool $external=false):void {
@@ -96,7 +103,7 @@ function cm_package_input(array $v):array {
         cm_require(is_array($rows)&&count($rows)<=20,'Добавьте от 1 до 20 различных деталей.');
         foreach($rows as $r){
             cm_require(is_array($r),'Проверьте строки состава.');
-            $sku=cm_text($r['sku']??'',100,true);
+            $sku=cm_text($r['sku']??'',120,true);
             if($sku===''&&($r['units']??'')==='')continue;
             $component=cm_product($sku);
             cm_require(!isset($items[$component]),'Деталь повторяется. Укажите общее количество одной строкой.');
@@ -158,6 +165,7 @@ function cm_package_plan(array $input):array {
 function cm_package_action(array $v,string $actor):array {
     cm_require(is_owner(),'Настроить складской комплект может только владелец.');
     $task=$v['task']??'';
+    if(in_array($task,['package_late','package_resolve'],true))return cm_package_review($v,$actor);
     $saved=$_SESSION['cm_package']??[];
     unset($_SESSION['cm_package']);
     if($task==='package_preview'){
@@ -182,5 +190,83 @@ function cm_package_action(array $v,string $actor):array {
         $text=$enabled?'Сборка по деталям включена. В продаже '.$plan['available'].' шт.':'Включён отдельный учёт. Готовый остаток равен нулю.';
         cm_log($text,$sku.' · версия №'.$version,$actor);
         return compact('text')+['redirect'=>cm_page('packages').'?sku='.rawurlencode($sku)];
+    });
+}
+
+// Rebuild the entire delayed order under the SQLite write lock. There is no durable
+// bypass in cm_job: a worker can only perform a normal replay.
+function cm_package_delayed_plan(int $id):array {
+    $job=q_one("SELECT * FROM cm_job WHERE id=? AND kind='order' AND state='review'",[$id]);
+    cm_require($job,'Задание изменилось. Вернитесь в очередь.');
+    $data=json_decode($job['payload'],true,40,JSON_THROW_ON_ERROR);
+    $market=cm_text($data['market']??'');$shop=cm_int($data['shop']??'',0,2147483647);
+    $event=$data['event']??[];
+    $remote=cm_text($event['id']??'');
+    $created=cm_int($event['created']??'',1,4102444800);
+    $version=cm_int($event['version']??'',1,4102444800);
+    cm_require($job['uniq']==="order:$market:$shop:$remote"&&isset(CM_STATE[$event['state']??''])&&$event['state']!=='cancelled'&&
+        !q_val('SELECT 1 FROM cm_order WHERE market=? AND shop=? AND remote=?',[$market,$shop,$remote]),
+        'Заказ уже учтён, отменён или не соответствует заданию. Проверьте привязку.');
+    $context=cm_inventory_context("$market.$shop");
+    $cfg=cm_feed($market,$shop);$since=(int)($cfg['since']??0);
+    cm_require(!empty($cfg['order'])&&$since>0&&$since<=time()&&$created>=$since,
+        'Импорт заказов отключён или заказ не входит в период учёта этого магазина.');
+    $lines=cm_external_lines($market,$shop,$event);
+    $delayed=cm_package_delayed($lines,$created);
+    cm_require($delayed,'Для этого заказа нет смены состава. Повторите обычную обработку через очередь.');
+    $items=[];$needed=[];$total=0;
+    foreach($lines as $line){
+        $product=$line['product'];
+        if(!isset($items[$product])){
+            $link=q_one('SELECT * FROM cm_link WHERE product=? AND market=? AND shop=?',[$product,$market,$shop]);
+            cm_require($link&&($market==='avito'||$link['warehouse']===$context['location']),
+                'Проверьте склад или кампанию в привязке товара.');
+            $parts=cm_package_parts($product);
+            $items[$product]=compact('product','link','parts')+['sku'=>$line['sku'],'title'=>$line['title'],'qty'=>0];
+        }
+        $qty=$line['qty'];$items[$product]['qty']+=$qty;
+        $total+=$qty*$line['price'];
+        $parts=$items[$product]['parts']?:[['component'=>$product,'units'=>1]];
+        foreach($parts as $r){
+            $c=$r['component'];$needed[$c]=($needed[$c]??0)+$r['units']*$qty;
+        }
+    }
+    $stock=[];
+    foreach($needed as $c=>$qty){
+        $card=cm_package_card($c);
+        cm_require(!$card['package_version'],'Проверьте складской состав деталей.');
+        $stock[]=$card+['required'=>$qty,'after'=>$card['qty']-$qty];
+    }
+    return compact('job','data','market','shop','remote','created','version','context','since','items','delayed','stock','total');
+}
+function cm_package_review(array $v,string $actor):array {
+    cm_require(is_owner(),'Разобрать заказ может только владелец.');
+    $saved=$_SESSION['cm_package_late']??[];
+    unset($_SESSION['cm_package_late']);
+    if($v['task']==='package_late'){
+        $id=cm_int($v['id']??'',1,2147483647);
+        $late=cm_tx(fn()=>cm_package_delayed_plan($id));
+        $token=cm_id();$digest=hash('sha256',cm_json($late));
+        $_SESSION['cm_package_late']=compact('actor','token','digest','id')+['expires'=>time()+600];
+        return compact('token','late');
+    }
+    cm_require($v['task']==='package_resolve'&&($v['confirm']??'')==='1'&&$saved&&$actor===$saved['actor']&&$saved['expires']>time()&&
+        is_string($v['token']??null)&&hash_equals($saved['token'],$v['token']),'Подтвердите решение после повторной сверки заказа.');
+    $reason=cm_text($v['reason']??'',500);
+    cm_require(mb_strlen($reason)>=8,'Укажите, как вы сверили фактический состав и расход деталей.');
+    return cm_tx(function()use($saved,$actor,$reason){
+        $approval=cm_package_delayed_plan($saved['id']);
+        cm_require(hash_equals($saved['digest'],hash('sha256',cm_json($approval))),
+            'Заказ, остатки, состав, привязка или кабинет изменились. Сверьте заказ заново.');
+        ['market'=>$market,'shop'=>$shop,'remote'=>$remote,'data'=>$data,'delayed'=>$delayed]=$approval;
+        $accepted=hash('sha256',cm_json([$market,$shop,$data['event'],$delayed]));
+        cm_require(cm_replay_order($data,$accepted),'Не удалось повторить импорт. Сверьте настройки магазина.');
+        $sale=q_val('SELECT id FROM cm_order WHERE market=? AND shop=? AND remote=?',[$market,$shop,$remote]);
+        cm_require($sale&&q("UPDATE cm_job SET state='done',updated=?,error='' WHERE id=? AND state='review'",[time(),$saved['id']])->rowCount()===1,
+            'Задание изменилось. Повторите проверку в очереди.');
+        $versions=implode(', ',array_map(fn($r)=>$r['sku'].' №'.$r['id'],$delayed));
+        cm_log('Подтверждён состав отложенного заказа · '.$reason,
+            "Заказ №$sale · $market.$shop · $remote · версия ".$approval['version'].' · задание №'.$saved['id'].' · '.$versions,$actor);
+        return ['text'=>'Заказ принят по проверенному составу. Остатки пересчитаны.','redirect'=>cm_page('orders').'?id='.$sale];
     });
 }

@@ -1,3 +1,4 @@
+import subprocess
 # Executed in a temporary test directory by test-commerce.py --browser only.
 import sqlite3,secrets,json
 from playwright.sync_api import sync_playwright
@@ -29,8 +30,8 @@ with sync_playwright() as pw:
   goto('/account/register')
   shoot('register')
   inp('name','Покупатель');inp('email',email);inp('password',pwd);p.locator('[name=terms]').check(force=True);send('register')
-  payload=json.loads(db.execute("select payload from cm_job where kind='email' order by id desc limit 1").fetchone()[0])
-  goto(payload['url']);inp('password',pwd);send('verify')
+  link=subprocess.check_output(php+[str(project/'tools/test-access-link.php')],cwd=here,text=True)
+  goto(link);inp('password',pwd);send('verify')
   inp('email',email);inp('password',pwd);send('login')
   print('login',p.url,flush=True)
   p.evaluate("localStorage.setItem('avtom-cart',JSON.stringify([{id:2,qty:3}]))")

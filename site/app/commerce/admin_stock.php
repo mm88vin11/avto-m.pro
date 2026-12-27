@@ -50,6 +50,14 @@ if(!$pid):
 <?php if(is_owner()): ?><a href="/admin/commerce/suppliers?sku=<?= rawurlencode($sku) ?>">Предложения поставщиков</a><a href="/admin/commerce/purchase?q=<?= rawurlencode($sku) ?>">Закупки товара</a><?php endif ?></div>
 <?php
 $s=q_one('SELECT * FROM cm_sale_stock WHERE product=?',[$pid]);
+if(is_owner()){
+    $wbPending=setting_global('mp_import_stamp.'.$pid)['wb_sku_pending']??null;
+    if(is_array($wbPending)&&($wbPending[2]??null)===$sku&&($wbOffer=q_val("SELECT offer_code FROM mp_product_ids WHERE market='wb' AND product_id=? AND shop_id=? AND external_id=? AND retired=0",[$pid,$wbPending[0]??-1,$wbPending[1]??'']))&&$wbOffer!==$sku){
+        echo '<p class="cm-notice">У карточки WB №'.h($wbPending[1]).' новый артикул продавца <strong>'.h($wbOffer).'</strong>. ';
+        if(product_package_active($pid))echo 'Для переименования сначала выведите этот товар из активных комплектов. ';
+        echo 'Сверьте номер WB, завершите правки и повторите полный импорт карточек WB.</p>';
+    }
+}
 ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Остаток на складе</h2><strong><?= $s?'Для продажи '.max(0,$s['qty']-$s['buffer']).' шт.':'Учёт не начат' ?></strong></div>

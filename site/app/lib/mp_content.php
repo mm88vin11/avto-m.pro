@@ -487,6 +487,9 @@ function mp_wb_reconcile_sku(array $prior,string $sku,array $card,array &$stamp,
   }
   if (!$complete) throw new DomainException('Неполный ответ WB. Обновление артикула отложено до повторного импорта.');
   $problem=$draft ? 'Есть черновик. Завершите правки и повторите импорт WB.' : mp_wb_sku_problem($sku);
+  // Keep the existing pending nmID and retry this field on the next complete import.
+  if (!$problem && function_exists('product_package_active') && product_package_active($id))
+    $problem='Артикул участвует в складской сборке. Измените состав в «Остатки → Комплекты» и повторите полный импорт WB.';
   if (!$problem && !($guard??new MpImportGuard())->uniqueWbCorrection($id,$sku))
     $problem='Артикул уже встречается в каталоге, другом магазине или файле WB. Проверьте обе карточки.';
   if ($problem) {
@@ -636,6 +639,7 @@ function mp_fill_card(&$id, $sku, $title, $category, $code, $link, $description,
         }
         $brand=mp_card_text($brand);
         if ($brand!=='' && mb_strlen($brand)<=100 && ($slug=slugify($brand))
+            && (!function_exists('product_package_active') || !product_package_active((int)$id))
             && mp_refresh_field($owners,'brand',$code,(string)$current['brand'],$brand)) {
           q('INSERT OR IGNORE INTO brands(slug,name) VALUES (?,?)',[$slug,$brand]);
           q('UPDATE products SET brand_id=(SELECT id FROM brands WHERE slug=?) WHERE id=?',[$slug,$id]);

@@ -1,6 +1,8 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+require_once __DIR__.'/notifications.php';
+
 function cm_session():void {
     cm_require(session_status()===PHP_SESSION_NONE,'Откройте личный кабинет без предпросмотра.');
     $dir=cfg('data_dir').'/customer-sessions';
@@ -19,25 +21,27 @@ function cm_session():void {
     $GLOBALS['avtom_admin_user']=null;
 }
 function cm_email(string $address):string {
-    $email=strtolower(trim($address));
-    cm_require(filter_var($email,FILTER_VALIDATE_EMAIL)&&strlen($email)<=254,'Проверьте адрес почты.');
+    $email=trim($address,' ');
+    cm_require(!preg_match('/[\x00-\x20\x7f,;]/',$email)&&substr_count($email,'@')===1,'Укажите один адрес электронной почты.');
+    [$local,$domain]=explode('@',$email,2);
+    if(preg_match('/[^\x00-\x7f]/',$domain)&&function_exists('idn_to_ascii'))
+        $domain=idn_to_ascii($domain,IDNA_DEFAULT,INTL_IDNA_VARIANT_UTS46)?:'';
+    $email=strtolower($local.'@'.$domain);
+    cm_require(filter_var($email,FILTER_VALIDATE_EMAIL)&&strlen($email)<=254,'Проверьте адрес почты. Для международного домена можно ввести адрес в формате Punycode.');
     return $email;
 }
 function cm_password(string $pass):string {
-    cm_require(mb_strlen($pass)>=10&&strlen($pass)<=72,'Введите пароль от 10 символов до 72 байт.');
+    cm_require(mb_check_encoding($pass,'UTF-8')&&!str_contains($pass,chr(0))&&mb_strlen($pass)>=10&&strlen($pass)<=72,'Введите пароль от 10 символов до 72 байт.');
     return password_hash($pass,PASSWORD_DEFAULT);
 }
 function cm_token(int $customer,string $purpose):string {
+    cm_require(in_array($purpose,['verify','reset'],true),'Проверьте тип ссылки.');
     $v=bin2hex(random_bytes(32));
     q_ins('cm_token',['digest'=>hash('sha256',$v),'customer'=>$customer,'purpose'=>$purpose,'expires'=>time()+($purpose==='reset'?1800:86400)]);
     return $v;
 }
 function cm_mail_token(int $customer,string $purpose):void {
-    $token=cm_token($customer,$purpose);
-    $verify=$purpose==='verify';
-    cm_queue('email',cm_id(),['customer'=>$customer,'subject'=>$verify?'Подтвердите адрес почты':'Смена пароля',
-        'text'=>$verify?'Ссылка действует 24 часа. Если вы не регистрировались, проигнорируйте письмо.':'Ссылка действует 30 минут. Если вы не запрашивали смену пароля, ничего не делайте.',
-        'url'=>'/account/'.$purpose.'?token='.$token]);
+    cm_notice_access($customer,$purpose);
 }
 function cm_register(string $name,string $email,string $pass,bool $consent):int {
     $name=cm_text($name,80);$email=cm_email($email);$password=cm_password($pass);
@@ -52,13 +56,15 @@ function cm_register(string $name,string $email,string $pass,bool $consent):int 
 function cm_auth(string $email,string $pass):array {
     $email=cm_email($email);
     $r=q_one('SELECT * FROM cm_customer WHERE email=?',[$email]);
-    $valid=password_verify($pass,$r['password']??'$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.');
+    $dummy='$2y$'.str_pad((string)PASSWORD_BCRYPT_DEFAULT_COST,2,'0',STR_PAD_LEFT).'$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
+    $valid=strlen($pass)<=72&&!str_contains($pass,chr(0))&&password_verify($pass,$r['password']??$dummy);
     cm_require($valid&&$r,'Почта или пароль не совпадают. Проверьте ввод или восстановите пароль.');
     return $r;
 }
 function cm_confirm(string $token,string $purpose,string $pass=''):void {
     cm_tx(function()use($token,$purpose,$pass){
-        $t=q_one('SELECT * FROM cm_token WHERE digest=? AND purpose=? AND expires>=?',[hash('sha256',$token),$purpose,time()]);
+        cm_require(preg_match('/^[a-f0-9]{64}$/D',$token)&&in_array($purpose,['verify','reset'],true),'Откройте действующую ссылку из письма.');
+        $t=q_one('SELECT * FROM cm_token WHERE digest=? AND purpose=? AND expires>?' ,[hash('sha256',$token),$purpose,time()]);
         cm_require($t,'Срок действия ссылки истёк. Запросите новое письмо.');
         $id=$t['customer'];
         if($purpose==='reset'){
@@ -67,7 +73,7 @@ function cm_confirm(string $token,string $purpose,string $pass=''):void {
         }else{
             cm_require($purpose==='verify','Проверьте ссылку.');
             $owner=q_one('SELECT * FROM cm_customer WHERE id=?',[$id]);
-            cm_require(password_verify($pass,$owner['password']),'Введите пароль, который указали при регистрации.');
+            cm_require(strlen($pass)<=72&&!str_contains($pass,chr(0))&&password_verify($pass,$owner['password']),'Введите пароль, который указали при регистрации.');
             q('UPDATE cm_customer SET verified=1 WHERE id=?',[$id]);
             q("DELETE FROM cm_token WHERE customer=? AND purpose='verify'",[$id]);
         }
@@ -93,31 +99,38 @@ function cm_campaign(string $batch,string $subject,string $body,string $code,int
     });
 }
 function cm_send_email(array $payload):bool {
+    if(isset($payload['notice']))return cm_notice_send(cm_int($payload['notice'],1,2147483647));
     if(isset($payload['campaign_id']))return cm_marketing_send($payload['campaign_id'],$payload['customer']);
+    // Pre-campaign marketing jobs only. Service jobs from old installations are migrated.
+    if(empty($payload['marketing'])||empty($payload['customer']))return false;
     $c=q_one('SELECT * FROM cm_customer WHERE id=?',[$payload['customer']]);
-    if(!$c||(!empty($payload['marketing'])&&(!$c['verified']||!$c['consent'])))return false;
-    if(empty($payload['marketing'])&&str_contains($payload['url'],'?token=')){
-        $token=substr($payload['url'],strpos($payload['url'],'?token=')+7);
-        if(!q_val('SELECT 1 FROM cm_token WHERE digest=? AND customer=? AND expires>=?',[hash('sha256',$token),$c['id'],time()]))return false;
-    }
-    cm_require(CM_CANONICAL||cfg('dev'),'Укажите постоянный HTTPS-адрес сайта.');
-    if(!empty($payload['marketing'])){
-        if($c['consent_version']!==($payload['version']??0))return false;
-        $url=cm_marketing_link($c);
-        if(!$url)return false;
-    }else $url=site_url($payload['url']);
-    cm_deliver_email($c['email'],$payload['subject'],$payload['text'],$url,!empty($payload['marketing']));
+    if(!$c||!$c['verified']||!$c['consent']||$c['consent_version']!==($payload['version']??0))return false;
+    $url=cm_marketing_link($c);
+    if(!$url)return false;
+    cm_deliver_email($c['email'],$payload['subject'],$payload['text'],$url,true);
     return true;
 }
 function cm_deliver_email(string $email,string $subject,string $body,string $url,bool $marketing):void {
+    cm_email($email);
+    cm_notice_address($url);
+    cm_require(mb_check_encoding($subject.$body,'UTF-8')&&!preg_match('/[\x00-\x1f\x7f]/',$subject)
+        &&!str_contains($body,chr(0))&&mb_strlen($subject)<=150,'Проверьте текст уведомления.');
     $link=$marketing?'Отписаться от рассылки':'Открыть на сайте';
     $html='<p>'.nl2br(h($body)).'</p><a href="'.h($url).'">'.$link.'</a>';
     if(cfg('dev')&&cm_cfg('mailer') instanceof Closure){
-        cm_require(cm_cfg('mailer')($email,$subject,$html),'Почта не подтвердила отправку.');
+        try{$ok=cm_cfg('mailer')($email,$subject,$html);}
+        catch(CmNoticeTemporary){throw new CmNoticeTemporary('Нет связи с почтовым сервером.');}
+        catch(Throwable){$ok=false;}
+        cm_require($ok,'Почта не подтвердила отправку.');
         return;
     }
     cm_require(cm_cfg('mail')===true&&cm_cfg('network')===true,'Почта не подключена. Проверьте SMTP и разрешение на отправку.');
-    $error=mail_send($email,$subject,$html,$body."\n\n".$link."\n".$url);
+    $error=mail_send([$email],$subject,$html,$body."\n\n".$link."\n".$url,'','',$submitted);
+    if($error&&!$submitted){
+        if(str_starts_with($error,'Нет соединения')||preg_match('/отказ \(4\d\d\)|неполный ответ|ошибка соединения/u',$error))
+            throw new CmNoticeTemporary('Нет связи с почтовым сервером. Проверьте SMTP.');
+        throw new CmNoticeBlocked('До отправки письма произошла ошибка. Проверьте SMTP.');
+    }
     cm_require(!$error,'Почтовый сервер не подтвердил отправку. Проверьте SMTP.');
 }
 

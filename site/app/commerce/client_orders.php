@@ -1,9 +1,16 @@
 <?php
 if(!defined('AVTOM'))exit;
 
-if($payUrl)echo '<section class="cm-sheet"><h2>Счёт готов</h2><a rel="noopener noreferrer" class="cm-button cm-primary" href="'.h($payUrl).'">Перейти на страницу оплаты</a></section>';
 try{$list=cm_client_list($cid,$_GET);}catch(DomainException $e){
     echo '<p class="cm-warning">'.h($e->getMessage()).'</p><a href="/account/orders">Все заказы</a>';return;
+}
+if($payUrl&&$list['sale']&&$list['orders']){
+    $sale=$list['orders'][0];
+    echo '<section class="cm-sheet"><h2>Заказ №'.$sale['id'].' · '.cm_rub($sale['total']).'</h2>';
+    echo '<p>Проверьте сумму на странице оплаты. Если банк уже списал деньги, вернитесь к заказу и проверьте статус.</p>';
+    echo '<div class="cm-actions"><a rel="noopener noreferrer" class="cm-button cm-primary" href="'.h($payUrl).'">Перейти на страницу оплаты</a>';
+    echo '<a href="/account/orders?id='.$sale['id'].'">Вернуться к заказу</a></div></section>';
+    return;
 }
 $makeLink=fn($page)=>h('/account/orders?'.http_build_query(['state'=>$list['status'],'query'=>$list['needle'],'page'=>$page]));
 if(!$list['sale']): ?>

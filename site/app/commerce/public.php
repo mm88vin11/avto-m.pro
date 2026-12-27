@@ -60,8 +60,10 @@ function cm_back(string $path,string $note=''):never {$_SESSION['cm_note']=$note
 if(!$client&&!in_array($section,['register','login','forgot','verify','reset'],true)){
     $_SESSION['destination']=match($section){
         'checkout'=>$checkoutPath,
+        'orders'=>'/account/orders'.(is_string($_GET['check']??null)&&preg_match('/^[1-9]\d{0,9}$/D',$_GET['check'])?'?check='.$_GET['check']:''),
         'garage'=>'/account/garage'.(($ref=cm_garage_reference($_GET))?'?'.http_build_query($ref).'#edit-car':''),
         'request'=>'/account/request?offer='.(int)($_GET['offer']??0),
+        'orders'=>'/account/orders'.(isset($_GET['id'])?'?id='.(int)$_GET['id']:''),
         'requests'=>'/account/requests'.(isset($_GET['id'])?'?id='.(int)$_GET['id']:''),
         default=>'/account/'.$section
     };
@@ -142,7 +144,7 @@ try{
         }
         cm_require($client,'Войдите в кабинет.');
         if($task==='resend'&&!$client['verified']){
-            cm_mail_token($cid,'verify');cm_back('/account/profile','Письмо поставлено в очередь.');
+            cm_mail_token($cid,'verify');cm_back('/account/profile','Проверьте почту и папку «Спам». Новое письмо можно запросить через минуту.');
         }
         if($task==='consent'){
             cm_marketing_consent($cid,($in['consent']??null)==='1');
@@ -177,12 +179,14 @@ try{
             case 'supply_refresh':
                 cm_back('/account/requests?id='.$id,cm_supply_customer($cid,$in));
             case 'pay':
-                cm_require(rate_hit('cm-payment:'.$cid,12,60),'Слишком много обращений к платёжному сервису. Повторите через минуту.');
-                $payUrl=cm_pay_open($id,$cid);$section='orders';break;
+                $sale=cm_int($in['id']??0,1,2147483647);
+                cm_order($sale,$cid);
+                if(!rate_hit('cm-payment:'.$cid,12,60))cm_back('/account/orders?id='.$sale,'Много обращений к банку. Повторите через минуту.');
+                try{$payUrl=cm_pay_open($sale,$cid);}
+                catch(Throwable $e){cm_back('/account/orders?id='.$sale,cm_buyer_payment_problem($sale,$cid,$e));}
+                $_GET=['id'=>$sale];$section='orders';break;
             case 'check':
-                cm_require(rate_hit('cm-payment:'.$cid,12,60),'Слишком много обращений к платёжному сервису. Повторите через минуту.');
-                $status=cm_verify_payment($id,$cid);
-                cm_back('/account/orders',match($status){'paid'=>'Платёж подтверждён.','cancelled'=>'Платёж отменён.',default=>'Банк ещё обрабатывает платёж.'});
+                cm_back(...cm_buyer_payment_check($cid,$in['id']??null));
             case 'quote':
                 $section='checkout';
                 if(isset($in['find_points'])){
@@ -222,9 +226,7 @@ try{
             default:throw new DomainException('Проверьте действие.');
         }
     }
-    if($section==='orders'&&isset($_GET['check'])&&$client&&rate_hit('cm-payment:'.$cid,12,60)){
-        $status=cm_verify_payment((int)$_GET['check'],$cid);
-        cm_back('/account/orders',$status==='paid'?'Платёж подтверждён.':'Проверьте статус оплаты заказа.');
-    }
+    if($method==='GET'&&$section==='orders'&&array_key_exists('check',$_GET)&&$client)
+        cm_back(...cm_buyer_payment_check($cid,$_GET['check']));
 }catch(Throwable $e){$quote=null;$error=cm_safe($e);}
 page('account',compact('section','repeat','checkoutPath','supply','values','buy','selection','client','cid','tabs','note','error','clear','quote','payUrl'));

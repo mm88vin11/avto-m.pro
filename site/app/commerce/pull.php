@@ -2,13 +2,13 @@
 if (!defined('AVTOM')) exit;
 
 /** Each order reserves once. Terminal events never reopen a sale. Source timestamps are seconds. */
-function cm_external_order(string $m,int $s,array $event):int {
+function cm_external_order(string $m,int $s,array $event,?string $accepted=null):int {
     cm_scope($m,$s);
     $remote=cm_text($event['id']??'');
     $state=$event['state']??'';
     $version=cm_int($event['version']??0,1,4102444800);
     cm_require(isset(CM_STATE[$state]),'Проверьте статус заказа площадки.');
-    return cm_tx(function()use($event,$m,$s,$state,$version,$remote){
+    return cm_tx(function()use($event,$m,$s,$state,$version,$remote,$accepted){
         $old=q_one('SELECT * FROM cm_order WHERE market=? AND shop=? AND remote=?',[$m,$s,$remote]);
         if($old){
             $id=$old['id'];
@@ -30,7 +30,7 @@ function cm_external_order(string $m,int $s,array $event):int {
             return $id;
         }
         $lines=cm_external_lines($m,$s,$event);
-        if($state!=='cancelled')cm_package_external($lines,(int)$event['created'],$remote);
+        if($state!=='cancelled')cm_package_external($lines,$m,$s,$event,$accepted);
         $total=0;foreach($lines as $l)$total+=$l['qty']*$l['price'];
         $id=q_ins('cm_order',compact('remote','state','version','total')+['market'=>$m,'shop'=>$s,'payment'=>'external','method'=>'market',
             'delivery'=>'market','address'=>'','subtotal'=>$total,'created'=>$event['created'],'updated'=>time()]);
@@ -60,9 +60,9 @@ function cm_market_amount(string $remote,int $warehouse,int $count,int $sum):arr
     if($remainder)$rows[]=compact('remote','warehouse')+['qty'=>$remainder,'price'=>$base+1];
     return $rows;
 }
-function cm_replay_order(array $data):bool {
+function cm_replay_order(array $data,?string $accepted=null):bool {
     $market=$data['market'];$shop=$data['shop'];$event=$data['event'];
-    return cm_tx(function()use($market,$shop,$event){
+    return cm_tx(function()use($market,$shop,$event,$accepted){
         $cfg=cm_cfg('channels',[])["$market.$shop"]??[];
         $since=(int)($cfg['since']??0);
         $match=$market==='ym'?($cfg['campaign']??null):($cfg['warehouse']??null);
@@ -78,7 +78,7 @@ function cm_replay_order(array $data):bool {
             cm_log('Пропущен повтор заказа',"$market · $shop · ".$event['id'].' · '.$reason);
             return false;
         }
-        cm_external_order($market,$shop,$event);
+        cm_external_order($market,$shop,$event,$accepted);
         return true;
     });
 }

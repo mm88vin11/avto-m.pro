@@ -18,6 +18,7 @@ function list_edit_product($id,$sku,$price) {
   $row=q_one('SELECT sku,price_from FROM products WHERE id=?',[$id]);
   if (!$row || $sku==='' || mb_strlen($sku)>120) throw new DomainException('Проверьте товар и артикул.');
   if (q_val('SELECT id FROM products WHERE sku=? AND id!=?',[$sku,$id])) throw new DomainException('Такой артикул уже занят.');
+  if ($row['sku']!==$sku && function_exists('product_package_change') && ($issue=product_package_change((int)$id,['sku'=>$sku]))) throw new DomainException($issue);
   if ($row['sku']!==$sku) list_block_sku($row['sku']);
   q('UPDATE products SET sku=?,sku_norm=?,price_from=?,updated_at=? WHERE id=?',[$sku,norm_code($sku),$price,now(),$id]);
   $rule = setting_raw('mp_discount.'.$id) ?: mp_discount_default();
@@ -28,6 +29,8 @@ function list_edit_product($id,$sku,$price) {
 }
 
 function list_delete_product($id) {
+  if (function_exists('product_package_active') && product_package_active((int)$id,true))
+    throw new DomainException('Товар входит в историю складских комплектов. Снимите его с публикации для архивации.');
   if (q_val('SELECT 1 FROM cm_line WHERE product=? LIMIT 1',[$id]) ||
       q_val('SELECT 1 FROM cm_purchase_line WHERE product=? LIMIT 1',[$id])) {
     throw new DomainException('Товар №'.(int)$id.' используется в продаже или закупке. Для архивации снимите «Показывать на сайте» и опубликуйте изменения. История и остатки сохранятся.');

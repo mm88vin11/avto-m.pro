@@ -182,3 +182,28 @@
     form.addEventListener('change',event=>{if(!event.target.closest('.cm-param-filter'))stale();});
   }
 })();
+
+(() => {
+  const group = document.querySelector('#cm-poll-jobs');
+  if (!group) return;
+  const all = group.querySelector('#cm-poll-all');
+  const list = Array.from(document.querySelectorAll('input[type="checkbox"][form="cm-poll-jobs"]'));
+  if (!all || !list.length) return;
+  const button = group.querySelector('button[type=submit]');
+  const caption = button.textContent;
+  const update = () => {
+    const count = list.filter(c => c.checked).length;
+    all.checked = count === list.length;
+    all.indeterminate = count > 0 && !all.checked;
+    button.disabled = !count;
+    button.textContent = count ? caption + ' · ' + count : caption;
+  };
+  group.querySelector('[data-job-master]').hidden = false;
+  all.addEventListener('change', () => {
+    list.forEach(item => { item.checked = all.checked; });
+    update();
+  });
+  list.forEach(item => item.addEventListener('change', update));
+  window.addEventListener('pageshow', update);
+  update();
+})();

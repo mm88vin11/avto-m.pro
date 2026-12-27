@@ -1,6 +1,35 @@
 <?php
 if(!defined('AVTOM'))exit;
 cm_require(is_owner(),'Настройка комплектов доступна владельцу.');
+if(isset($result['late'])):
+$late=$result['late'];$market=$late['market'];$event=$late['data']['event'];
+?>
+<div class="cm-actions"><a href="/admin/commerce/jobs?state=review">Вернуться в очередь</a></div>
+<section class="cm-sheet">
+<div class="cm-row"><h2>Заказ <?= h($late['remote']) ?></h2><strong><?= h(cm_wh_channels()[$market.'.'.$late['shop']]) ?></strong></div>
+<div class="cm-row"><span><?= cm_time($late['created']) ?> · <?= CM_STATE[$event['state']] ?></span><span>Версия <?= $late['version'] ?> · задание №<?= $late['job']['id'] ?></span>
+<b><?= cm_rub($late['total']) ?></b></div>
+<p class="cm-warning">Заказ поступил после смены состава. Сверьте фактическую комплектацию и состояние заказа в кабинете. Подтверждение спишет весь заказ по текущим настройкам склада. Если детали уже учтены или состав отличается, оставьте задание на проверке.</p>
+<?php foreach($late['items'] as $item):
+$link=$item['link'];$v=$late['delayed'][$item['product']]??null; ?>
+<div class="cm-row"><div><b><?= h($item['sku']) ?> × <?= $item['qty'] ?></b><small><?= h($item['title']) ?></small>
+<small>ID <?= h($link['remote']) ?><?= $link['warehouse']!==''?' · склад или кампания '.h($link['warehouse']):'' ?></small>
+<?php if($v): ?><small>Режим изменён <?= cm_time($v['changed']) ?> · версия №<?= $v['id'] ?></small><?php endif ?></div>
+<span><?= $item['parts']?'На комплект '.h(implode(', ',array_map(fn($r)=>$r['sku'].' × '.$r['units'],$item['parts']))):'Готовый товар' ?></span></div>
+<?php endforeach ?>
+<h3>Списание со склада</h3>
+<?php foreach($late['stock'] as $row): ?>
+<div class="cm-row"><div><strong><?= h($row['sku']) ?> · списать <?= $row['required'] ?> шт.</strong><small><?= h($row['name']) ?></small></div>
+<span>Было <?= $row['qty'] ?> · запас <?= $row['buffer'] ?></span>
+<strong>Будет <?= $row['after'] ?> шт.<?= $row['after']<0?' · дефицит':($row['after']<$row['buffer']?' · ниже запаса':'') ?></strong></div>
+<?php endforeach ?>
+<?= cm_form('package_resolve',['token'=>$result['token']],'cm-stack')
+    .cm_field('reason','Результат сверки и причина решения','','textarea',true,'minlength="8" maxlength="500"')
+    .cm_check('confirm','Проверил кабинет, заказ и склад. Подтверждаю списание всех позиций по указанному составу.',false,true)
+    .cm_end('Принять заказ и списать со склада') ?>
+<small>Сверка действует 10 минут. Решение останется в журнале. Статус заказа на площадке не изменится.</small>
+</section>
+<?php return;endif;
 $preview=$result['plan']??null;
 if($preview)$sku=$preview['parent']['sku'];
 ?>
@@ -87,7 +116,7 @@ $expanded=$posted&&count(array_filter(array_slice($rows,$visible),fn($v)=>!empty
 $r=$rows[$j]??[];
 if($j===$visible): ?><details <?= $expanded?'open':'' ?>><summary>Добавить ещё детали · до 20</summary><div class="cm-stack"><?php endif ?>
 <div class="cm-grid">
-<?= cm_field('parts['.$j.'][sku]','Артикул детали '.($j+1),is_string($r['sku']??null)?$r['sku']:'','text',false,'maxlength="100"')
+<?= cm_field('parts['.$j.'][sku]','Артикул детали '.($j+1),is_string($r['sku']??null)?$r['sku']:'','text',false,'maxlength="120"')
     .cm_field('parts['.$j.'][units]','На комплект, шт.',is_scalar($r['units']??null)?$r['units']:'','number',false,'min="1" max="1000" inputmode="numeric"') ?>
 </div>
 <?php endfor;if($visible<20): ?></div></details><?php endif ?>

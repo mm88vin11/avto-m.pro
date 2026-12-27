@@ -48,7 +48,7 @@ if($section==='login'){
 echo cm_form($section,[],'cm-stack');
 if($section==='register')echo cm_field('name','Ваше имя','','text',true,'autocomplete="given-name"');
 if(in_array($section,['login','register','forgot']))echo cm_field('email','Электронная почта','','email',true,'autocomplete="email"');
-else echo cm_hidden('token',$_GET['token']??'');
+else echo cm_access_field($section);
 if($section!=='forgot')echo cm_field('password',in_array($section,['register','reset'])?'Пароль от 10 символов':'Пароль','','password',true,in_array($section,['register','reset'])?'minlength="10" autocomplete="new-password"':'autocomplete="current-password"');
 if($section==='register'){
     echo '<a href="/legal/consent" target="_blank">Условия обработки персональных данных</a>'.

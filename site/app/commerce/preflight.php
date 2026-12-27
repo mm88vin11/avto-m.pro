@@ -102,7 +102,9 @@ function cm_preflight():array {
     $ai=cm_cfg('ai',[]);
     if($ai&&(!cm_conn_adapter($ai)||empty($ai['model'])||empty($ai['key'])))$warn[]='Проверьте адрес, модель и ключ ИИ';
     if(cm_cfg('offer_ttl',86400)<=cm_cfg('supplier_interval',3600))$warn[]='Увеличьте срок действия цены. Поставщик может не успеть обновить предложение';
-    return ['version'=>APP_VERSION,'schema'=>q_val('PRAGMA user_version'),'configured_channels'=>$channels,
+    $worker=cm_worker_health();
+    if(in_array($worker['health'],['late','failed','stuck','backlog'],true))$warn[]=$worker['title'];
+    return ['worker'=>$worker['health'],'last_cycle'=>$worker['done']['finished']??null,'ready_now'=>$worker['stats']['n'],'version'=>APP_VERSION,'schema'=>q_val('PRAGMA user_version'),'configured_channels'=>$channels,
         'stock_rows'=>(int)q_val('SELECT count(*) FROM cm_stock'),'jobs_review'=>(int)q_val("SELECT count(*) FROM cm_job WHERE state='review'"),
         'jobs_waiting'=>(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retry')"),
         'payment_options'=>array_values(cm_methods()),'delivery_options'=>$delivery,'notes'=>array_values(array_unique($warn))];

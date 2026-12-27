@@ -229,8 +229,7 @@ function cm_supply_action(array $in,string $actor):array {
         cm_supply_change($r,$patch,$actor,$message);
         if(q_val('SELECT verified FROM cm_customer WHERE id=?',[$r['customer']])){
             // The queue may be delayed. Keep all terms and deadlines on the current authenticated page.
-            cm_queue('email','supply:'.$id.':'.($r['revision']+1),['customer'=>$r['customer'],'subject'=>'Запрос поставки №'.$id,
-                'text'=>'Магазин обновил ответ. Посмотрите текущие условия в личном кабинете.','url'=>'/account/requests?id='.$id]);
+            cm_notice_supply($r['customer'],$id,$r['revision']+1);
         }
         return compact('redirect')+['text'=>'Ответ сохранён в кабинете покупателя.'];
     });

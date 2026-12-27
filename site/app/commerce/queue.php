@@ -140,7 +140,7 @@ function cm_queue_context(array $job):array {
     if($chapter==='accruals'&&$id)return ['Сверить отчёт',cm_page('finance').'?report='.$id];
     if($chapter==='stock'&&is_int($p['link']??null)){
         $r=q_one('SELECT p.sku,l.market,l.shop FROM cm_link l JOIN products p ON p.id=l.product WHERE l.id=?',[$p['link']]);
-        if($r)return [(CM_MARKETS[$r['market']]??'Магазин').' · №'.$r['shop'].' · '.$r['sku'],cm_page('stock').'?sku='.rawurlencode($r['sku'])];
+        if($r)return [(cm_wh_channels()[$r['market'].'.'.$r['shop']]??'Магазин').' · '.$r['sku'],cm_page('stock').'?sku='.rawurlencode($r['sku'])];
     }
     if(in_array($chapter,['wb_media','ozon_import','publish'],true)&&is_int($p['product']??null)){
         $sku=q_val('SELECT sku FROM products WHERE id=?',[$p['product']]);

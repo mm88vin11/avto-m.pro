@@ -215,6 +215,44 @@ catch(DomainException $e){echo 0;}'''
                 if p.poll() is None:
                     p.kill()
                     p.wait()
+        # A stale marketplace event cannot use a newer recipe without a reviewed decision.
+        previous=db.execute("SELECT value FROM settings WHERE key='commerce.connections.v1'").fetchone()
+        init=contender.split('$customer=')[0]
+        late=init+'''
+$patch=cm_conn_read()['patch'];
+$patch['general']['network']=false;
+$patch['channels']['wb.0']=['order'=>true,'stock'=>false,'warehouse'=>100,'since'=>time()-300];
+cm_conn_write($patch);
+cm_link(cm_product('PACK-SET1'),'wb',0,'9634857','100',true);
+$event=['id'=>'late-97423','state'=>'new','created'=>time()-120,'version'=>time(),'items'=>[['remote'=>'9634857','qty'=>1,'price'=>20770,'warehouse'=>100]]];
+try{cm_external_order('wb',0,$event);exit(3);}
+catch(DomainException $e){
+    cm_queue('order','order:wb:0:late-97423',['market'=>'wb','shop'=>0,'event'=>$event]);
+    q("UPDATE cm_job SET state='review',error=? WHERE uniq='order:wb:0:late-97423'",[$e->getMessage()]);
+}'''
+        try:
+            subprocess.run(php+['-r',late],cwd=here,check=True)
+            go('/admin/commerce/jobs?state=review')
+            follow(page.get_by_text('Сверить состав заказа',exact=True))
+            verify('package-review')
+            assert available()==4 and 'late-97423' in page.locator('.cm').inner_text()
+            page.locator('.cm [name=reason]').fill('Сверен точный состав по накладной склада')
+            control(page.locator('.cm [name=confirm]')).check()
+            follow(page.get_by_text('Принять заказ и списать со склада',exact=True))
+            assert available()==3
+            assert '00-PICK/78 × 2' in page.locator('.cm').inner_text()
+            cancel=init+'''
+$event=json_decode(q_val("SELECT payload FROM cm_job WHERE uniq='order:wb:0:late-97423'"),true)['event'];
+$event['state']='cancelled';$event['version']++;
+cm_external_order('wb',0,$event);'''
+            subprocess.run(php+['-r',cancel],cwd=here,check=True)
+            assert available()==4
+        finally:
+            if previous:
+                db.execute("UPDATE settings SET value=? WHERE key='commerce.connections.v1'",previous)
+            else:
+                db.execute("DELETE FROM settings WHERE key='commerce.connections.v1'")
+            db.commit()
         go('/admin/commerce/packages?sku=PACK-SET1')
         control(page.get_by_text('Вернуть отдельный учёт',exact=True)).click()
         follow(page.get_by_text('Проверить отключение',exact=True))
@@ -222,7 +260,7 @@ catch(DomainException $e){echo 0;}'''
         follow(page.get_by_text('Перейти на отдельный учёт',exact=True))
         assert available()==0
         assert not errors,errors
-        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, permissions and {layouts} layout checks')
+        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, late order review, permissions and {layouts} layout checks')
     finally:
         browser.close()
         db.close()

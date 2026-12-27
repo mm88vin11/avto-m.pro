@@ -890,6 +890,28 @@ function attr_value($a, $v) {
 /** Название характеристики без двоеточия на конце («Вес:» → «Вес») */
 function attr_name($a) { return preg_replace('~[\s:：]+$~u', '', trim((string)$a['name'])); }
 
+// Older standalone catalog parsers may run without the commerce schema.
+function product_package_installed():bool {
+    if(!defined('DB_SCHEMA_VERSION')||DB_SCHEMA_VERSION<40)return false;
+    static $installed;
+    return $installed??=(bool)q_val("SELECT 1 FROM sqlite_master WHERE type='view' AND name='cm_package_parts'");
+}
+function product_package_active(int $id,bool $history=false):bool {
+    if($id<=0||!product_package_installed())return false;
+    return (bool)q_val($history
+        ? 'SELECT 1 FROM cm_package WHERE product=? UNION ALL SELECT 1 FROM cm_package_item WHERE component=? LIMIT 1'
+        : 'SELECT 1 FROM cm_package_parts WHERE product=? UNION ALL SELECT 1 FROM cm_package_parts WHERE component=? LIMIT 1',[$id,$id]);
+}
+function product_package_change(int $id,array $next):string {
+    if(!product_package_active($id))return '';
+    $old=q_one('SELECT sku,brand_id FROM products WHERE id=?',[$id]);
+    foreach(['sku','brand_id'] as $field){
+        if(array_key_exists($field,$next)&&(string)$old[$field]!==(string)$next[$field])
+            return 'Товар участвует в складской сборке. Сначала измените состав в «Остатки → Комплекты», затем повторите смену артикула или бренда.';
+    }
+    return '';
+}
+
 /** Overlay the local sales offer after reading the catalog cache. Never change seller data. */
 // The public checkout needs working email verification and an explicit canonical URL.
 function shop_checkout_open():bool {
@@ -908,7 +930,8 @@ function shop_sale_view(array $p):array {
     static $items,$loaded;
     if(!isset($items)||$loaded!==($GLOBALS['shop_stock_revision']??0)){
         $loaded=$GLOBALS['shop_stock_revision']??0;
-        $items=array_column(q_all('SELECT product,qty,buffer,price FROM cm_sale_stock'),null,'product');
+        $source=product_package_installed()?'cm_sale_stock':'cm_stock';
+        $items=array_column(q_all('SELECT product,qty,buffer,price FROM '.$source),null,'product');
     }
     $s=$items[$p['id']]??null;
     if(!$s)return $p;

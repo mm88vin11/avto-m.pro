@@ -229,6 +229,31 @@ try{
     }
     $result='pending';check(cm_verify_payment($p['id'])==='pending');
     $result='cancelled';check(cm_verify_payment($p['id'])==='cancelled'&&cm_order($id)['payment']==='pending');
+    $waive=0;
+    $cfg['http']=static function()use(&$waive){$waive++;throw new CmServiceWait(300,429);};
+    reject(fn()=>cm_pay_open($id,$buyer));
+    $p=$invoice($id);$deadline=cm_billing_retry_at($p['id']);
+    check($p['state']==='opening'&&$deadline>=time()+295);
+    reject(fn()=>cm_pay_open($id,$buyer));reject(fn()=>cm_verify_payment($p['id']));
+    foreach([null,0,'',[],['fake'],(string)$p['id'].'x'] as $bad)check(cm_buyer_payment_check($buyer,$bad)[0]==='/account/orders');
+    check(cm_buyer_payment_check($buyer+1,$p['id'])[0]==='/account/orders');
+    [$path,$message]=cm_buyer_payment_check($buyer,$p['id']);
+    check($path==='/account/orders?id='.$id&&str_contains($message,'Не платите повторно')&&!str_contains($message,'429'));
+    check($waive===1&&cm_billing_retry_at($p['id'])===$deadline);
+    $id=$sale('yoo');reject(fn()=>cm_pay_open($id,$buyer));
+    $p=$invoice($id);$deadline=cm_billing_retry_at($p['id']);
+    $hint=['event'=>'payment.succeeded','object'=>['id'=>'candidate-after-limit','metadata'=>['nonce'=>$p['nonce'],'sale'=>(string)$id]]];
+    cm_payment_hint($hint);
+    $queued=$job($p['id']);
+    check($queued['state']==='retry'&&$queued['next']===$deadline&&json_decode($queued['payload'],true)['candidate']==='candidate-after-limit');
+    check($invoice($id)['external']===null&&cm_order($id)['payment']==='pending'&&$waive===2);
+    q("UPDATE cm_job SET next=? WHERE uniq=?",[time()-1,'payment:'.$p['id']]);
+    $cfg['http']=static function($method,$url){
+        check($method==='GET'&&$url==='https://api.yookassa.ru/v3/payments/candidate-after-limit');
+        throw new CmServiceWait(360,503);
+    };
+    reject(fn()=>cm_verify_payment($p['id'],null,'candidate-after-limit'));
+    check(cm_billing_retry_at($p['id'])>=time()+355&&cm_order($id)['payment']==='pending');
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$saved;$GLOBALS['CFG']['dev']=$dev;$GLOBALS['avtom_admin_user']=$staff;unset($GLOBALS['cm_conn_cache']);

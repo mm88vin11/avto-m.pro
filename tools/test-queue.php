@@ -61,6 +61,34 @@ try{
     check(cm_worker_health()['health']==='backlog');
     q("UPDATE cm_job SET state='running',updated=? WHERE uniq='payment:qa:1'",[$now-940]);
     check(cm_worker_health()['health']==='stuck');
+    reject(fn()=>cm_queue_query(['kind'=>['stock']]));
+    reject(fn()=>cm_queue_query(['state'=>'review ORDER BY id']));
+    reject(fn()=>cm_queue_query(['job'=>'1e9']));
+    $ids=[];
+    foreach(['payment','shipping_status','ozon_import','refund_status','publish','stock','email'] as $kind){
+        $nonce='cm:batch-poll:'.$kind;
+        cm_queue($kind,$nonce,['id'=>1,'private'=>'sample-customer-payload']);
+        q("UPDATE cm_job SET state='review',updated=?,next=? WHERE uniq=?",[$now,$now+720,$nonce]);
+        $ids[$kind]=(int)q_val('SELECT id FROM cm_job WHERE uniq=?',[$nonce]);
+        $view=cm_queue_query(['job'=>$ids[$kind],'page'=>100]);
+        check($view['total']===1&&$view['page']===1&&!str_contains(cm_json($view),'sample-customer-payload'));
+    }
+    $GLOBALS['avtom_admin_user']=['role'=>'manager'];
+    reject(fn()=>cm_queue_poll(['checks'=>[$ids['payment']=>$now]],'QA'));
+    $GLOBALS['avtom_admin_user']=['role'=>'owner'];
+    foreach(['stock','publish','email'] as $kind)reject(fn()=>cm_queue_poll(['checks'=>[$ids[$kind]=>$now]],'QA'));
+    reject(fn()=>cm_queue_poll(['checks'=>array_fill(1,31,0)],'QA'));
+    $poll=array_fill_keys(array_values(array_intersect_key($ids,array_flip(CM_JOB_POLL))),$now);
+    $poll[$ids['refund_status']]--;
+    $result=cm_queue_poll(['checks'=>$poll],'QA');
+    check(str_contains($result['text'],'· 3.')&&str_contains($result['text'],'· 1.'));
+    foreach($ids as $kind=>$id){
+        $r=q_one('SELECT * FROM cm_job WHERE id=?',[$id]);
+        $pending=isset($poll[$id])&&$poll[$id]===$now;
+        check($r['state']===($pending?'pending':'review')&&$r['next']===$now+720);
+    }
+    $retry=cm_queue_poll(['checks'=>$poll],'QA');
+    check(str_contains($retry['text'],'Нет новых проверок'));
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$before;

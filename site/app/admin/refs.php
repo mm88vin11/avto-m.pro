@@ -298,7 +298,13 @@ if ($kind === 'brands') {
     if (!$b) redirect('/admin/brands');
     $err = [];
     if (a_require_post()) {
-      if (($_POST['action'] ?? '') === 'delete' && $id) { q('UPDATE products SET brand_id = NULL WHERE brand_id = ?', [$id]); version_add('brand', $id, $b, 'delete', 'Удалена'); q('DELETE FROM brands WHERE id = ?', [$id]); flash('Бренд удалён.'); redirect('/admin/brands'); }
+      if (($_POST['action'] ?? '') === 'delete' && $id) {
+        if(product_package_installed()&&q_val('SELECT 1 FROM products WHERE brand_id=? AND id IN (
+              SELECT product FROM cm_package_parts UNION SELECT component FROM cm_package_parts) LIMIT 1',[$id])){
+          flash('Бренд участвует в складской сборке. Сначала измените состав в «Остатки → Комплекты».');
+          redirect('/admin/brands/'.$id);
+        }
+        q('UPDATE products SET brand_id = NULL WHERE brand_id = ?', [$id]); version_add('brand', $id, $b, 'delete', 'Удалена'); q('DELETE FROM brands WHERE id = ?', [$id]); flash('Бренд удалён.'); redirect('/admin/brands'); }
       $facts = [];
       foreach ((array)($_POST['facts'] ?? []) as $f) if (trim($f['k'] ?? '') !== '' && trim($f['v'] ?? '') !== '') $facts[] = [trim($f['k']), trim($f['v'])];
       $d = ['name' => trim($_POST['name'] ?? ''), 'slug' => trim($_POST['slug'] ?? '') ?: slugify($_POST['name'] ?? ''), 'tagline' => trim($_POST['tagline'] ?? ''), 'description' => trim($_POST['description'] ?? ''),

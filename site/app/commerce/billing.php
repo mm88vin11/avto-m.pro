@@ -224,8 +224,60 @@ function cm_billing_hint_job(int $id,?string $candidate=null):void {
         }
         $key="payment:$id";$now=time();
         cm_queue('payment',$key,$payload);
+        if(cm_billing_retry_at($id)){
+            // Preserve a missing YooKassa reference without shortening Retry-After.
+            if(isset($payload['candidate'])){
+                $old=json_decode(q_val('SELECT payload FROM cm_job WHERE uniq=?',[$key]),true);
+                if(!isset($old['candidate']))q("UPDATE cm_job SET payload=? WHERE uniq=? AND state IN ('retry','review')",
+                    [cm_json($payload),$key]);
+            }
+            q('UPDATE cm_payment SET hint_received=? WHERE id=?',[$now,$id]);
+            return;
+        }
         if(q("UPDATE cm_job SET state='pending',next=?,updated=?,payload=? WHERE uniq=? AND state IN ('pending','retry','review')",
             [$now,$now,cm_json($payload),$key])->rowCount())
             q("UPDATE cm_payment SET hint_received=? WHERE id=?",[$now,$id]);
     });
+}
+
+function cm_billing_retry_at(int $id):int {
+    // Regular pending-payment retries can be accelerated by a notification.
+    // The worker records service backoff separately from that normal delay.
+    return (int)q_val("SELECT next FROM cm_job WHERE uniq=? AND state IN ('retry','review') AND next>? AND error IN (?,?)",
+        ["payment:$id",time(),(new CmServiceWait(60,429))->getMessage(),(new CmServiceWait(60,503))->getMessage()]);
+}
+function cm_billing_defer(int $id,CmServiceWait $e):void {
+    $now=time();$key="payment:$id";
+    cm_queue('payment',$key,compact('id'),$e->delay);
+    // Running checks are rescheduled by the worker itself.
+    q("UPDATE cm_job SET state='retry',next=MAX(next,?),updated=?,error=? WHERE uniq=? AND state IN ('pending','retry','review')",
+        [$now+$e->delay,$now,$e->getMessage(),$key]);
+}
+function cm_buyer_payment_problem(int $sale,int $customer,Throwable $error):string {
+    if(!$error instanceof DomainException)cm_safe($error);
+    $order=cm_order($sale,$customer);
+    if($order['payment']==='paid')return "Заказ №$sale уже оплачен.";
+    if($order['state']==='cancelled')return "Заказ №$sale отменён. Если деньги списаны, свяжитесь с магазином.";
+    $invoice=q_one("SELECT id FROM cm_payment WHERE sale=? AND state IN ('pending','opening')",[$sale]);
+    if(!$invoice)return "Счёт для заказа №$sale открыть не удалось. Попробуйте позже или свяжитесь с магазином.";
+    if(cm_billing_retry_at($invoice['id']))return "Проверка оплаты заказа №$sale отложена по запросу банка. Не платите повторно.";
+    return "Оплата заказа №$sale пока не подтверждена. Если деньги списаны, не платите повторно. Проверьте статус позже.";
+}
+function cm_buyer_payment_check(int $customer,$reference):array {
+    $id=is_scalar($reference)&&preg_match('/^[1-9]\d{0,9}$/D',(string)$reference)?(int)$reference:0;
+    $sale=q_val("SELECT o.id FROM cm_payment p JOIN cm_order o ON o.id=p.sale
+        WHERE p.id=? AND o.customer=? AND o.market='site'",[$id,$customer]);
+    if(!$sale)return ['/account/orders','Счёт не найден. Найдите заказ по номеру или артикулу в этом аккаунте.'];
+    $path='/account/orders?id='.$sale;
+    if(!rate_hit('cm-payment:'.$customer,12,60))return [$path,'Много проверок оплаты. Повторите через минуту.'];
+    try{$state=cm_verify_payment($id,$customer);}
+    catch(Throwable $e){return [$path,cm_buyer_payment_problem($sale,$customer,$e)];}
+    $o=cm_order($sale,$customer);
+    $text=match($o['payment']){
+        'refund_due'=>'Платёж поступил после отмены заказа. Магазину нужно вернуть деньги.',
+        'refunded'=>'Возврат зарегистрирован. Срок зачисления уточните в банке.',
+        'paid'=>'Платёж подтверждён.',
+        default=>$state==='cancelled'?'Банк отменил этот счёт.':'Банк обрабатывает платёж. Дождитесь подтверждения.'
+    };
+    return [$path,"Заказ №$sale. ".$text];
 }

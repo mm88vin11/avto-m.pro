@@ -80,6 +80,7 @@ function cm_pay_open(int $sale,int $customer):string {
         $p=q_one("SELECT * FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$sale]);
         if($p){
             $g=cm_billing_config($p);
+            cm_require(!cm_billing_retry_at($p['id']),'Платёжный сервис попросил отложить проверку. Дождитесь сверки.');
             cm_require($p['state']==='pending'&&cm_invoice_url($p['gateway'],$g,$p['url']),'Магазин проверяет создание счёта. Дождитесь сверки перед повторной оплатой.');
             return $p;
         }
@@ -94,6 +95,9 @@ function cm_pay_open(int $sale,int $customer):string {
     if($p['url'])return $p['url'];
     try{
         [$external,$url]=cm_create_invoice($p);
+    }catch(CmServiceWait $e){
+        cm_billing_defer($p['id'],$e);
+        throw $e;
     }catch(CmRequestRejected $e){
         // An adapter error can still mask a successful downstream charge.
         if($p['gateway']==='ozon')throw $e;
@@ -146,6 +150,11 @@ function cm_verify_payment(int $id,?int $customer=null,?string $candidate=null):
     cm_require($p,'Счёт не найден.');
     cm_order($p['sale'],$customer);
     if(in_array($p['state'],['paid','cancelled'],true))return $p['state'];
+    if($retry=cm_billing_retry_at($id))throw new CmTransient('Платёжный сервис просит подождать. Проверьте счёт после '.date('d.m.Y, H:i:s',$retry).'.');
+    try{return cm_billing_status($p,$candidate);}
+    catch(CmServiceWait $e){cm_billing_defer($id,$e);throw $e;}
+}
+function cm_billing_status(array $p,?string $candidate):string {
     $method=$p['gateway'];$g=cm_billing_config($p);
     $external=$p['external']??(in_array($method,['yandex','ozon-checkout'],true)?$p['nonce']:$candidate);
     cm_require($external,"Заказ №{$p['sale']} — откройте сверку платежа в заказе и укажите номер операции банка.");

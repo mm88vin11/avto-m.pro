@@ -65,6 +65,7 @@ function product_validate($id, array $d) {
   $sku = trim($d['sku'] ?? '');
   if ($sku === '') $e['sku'] = 'Укажите артикул.';
   elseif (q_val('SELECT id FROM products WHERE sku = ? AND id != ?', [$sku, (int)$id])) $e['sku'] = 'Такой артикул уже есть у другого товара.';
+  if ($id && function_exists('product_package_change') && ($issue=product_package_change((int)$id,['sku'=>$sku,'brand_id'=>(int)($d['brand_id']??0)?:null]))) $e['sku']=$issue;
   $slug = trim($d['slug'] ?? '');
   if ($slug !== '' && !preg_match('~^[a-z0-9-]+$~', $slug)) $e['slug'] = 'Адрес — только латиница, цифры и дефис.';
   elseif ($slug !== '' && q_val('SELECT id FROM products WHERE slug = ? AND id != ?', [$slug, (int)$id])) $e['slug'] = 'Такой адрес уже занят.';
@@ -124,6 +125,7 @@ function product_publish($id, array $d, $note = 'Опубликовано') {
       $row['spec_public'] = $chosen === null ? null : json_encode($chosen);
     }
     if ($row['published']) $row['published_at'] = now();
+    if (function_exists('product_package_change') && ($issue=product_package_change((int)$id,$row))) throw new DomainException($issue);
     q_upd('products', $row, $id);
     q('DELETE FROM product_attrs WHERE product_id = ?', [$id]);
     foreach (attributes_all() as $a) {

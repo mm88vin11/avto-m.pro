@@ -102,7 +102,7 @@ try{
         cm_state($failed,'ready','Test');
         db()->exec('DROP TRIGGER phone_fixture');
         check(cm_order($failed)['state']==='ready'&&!q_val('SELECT COUNT(*) FROM cm_phone_notice'));
-        check((bool)q_val('SELECT id FROM cm_job WHERE uniq=?',["order:$failed:Готов к выдаче"]));
+        check((bool)q_val('SELECT id FROM cm_job WHERE uniq=?',["order:$failed:".hash('sha256','Готов к выдаче')]));
         check(str_contains(file_get_contents($log),'could not enqueue')&&!str_contains(file_get_contents($log),'Private'));
     }finally{ini_set('error_log',$previous);unlink($log);}
     $notify=static function($sale){

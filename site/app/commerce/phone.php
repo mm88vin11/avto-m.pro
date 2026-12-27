@@ -108,6 +108,7 @@ function cm_phone_request(string $input,string $purpose,string $password='',bool
         $c=$owner??$found;
         q_ins('cm_phone_challenge',['id'=>$id,'purpose'=>$purpose,'customer'=>$c['id'],'generation'=>$c['generation'],
             'lookup'=>$lookup,'sealed'=>cm_phone_seal($phone,$c['id']),'browser'=>$browser,'expires'=>$until]);
+        cm_notice_add("phone_code:$id",$c['id'],'sms',$purpose,null,$until);
         cm_queue('phone_code',"phone_code:$id",['id'=>$id]);
         return true;
     });
@@ -148,6 +149,9 @@ function cm_phone_send(string $phone,string $text):void {
     throw new DomainException('SMS не подтверждено провайдером. Сверьте результат в SMS Aero. Не отправляйте повторно.');
 }
 function cm_phone_dispatch(string $id):bool {
+    return cm_notice_sms("phone_code:$id",fn()=>cm_phone_code_attempt($id));
+}
+function cm_phone_code_attempt(string $id):bool {
     $row=cm_tx(function()use($id){
         $p=cm_phone_current($id,'queued');
         if(!$p)return null;
@@ -174,9 +178,7 @@ function cm_phone_dispatch(string $id):bool {
 function cm_phone_change(int $customer,bool $bind):int {
     // The trigger removes the old link and all outstanding challenges in this transaction.
     q('UPDATE cm_customer SET generation=generation+1 WHERE id=?',[$customer]);
-    cm_queue('email',cm_id(),['customer'=>$customer,'subject'=>'Настройки входа AVTO-M',
-        'text'=>($bind?'Подключён вход по SMS.':'Вход по SMS отключён.').' Если вы этого не делали, сразу сбросьте пароль по почте.',
-        'url'=>'/account/forgot']);
+    cm_notice_email('security:'.cm_id(),$customer,$bind?'bind':'unbind');
     return (int)q_val('SELECT generation FROM cm_customer WHERE id=?',[$customer]);
 }
 function cm_phone_verify(string $purpose,string $code):array {
@@ -250,9 +252,15 @@ function cm_phone_enqueue_notice(array $o):void {
     $id=cm_id();
     q('INSERT INTO cm_phone_notice(id,sale,event,subscription,created) VALUES(?,?,?,?,?) ON CONFLICT(sale,event) DO NOTHING',
         [$id,$o['id'],$o['state'],$sub,time()]);
-    if(q_val('SELECT id FROM cm_phone_notice WHERE id=?',[$id]))cm_queue('phone_notice',"phone_notice:$id",['id'=>$id]);
+    if(q_val('SELECT id FROM cm_phone_notice WHERE id=?',[$id])){
+        cm_notice_add("phone_notice:$id",$o['customer'],'sms','order',$o['id'],time()+3600);
+        cm_queue('phone_notice',"phone_notice:$id",['id'=>$id]);
+    }
 }
 function cm_phone_notice_send(array $data):bool {
+    return cm_notice_sms('phone_notice:'.$data['id'],fn()=>cm_phone_notice_attempt($data));
+}
+function cm_phone_notice_attempt(array $data):bool {
     $row=cm_tx(function()use($data){
         $id=$data['id'];
         $notice=q_one("SELECT n.event,n.sale,l.* FROM cm_phone_notice n JOIN cm_order o ON o.id=n.sale

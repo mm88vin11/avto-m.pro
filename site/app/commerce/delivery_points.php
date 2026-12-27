@@ -245,6 +245,19 @@ function cm_point_verify_only(array $g,array $point):void {
     }
     cm_require($address===$point['address'],'Адрес пункта изменился. Выберите ПВЗ заново.');
 }
+// The checkout does not expose account settings, merchant limits or raw service errors.
+function cm_point_offer(array $g,array $point,?array $context):?array {
+    $service=$g['driver']==='cdek-v2'?'СДЭК':'Ozon';
+    try{
+        if($context)return cm_shipping_plan($context);
+        cm_point_verify_only($g,$point);
+        return null;
+    }catch(CmTransient){
+        throw new DomainException("Сервис $service временно недоступен. Повторите проверку позже или выберите другой способ получения.");
+    }catch(DomainException){
+        throw new DomainException("Сервис $service не подтвердил доставку в этот пункт. Выберите другой ПВЗ или способ получения.");
+    }
+}
 function cm_point_rate(int $customer,array $q,array $in,array $g,array $point,?array $verified):array {
     $auto=!empty($g['auto_rate']);$driver=$g['driver'];
     $package=$auto?cm_point_package($q['lines'],$g):[];
@@ -259,7 +272,7 @@ function cm_point_rate(int $customer,array $q,array $in,array $g,array $point,?a
     }
     cm_require(!db()->inTransaction(),'Повторите расчёт доставки вне операции записи.');
     if(!$auto){
-        cm_point_verify_only($g,$point);
+        cm_point_offer($g,$point,null);
     }else{
         cm_require($q['total']>$q['freight'],'Для перевозчика нужна положительная стоимость товаров. Уменьшите списание бонусов.');
         $lines=$q['lines'];
@@ -271,7 +284,7 @@ function cm_point_rate(int $customer,array $q,array $in,array $g,array $point,?a
             $p['email']=q_val('SELECT email FROM cm_customer WHERE id=? AND verified=1',[$customer]);
         }
         $ctx=compact('p','lines','driver')+['id'=>1,'o'=>$q,'api'=>$g,'point'=>$point['code'],'ref'=>'','destination'=>$point['address']];
-        $plan=cm_shipping_plan($ctx);
+        $plan=cm_point_offer($g,$point,$ctx);
         cm_require($plan['destination']===$point['address'],'Перевозчик изменил адрес пункта выдачи. Выберите ПВЗ заново.');
         $q['total']+=$plan['price']-$q['freight'];$q['freight']=$plan['price'];
         $details['term']=$plan['term'];

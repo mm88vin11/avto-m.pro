@@ -149,7 +149,12 @@ try{
             $act(['sizes'=>$b['sku'].';800;26;12;9']+$sizes);
         }
         foreach(['wrong','closed','moved','timeout'] as $mode)reject(fn()=>cm_quote($buyer,$v));
-        $mode='';$rate='490.00';reject(fn()=>cm_quote($buyer,$v));$rate='345.25';
+        $mode='';$rate='490.00';
+        try{cm_quote($buyer,$v);check(false);}
+        catch(DomainException $e){
+            check(str_contains($e->getMessage(),'другой ПВЗ')&&!str_contains($e->getMessage(),'490')&&!str_contains($e->getMessage(),'лимит'));
+        }
+        $rate='345.25';
         $q=cm_quote($buyer,$v);$hash=hash('sha256',cm_json($q));$nonce=cm_id();
         check($q['address']===$address.' · ПВЗ '.$key&&$q['freight']===($oz?34635:34525)&&$orders===0);
         $rate='346.25';reject(fn()=>cm_checkout($buyer,$v,$nonce,$hash));

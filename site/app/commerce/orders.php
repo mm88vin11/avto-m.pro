@@ -158,7 +158,7 @@ function cm_notify(int $id,string $event):void {
     $o=q_one('SELECT * FROM cm_order WHERE id=?',[$id]);
     if(!$o['customer']) return;
     cm_phone_notify($o,$event);
-    cm_queue('email',"order:$id:$event",['customer'=>$o['customer'],'subject'=>"Заказ №$id",'text'=>$event.'. Статус заказа — '.CM_STATE[$o['state']].'. Оплата — '.CM_PAY[$o['payment']].'.','url'=>'/account/orders']);
+    cm_notice_order($o,$event);
 }
 function cm_checkout(int $customer,array $input,string $nonce,string $check):int {
     cm_require(preg_match('/^[a-f0-9]{32}$/D',$nonce),'Откройте корзину заново.');

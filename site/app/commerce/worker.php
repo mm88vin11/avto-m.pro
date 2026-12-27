@@ -40,7 +40,7 @@ function cm_work(int $max=12,int $seconds=25):int {
         error='Выполнение прервалось. Проверьте результат у получателя.', next=? WHERE state='running' AND updated<?",[time(),time()-900]);
     while($n<$max&&time()-$start<$seconds){
         $job=cm_tx(function(){
-            $row=q_one("SELECT * FROM cm_job WHERE state IN ('pending','retry') AND next<=? ORDER BY CASE kind WHEN 'order' THEN 0 WHEN 'payment' THEN 1 WHEN 'phone_code' THEN 1 WHEN 'email' THEN CASE WHEN payload LIKE '%?token=%' THEN 2 ELSE 4 END WHEN 'stock' THEN 3 WHEN 'lookup' THEN 5 ELSE 4 END, next,id LIMIT 1",[time()]);
+            $row=q_one("SELECT * FROM cm_job WHERE state IN ('pending','retry') AND next<=? ORDER BY CASE kind WHEN 'order' THEN 0 WHEN 'payment' THEN 1 WHEN 'phone_code' THEN 1 WHEN 'email' THEN CASE WHEN payload LIKE '%?token=%' OR payload LIKE '%\"access\":true%' THEN 2 ELSE 4 END WHEN 'stock' THEN 3 WHEN 'lookup' THEN 5 ELSE 4 END, next,id LIMIT 1",[time()]);
             if(!$row)return null;
             q("UPDATE cm_job SET state='running',attempts=attempts+1,updated=? WHERE id=?",[time(),$row['id']]);
             return $row;
@@ -52,6 +52,7 @@ function cm_work(int $max=12,int $seconds=25):int {
             if($e instanceof CmServiceWait)cm_stock_gate_apply($job,$e);
             $err=cm_safe($e);
             $retry=$e instanceof CmTransient&&in_array($job['kind'],$safe,true)&&$job['attempts']<match($job['kind']){'payment','refund_status'=>14,'ozon_import'=>10,'lookup'=>1,default=>5};
+            if($e instanceof CmNoticeTemporary&&$job['kind']==='email'&&isset(json_decode($job['payload'],true)['notice'])&&$job['attempts']<2)$retry=true;
             $state=$retry?'retry':'review';
             $delay=cm_job_delay($job,$e);
         }
@@ -124,6 +125,7 @@ function cm_sync_cycle(int $seconds=30):int {
     if(time()-$start<$seconds)$n+=cm_inbox_history($start+$seconds);
     if(time()-$start<$seconds)$n+=cm_fbo_cycle($start+$seconds);
     cm_phone_clean();
+    cm_notice_clean();
     q('DELETE FROM cm_token WHERE expires<?',[time()]);
     q("DELETE FROM cm_job WHERE kind IN ('email','lookup') AND created<? AND state IN ('done','skipped','review')",[time()-7*86400]);
     return $n;
@@ -135,6 +137,7 @@ function cm_retry_job(int $id,string $actor):void {
         $job=q_one("SELECT * FROM cm_job WHERE id=? AND state='review'",[$id]);
         cm_require($job,'Состояние задания изменилось. Обновите очередь.');
         cm_require(!in_array($job['kind'],['phone_code','phone_notice'],true),'Повторное SMS отключено.');
+        if($job['kind']==='email')cm_notice_retry($job);
         if($job['kind']==='accruals'){
             $v=json_decode($job['payload'],true,10,JSON_THROW_ON_ERROR);
             $r=q_one('SELECT * FROM cm_charge_run WHERE id=?',[$v['id']]);

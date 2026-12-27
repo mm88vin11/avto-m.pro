@@ -35,9 +35,15 @@ if($parcel): ?>
             <?= cm_form('shipping_reconcile',compact('id'),'cm-actions').cm_field('candidate',$candidate).cm_end('Сверить с перевозчиком') ?>
         <?php else:
             $statusJob=q_one('SELECT state,error FROM cm_job WHERE uniq=?',["shipping_status:$id"]);
-            if(($statusJob['state']??'')==='review')echo '<p class="cm-warning">'.h($statusJob['error']).'</p>';
-            if($driver==='yandex-express')cm_empty('Стоимость и вызов курьера подтвердите в кабинете Яндекс Доставки.');
-            if($driver==='ozon-delivery')cm_empty('Подтвердите отгрузку в Ozon. Обновите статус, чтобы скачать этикетку.');
+            if(($statusJob['state']??'')==='review'){
+                echo '<p class="cm-warning">'.h($statusJob['error']).'</p>';
+                echo '<div class="cm-actions"><a href="/admin/commerce/connections?section=delivery&amp;key='.rawurlencode($o['delivery']).'">Проверить подключение</a>';
+                echo '<a href="/admin/commerce/jobs?state=review">Открыть очередь</a></div>';
+            }
+            if($driver==='yandex-express'&&in_array($shipment['status']??'',['','new','estimating','ready_for_approval'],true))
+                cm_empty('Стоимость и вызов курьера подтвердите в кабинете Яндекс Доставки.');
+            if($driver==='ozon-delivery'&&in_array($shipment['status']??'',['','created','forming','forming_failed'],true))
+                cm_empty('Подтвердите отгрузку в Ozon. Обновите статус, чтобы скачать этикетку.');
             echo '<div class="cm-actions">'.cm_form('shipping_status',compact('id'),'').cm_end('Обновить статус доставки',false);
             $cdek=$driver==='cdek-v2'&&!empty($shipment['tracking'])&&!in_array($shipment['status'],['INVALID','REMOVED','CANCELED'],true);
             if($o['state']!=='cancelled'&&($cdek||($driver==='ozon-delivery'&&in_array($shipment['status']??'',CM_OZON_PRINTABLE,true))))

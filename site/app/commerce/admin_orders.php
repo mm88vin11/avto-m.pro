@@ -94,6 +94,14 @@ if($invoice): ?>
 <div class="cm-stack">
 <h3>Сверка платежа</h3>
 <p>Счёт №<?= $invoice['id'] ?> от <?= cm_time($invoice['created']) ?> · <?= cm_rub($invoice['amount']) ?> · <?= h(cm_method_name($invoice['gateway'])) ?></p>
+<?php if($until=cm_billing_retry_at($invoice['id'])): ?>
+<p>Платёжный сервис просит подождать до <?= date('d.m.Y, H:i:s',$until) ?> по Москве. До сверки не выставляйте новый счёт.</p>
+<?php else:
+try{cm_billing_config($invoice);}catch(DomainException $e){
+    $provider=$invoice['gateway']==='sbp'?'yoo':$invoice['gateway'];
+    echo '<p class="cm-warning">'.h($e->getMessage()).' <a href="/admin/commerce/connections?section=payments&amp;key='.rawurlencode($provider).'">Проверить подключение</a></p>';
+}
+?>
 <?= cm_form('payment_check',['id'=>$id,'payment_id'=>$invoice['id']],'cm-actions') ?>
 <?php if(!$invoice['external']&&!in_array($invoice['gateway'],['yandex','ozon-checkout'],true)): ?>
 <p>Магазин не получил номер операции. Найдите платёж в кабинете сервиса по заказу, времени и сумме. Если записи нет, уточните результат у сервиса.</p>
@@ -101,6 +109,7 @@ if($invoice): ?>
 <?php else: ?><span>Операция <?= h($invoice['external']??$invoice['nonce']) ?></span><?php endif ?>
 <?= cm_end('Запросить статус платежа') ?>
 <p class="cm-quiet">Сверка не списывает деньги. Оплату или отмену счёта подтверждает платёжная система.</p>
+<?php endif ?>
 </div>
 <?php elseif(is_owner()&&$siteOrder&&$o['payment']==='pending'&&($o['method']==='offline'||!q_val('SELECT 1 FROM cm_payment WHERE sale=?',[$id]))): ?>
 <details><summary>Скидка и оплата</summary>

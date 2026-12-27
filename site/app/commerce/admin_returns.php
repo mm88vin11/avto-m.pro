@@ -26,6 +26,9 @@ $next=['new'=>['approved'=>'Согласовать','rejected'=>'Отклони�
 <div class="cm-row"><span><?= cm_time($r['created']) ?></span><a href="mailto:<?= h($r['email']) ?>"><?= h($r['email']) ?></a>
 <?php if($r['phone']): ?><a href="tel:<?= h($r['phone']) ?>"><?= h($r['phone']) ?></a><?php endif ?></div>
 <p><b><?= h($r['sku'].' · '.$r['title'].' · '.$r['qty'].' шт.') ?></b></p><p><?= nl2br(h($r['reason'])) ?></p>
+<?php if($note=cm_package_note($r['line'],$r['qty'])): ?>
+<div><?= $note ?><small>При осмотре укажите число полных комплектов. Магазин вернёт в продажу детали из исходного состава.</small></div>
+<?php endif ?>
 <?php if($next): ?>
 <div class="cm-actions"><?php foreach($next as $to=>$label) echo cm_form('return',['id'=>$r['id'],'state'=>$to],'').cm_end($label,$to!=='rejected','data-confirm="Подтвердить изменение статуса?"'); ?></div>
 <?php elseif($r['state']==='received'&&$r['restock']===null): $due=cm_return_value($r); ?>
