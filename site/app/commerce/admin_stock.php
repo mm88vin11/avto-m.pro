@@ -2,6 +2,7 @@
 if (!defined('AVTOM')) exit;
 
 if(cm_wh_header('stock',$result))return;
+if($pid&&is_owner())echo '<div class="cm-actions"><a href="/admin/commerce/inventory?sku='.rawurlencode($sku).'">Сверить остатки с площадками</a></div>';
 if(!$pid):
     $f=cm_wh_filters('stock',$_GET);
     [$sql,$args,$order]=cm_wh_sql('stock',$f);
@@ -18,7 +19,7 @@ if(!$pid):
 <section class="cm-sheet">
 <div class="cm-row"><h2>Остатки магазина · <?= $page['total'] ?></h2><div class="cm-actions">
 <?php if(admin_can('products')): ?><a href="/admin/products">Каталог</a><?php endif ?>
-<?php if(is_owner()): ?><a href="/admin/commerce/purchase">Закупки</a><a class="cm-button" href="<?= h(cm_wh_url('stock',$f+['wh_export'=>'list'])) ?>">Скачать CSV</a><?php endif ?>
+<?php if(is_owner()): ?><a href="/admin/commerce/inventory">Сверить с площадками</a><a href="/admin/commerce/purchase">Закупки</a><a class="cm-button" href="<?= h(cm_wh_url('stock',$f+['wh_export'=>'list'])) ?>">Скачать CSV</a><?php endif ?>
 </div></div>
 <form method="get" class="cm-grid">
 <?= cm_field('q','Артикул, товар или бренд',$f['q'],'search',false).cm_select('status','Остаток',CM_WH_STOCK,$f['status']) ?>

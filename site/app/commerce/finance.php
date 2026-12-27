@@ -65,8 +65,17 @@ function cm_margin(int $cost,int $price,array $fees,?int $median=null):array {
     $margin=round(100*$profit/$price,2);
     $roi=round(100*$profit/$cost,2);
     $goalMet=$profit>=cm_charge($price,$target);
-    $discount=$goalMet?max(0,$price-$minPrice):0;
-    return compact('cost','price','variable','expenses','profit','margin','roi','discount','breakEven','recommended','minPrice','median','markupPrice','goalMet')+$terms;
+    // Two separate ceiling operations can create isolated failing kopecks above the first valid price.
+    // Beyond one full kopeck of headroom every higher price meets the same target.
+    $safeFloor=$minPrice;
+    if($rate&&$target){
+        $guaranteed=intdiv(($cost+$fixed+1)*10000+9999-$rate-$target,10000-$rate-$target);
+        for($test=$guaranteed-1;$test>$minPrice;$test--){
+            if($test-$cost-$fixed-cm_charge($test,$rate)<cm_charge($test,$target)){$safeFloor=$test+1;break;}
+        }
+    }
+    $discount=$goalMet?max(0,$price-$safeFloor):0;
+    return compact('cost','price','variable','expenses','profit','margin','roi','discount','breakEven','recommended','minPrice','safeFloor','median','markupPrice','goalMet')+$terms;
 }
 function cm_fin_catalog(array $products,string $channel='site.0'):array {
     if(!$products)return [];
@@ -170,6 +179,7 @@ function cm_fin_estimate(array $v,string $actor):array {
         cm_fin_store($id,$channel,$fees,$actor,'Расчёт');
         if($auto)q("INSERT OR REPLACE INTO cm_rateload(product,channel,updated) VALUES(?,?,?)",[$id,$channel,time()]);
         else q('DELETE FROM cm_rateload WHERE product=? AND channel=?',[$id,$channel]);
+        cm_price_day_write(cm_fin_one($id,$channel),$channel);
     });
     return compact('values','fees','channel');
 }

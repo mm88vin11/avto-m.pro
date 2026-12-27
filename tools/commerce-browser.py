@@ -154,11 +154,35 @@ with sync_playwright() as pw:
   goto('/admin/commerce/stock?sku=LAP-10488')
   p.evaluate("document.documentElement.setAttribute('data-theme','dark')")
   shoot('stock-dark')
+  goto('/admin/commerce')
+  assert p.locator('.op-week').count()==1 and p.locator('.op-days [aria-current=date] b').inner_text()=='2'
+  assert p.locator('.op-focus a[href$="?id=2"]').count()==1
+  shoot('workday')
+  p.set_viewport_size({'width':375,'height':820})
+  shoot('workday-mobile')
+  p.locator('.biz-open').click()
+  assert p.locator('.biz-main').is_visible()
+  p.locator('.biz-main a').first.focus(); p.keyboard.press('Escape')
+  assert not p.locator('.biz-main').is_visible()
+  p.locator('.biz-open').click()
+  p.get_by_role('navigation',name='Управление продажами').get_by_text('Финансы',exact=True).click()
+  assert p.url.endswith('/finance')
+  p.set_viewport_size({'width':1440,'height':990})
+  goto('/admin/commerce/cost?sku=LAP-10488&plan=1')
+  assert not p.locator('.cm [role=alert]').count(),p.locator('.cm [role=alert]').all_inner_texts()
+  inp('quantity','10'); inp('scenario_price','1899');inp('growth','5');inp('overhead','450');inp('objective','2000')
+  with p.expect_navigation(wait_until='domcontentloaded'):p.get_by_role('button',name='Сравнить результат').click()
+  inp('title','ТО в декабре')
+  send('plan_save')
+  assert 'ТО в декабре' in p.locator('.cm').inner_text()
+  assert db.execute('select price from cm_stock where product=1').fetchone()[0]==179900
+  p.get_by_text('Сравнение магазинов',exact=True).first.scroll_into_view_if_needed()
+  shoot('plan')
   for route in ['/','/cart','/catalog','/search?q=LAP-10488','/product/gazovye-upory-bagazhnika-liftautopro-dlya-ford-focus-ii-sedan-lap-10488','/admin/products','/admin/avito']:
    goto(route)
    assert 'Ошибка сервера' not in p.locator('body').inner_text()
    print('existing',route,flush=True)
-  for tab in ['finance','cost','stock','purchase','connections','orders','orders?id=1','stock?sku=LAP-10488','suppliers','returns','messages','crm','cost?sku=LAP-10488','cards?sku=LAP-10488','jobs']:
+  for tab in ['overview','fbo','inventory','finance','cost','stock','purchase','connections','orders','orders?id=1','stock?sku=LAP-10488','suppliers','returns','messages','crm','cost?sku=LAP-10488','cards?sku=LAP-10488','jobs']:
    goto('/admin/commerce/'+tab)
    assert p.locator('.cm').count(),(tab,p.locator('body').inner_text()[:100])
    assert not p.locator('.cm [role=alert]').count(),p.locator('.cm [role=alert]').all_inner_texts()
@@ -167,16 +191,19 @@ with sync_playwright() as pw:
   p.set_viewport_size({'width':375,'height':820})
   for tab in ['finance','stock?sku=LAP-10488','orders','cost?sku=LAP-10488','crm']:
    goto('/admin/commerce/'+tab);shoot('mobile-'+tab.split('?')[0])
+  layouts=0
   for theme in ['light','dark']:
    p.context.add_cookies([{'url':url,'name':'avtom_theme','value':theme}])
-   for route in ['/admin/commerce/finance','/admin/commerce/finance?sale=1','/admin/commerce/stock','/admin/commerce/purchase','/admin/commerce/cost','/admin/commerce/returns','/admin/commerce/connections','/admin/commerce/stock?sku=LAP-10488','/admin/commerce/orders','/account/login','/admin/commerce/cost?sku=LAP-10488','/admin/commerce/cards?sku=LAP-10488','/admin/commerce/suppliers','/admin/commerce/jobs','/admin/commerce/messages','/admin/commerce/crm']:
+   for route in ['/admin/commerce','/admin/commerce/fbo','/admin/commerce/inventory','/admin/commerce/finance?report=0','/admin/commerce/cost?sku=LAP-10488&plan=1','/admin/commerce/crm?marketing=compose','/admin/commerce/crm?marketing=history','/admin/commerce/orders?id=1','/admin/commerce/finance','/admin/commerce/finance?sale=1','/admin/commerce/stock','/admin/commerce/purchase','/admin/commerce/cost','/admin/commerce/returns','/admin/commerce/connections','/admin/commerce/stock?sku=LAP-10488','/admin/commerce/orders','/account/login','/admin/commerce/cost?sku=LAP-10488','/admin/commerce/cards?sku=LAP-10488','/admin/commerce/suppliers','/admin/commerce/jobs','/admin/commerce/messages','/admin/commerce/crm']:
     goto(route)
     p.wait_for_load_state('load')
     assert p.locator('html').get_attribute('data-theme')==theme
+    assert not p.locator('.cm [role=alert]').count(),(route,p.locator('.cm [role=alert]').all_inner_texts())
     for w in [1440,768,390,320]:
      p.set_viewport_size({'width':w,'height':980})
      p.wait_for_timeout(75)
      result=p.evaluate('''[document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll('.cm form,.cm section,.cm table,.cm nav,.cm label')).filter(v=>v.clientWidth&&v.scrollWidth>v.clientWidth+3).map(i=>i.tagName+i.className+':'+i.scrollWidth+'>'+i.clientWidth)]''')
+     layouts+=1
      assert result==[0],(route,theme,w,result[:12])
      if route=='/admin/commerce/finance':shoot('report-'+theme+'-'+str(w))
      if route=='/admin/commerce/cost' and theme=='light' and w in [320,768]:shoot('prices-'+str(w))
@@ -185,7 +212,7 @@ with sync_playwright() as pw:
      if w==390 and theme=='dark' and 'orders' in route: shoot('mobile-dark')
      if w==390 and theme=='dark' and 'login' in route: shoot('login-dark')
   assert not errors,errors
-  print('PASS browser checkout, pickup, 128 layout checks and existing routes',flush=True)
+  print(f'PASS browser checkout, pickup, workday, planner, {layouts} layout checks and existing routes',flush=True)
  except Exception:
   print(p.url.split('?')[0],p.locator('body').inner_text()[:490])
   shoot('error')

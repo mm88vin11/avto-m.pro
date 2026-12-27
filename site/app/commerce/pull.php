@@ -12,6 +12,7 @@ function cm_external_order(string $m,int $s,array $event):int {
         $old=q_one('SELECT * FROM cm_order WHERE market=? AND shop=? AND remote=?',[$m,$s,$remote]);
         if($old){
             $id=$old['id'];
+            cm_report_identify($id,$m,$s,$event);
             if($old['version']>$version||in_array($old['state'],['cancelled','done'],true))return $id;
             if($state==='cancelled'){
                 cm_require($old['state']!=='shipped','Заказ отменён после отгрузки. Проверьте фактический возврат.');
@@ -32,6 +33,7 @@ function cm_external_order(string $m,int $s,array $event):int {
         $total=0;foreach($lines as $l)$total+=$l['qty']*$l['price'];
         $id=q_ins('cm_order',compact('remote','state','version','total')+['market'=>$m,'shop'=>$s,'payment'=>'external','method'=>'market',
             'delivery'=>'market','address'=>'','subtotal'=>$total,'created'=>$event['created'],'updated'=>time()]);
+        cm_report_identify($id,$m,$s,$event);
         foreach($lines as $line){
             q_ins('cm_line',$line+['sale'=>$id]);
             if($state!=='cancelled')cm_move($line['product'],-$line['qty'],"Заказ №$id",CM_MARKETS[$m],true);
@@ -95,7 +97,7 @@ function cm_page_orders(string $m,int $s,array $c,string $cursor,int $since,int 
                 $state=match($st['wbStatus']??''){
                     'canceled','canceled_by_client','declined_by_client','defect','canceled_by_missed_call'=>'cancelled',
                     'sold'=>'done',default=>match($st['supplierStatus']??''){'cancel'=>'cancelled','complete'=>'shipped',default=>'new'}};
-                $events[]=['id'=>(string)$o['id'],'created'=>strtotime($o['createdAt']),'version'=>$to,'state'=>$state,
+                $events[]=['id'=>(string)$o['id'],'rid'=>$o['rid']??'','created'=>strtotime($o['createdAt']),'version'=>$to,'state'=>$state,
                     'items'=>[['remote'=>(string)$o['chrtId'],'warehouse'=>$o['warehouseId'],'qty'=>1,'price'=>$o['convertedPrice']??$o['price']]]];
             }
             if(!empty($r['next']))$next=(string)$r['next'];
@@ -150,47 +152,25 @@ function cm_page_orders(string $m,int $s,array $c,string $cursor,int $since,int 
     }
     return [$events,(string)$next];
 }
-function cm_page_messages(string $m,int $s,string $kind,string $cursor):array {
-    $question=$kind==='question';$rows=[];$next='';
-    if($m==='wb'){
-        $key=$question?'questions':'feedbacks';
-        $r=cm_api($m,$s,'GET',"/api/v1/$key?isAnswered=false&take=100&skip=".(int)$cursor.'&order=dateDesc');
-        cm_require(isset($r['data'][$key]),'WB не подтвердил список сообщений.');
-        foreach($r['data'][$key] as $v){
-            $rows[]=['id'=>$v['id'],'created'=>strtotime($v['createdDate']),'sku'=>$v['productDetails']['supplierArticle']??$v['productDetails']['nmId']??'',
-                'body'=>implode("\n",array_filter([$v['text']??'',$v['pros']??'',$v['cons']??''])),'rating'=>$v['productValuation']??null];
-        }
-        if(count($rows)===100)$next=(string)((int)$cursor+100);
-    }elseif($m==='ozon'){
-        $key=$question?'questions':'reviews';
-        $body=['limit'=>50,'sort_dir'=>'DESC'];
-        if($cursor!=='')$body['last_id']=$cursor;
-        if($question)$body['filter']=['status'=>'UNPROCESSED'];else $body['filters']=['status'=>'UNPROCESSED'];
-        $r=cm_api($m,$s,'POST',$question?'/v1/question/list':'/v2/review/list',$body);
-        cm_require(isset($r[$key]),'Ozon не подтвердил список сообщений.');
-        foreach($r[$key] as $v)$rows[]=['id'=>$v['id'],'created'=>strtotime($v['published_at']),'sku'=>$v['sku'],'body'=>$v['text']??'','rating'=>$v['rating']??null];
-        if(!empty($r['has_next']))$next=$r['last_id'];
-    }elseif($m==='ym'){
-        $p=$question?'/v1/businesses/{business}/goods-questions':'/v2/businesses/{business}/goods-feedback';
-        $r=cm_api($m,$s,'POST',$p.'?limit=50'.($cursor?'&pageToken='.rawurlencode($cursor):''),$question?['needAnswer'=>true]:['reactionStatus'=>'NEED_REACTION']);
-        $key=$question?'questions':'feedbacks';
-        cm_require(isset($r['result'][$key]),'Маркет не подтвердил список сообщений.');
-        foreach($r['result'][$key] as $v)$rows[]=['id'=>$question?$v['questionIdentifiers']['id']:$v['feedbackId'],'created'=>strtotime($v['createdAt']),
-            'sku'=>$v['questionIdentifiers']['offerId']??$v['identifiers']['offerId']??'','body'=>$v['text']??implode("\n",array_filter($v['description']??[])),'rating'=>$v['statistics']['rating']??null];
-        $next=$r['result']['paging']['nextPageToken']??'';
-    }elseif($m==='avito'&&!$question){
-        $r=cm_api('avito',$s,'GET','/ratings/v1/reviews?limit=20&offset='.(int)$cursor);
-        cm_require(isset($r['reviews']),'Авито не подтвердил список отзывов.');
-        foreach($r['reviews'] as $v){
-            if(empty($v['canAnswer'])||isset($v['answer']))continue;
-            $rows[]=['id'=>$v['id'],'created'=>(int)$v['createdAt'],'sku'=>(string)($v['item']['id']??''),'body'=>$v['text']??'','rating'=>$v['score']??null];
-        }
-        if($r['reviews']&&count($r['reviews'])+(int)$cursor<$r['total'])$next=(string)((int)$cursor+count($r['reviews']));
-    }else throw new DomainException('Проверьте подключение сообщений.');
-    return [$rows,(string)$next];
+function cm_page_messages(string $m,int $s,string $kind,string $cursor,bool $history=false):array {
+    $page=$cursor===''?[]:json_decode($cursor,true,4,JSON_THROW_ON_ERROR);
+    $question=$kind==='question';
+    [$rows,$next]=match($m){
+        'wb'=>cm_inbox_wb($s,$question,$page,$history),
+        'ozon'=>cm_inbox_ozon($s,$question,$page,$history),
+        'ym'=>cm_inbox_ym($s,$question,$page,$history),
+        'avito'=>cm_inbox_avito($s,$kind==='chat',$page),
+        default=>throw new DomainException('Проверьте подключение сообщений.')
+    };
+    if(isset($next['offset'])){
+        $next['stamp']??=hash('sha256',cm_json(array_column($rows,'id')));
+        cm_require($next['stamp']!==($page['stamp']??''),'Площадка повторила список сообщений. Проверьте обмен.');
+    }
+    return [$rows,$next?cm_json($next):''];
 }
 // One page per stream per run. Never move the cursor past a failed network response.
 function cm_pull(string $market,int $shop,string $kind):int {
+    if($kind!=='order')return cm_inbox_pull($market,$shop,$kind);
     $c=cm_feed($market,$shop);
     cm_require(in_array($kind,['order','question','review'],true)&&!empty($c[$kind]),'Импорт выключен.');
     $name="$market.$shop.$kind";

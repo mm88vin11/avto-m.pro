@@ -6,11 +6,17 @@ function cm_job(array $job):bool {
     $data=json_decode($job['payload'],true,40,JSON_THROW_ON_ERROR);
     switch($job['kind']){
         case 'stock': return cm_stock_send($data);
+        case 'accruals':return cm_charge_page($data);
+        case 'ozon_import':return cm_media_ozon_status($data);
         case 'wb_media':return cm_wb_media($data);
         case 'reply': cm_send_answer($data['id']);break;
+        case 'phone_code':return cm_phone_dispatch($data['id']);
+        case 'phone_notice':return cm_phone_notice_send($data);
         case 'email':return cm_send_email($data);
         case 'order':return cm_replay_order($data);
         case 'publish':cm_publish($data);break;
+        case 'refund_status':cm_payback_poll($data['id']);break;
+        case 'shipping_status':cm_shipping_status($data['id']);break;
         case 'delivery':cm_shipping($data['id']);break;
         case 'lookup':return cm_lookup_run($data);
         case 'supplier':cm_supplier_load($data['supplier'],$data['sku'],$data['brand']);break;
@@ -28,12 +34,12 @@ function cm_work(int $max=12,int $seconds=25):int {
         AND NOT EXISTS (SELECT 1 FROM cm_job j WHERE j.uniq='payment:'||p.id) LIMIT 30",[time()-90]) as $p)
         cm_queue('payment','payment:'.$p['id'],$p);
     // Only idempotent jobs can be repeated after a timeout or a worker crash.
-    $safe=['stock','order','payment','supplier','lookup','wb_media'];
-    q("UPDATE cm_job SET state=CASE WHEN kind IN ('stock','order','payment','supplier','lookup') THEN 'retry' ELSE 'review' END,
+    $safe=['accruals','ozon_import','refund_status','shipping_status','stock','order','payment','supplier','lookup','wb_media'];
+    q("UPDATE cm_job SET state=CASE WHEN kind IN ('accruals','ozon_import','refund_status','shipping_status','stock','order','payment','supplier','lookup') THEN 'retry' ELSE 'review' END,
         error='Выполнение прервалось. Проверьте результат у получателя.', next=? WHERE state='running' AND updated<?",[time(),time()-900]);
     while($n<$max&&time()-$start<$seconds){
         $job=cm_tx(function(){
-            $row=q_one("SELECT * FROM cm_job WHERE state IN ('pending','retry') AND next<=? ORDER BY CASE kind WHEN 'order' THEN 0 WHEN 'payment' THEN 1 WHEN 'email' THEN CASE WHEN payload LIKE '%?token=%' THEN 2 ELSE 4 END WHEN 'stock' THEN 3 WHEN 'lookup' THEN 5 ELSE 4 END, next,id LIMIT 1",[time()]);
+            $row=q_one("SELECT * FROM cm_job WHERE state IN ('pending','retry') AND next<=? ORDER BY CASE kind WHEN 'order' THEN 0 WHEN 'payment' THEN 1 WHEN 'phone_code' THEN 1 WHEN 'email' THEN CASE WHEN payload LIKE '%?token=%' THEN 2 ELSE 4 END WHEN 'stock' THEN 3 WHEN 'lookup' THEN 5 ELSE 4 END, next,id LIMIT 1",[time()]);
             if(!$row)return null;
             q("UPDATE cm_job SET state='running',attempts=attempts+1,updated=? WHERE id=?",[time(),$row['id']]);
             return $row;
@@ -43,9 +49,19 @@ function cm_work(int $max=12,int $seconds=25):int {
         try{$state=cm_job($job)?'done':'skipped';}
         catch(Throwable $e){
             $err=cm_safe($e);
-            $retry=$e instanceof CmTransient&&in_array($job['kind'],$safe,true)&&$job['attempts']<match($job['kind']){'payment'=>14,'lookup'=>1,default=>5};
+            $retry=$e instanceof CmTransient&&in_array($job['kind'],$safe,true)&&$job['attempts']<match($job['kind']){'payment','refund_status'=>14,'ozon_import'=>10,'lookup'=>1,default=>5};
             $state=$retry?'retry':'review';
             $delay=min(3600,30*(2**min(7,$job['attempts'])));
+            if($job['kind']==='accruals')$delay=max(65,$delay);
+        }
+        if($job['kind']==='accruals'&&$state==='review'){
+            $input=json_decode($job['payload'],true);
+            if(isset($input['id'],$input['page']))cm_charge_error($input,$err);
+        }
+        if(in_array($job['kind'],['publish','wb_media','ozon_import'],true)&&$state==='review'){
+            $info=json_decode($job['payload'],true);
+            if(isset($info['product'],$info['market'],$info['shop'],$info['digest'])&&q_val('SELECT 1 FROM products WHERE id=?',[$info['product']]))
+                cm_publication_record($info,'review',$err);
         }
         $payload=($job['kind']==='email'&&in_array($state,['done','skipped']))?'{}':$job['payload'];
         // A simultaneous bank check may already have completed the payment job.
@@ -77,10 +93,11 @@ function cm_expire_reservations():int {
 }
 function cm_sync_cycle(int $seconds=30):int {
     cm_expire_reservations();
+    cm_media_clean();
     $streams=[];$n=0;$start=time();
     foreach(cm_cfg('channels',[]) as $key=>$c){
         if(!preg_match('/^(wb|ym|ozon|avito)\.(\d+)$/D',$key,$match))continue;
-        foreach(['order','question','review'] as $kind){
+        foreach(['order','question','review','chat'] as $kind){
             if(empty($c[$kind]))continue;
             $name=$key.'.'.$kind;
             $last=q_one('SELECT * FROM cm_sync WHERE name=?',[$name]);
@@ -102,8 +119,34 @@ function cm_sync_cycle(int $seconds=30):int {
         if(!isset(cm_cfg('suppliers',[])[$o['connector']]))continue;
         cm_queue('supplier',"supplier:{$o['id']}:{$o['updated']}",array_intersect_key($o,array_flip(['supplier','sku','brand'])));
     }
+    if(time()-$start<$seconds)cm_price_day_cycle();
     if(time()-$start<$seconds)cm_fin_cycle();
+    if(time()-$start<$seconds)cm_payback_cycle();
+    if(time()-$start<$seconds)cm_shipping_cycle();
+    if(time()-$start<$seconds)$n+=cm_inbox_history($start+$seconds);
+    if(time()-$start<$seconds)$n+=cm_fbo_cycle($start+$seconds);
+    cm_phone_clean();
     q('DELETE FROM cm_token WHERE expires<?',[time()]);
     q("DELETE FROM cm_job WHERE kind IN ('email','lookup') AND created<? AND state IN ('done','skipped','review')",[time()-7*86400]);
     return $n;
+}
+
+/** A report's cursor and its queue entry are a single recovery unit. */
+function cm_retry_job(int $id,string $actor):void {
+    cm_tx(function()use($id,$actor){
+        $job=q_one("SELECT * FROM cm_job WHERE id=? AND state='review'",[$id]);
+        cm_require($job,'Состояние задания изменилось. Обновите очередь.');
+        cm_require(!in_array($job['kind'],['phone_code','phone_notice'],true),'Повторное SMS отключено.');
+        if($job['kind']==='accruals'){
+            $v=json_decode($job['payload'],true,10,JSON_THROW_ON_ERROR);
+            $r=q_one('SELECT * FROM cm_charge_run WHERE id=?',[$v['id']]);
+            cm_require($r&&$r['pages']===$v['page']&&$r['state']==='error','Отчёт остановлен или уже обновлён. Откройте историю отчётов.');
+            cm_charge_config($r['channel']);
+            cm_require(!q_val("SELECT 1 FROM cm_charge_run WHERE channel=? AND id>? AND state<>'cancelled'",[$r['channel'],$r['id']]),
+                'По этому магазину уже есть более свежий запрос. Проверьте отчёты площадок.');
+            q("UPDATE cm_charge_run SET state=?,reason='',updated=? WHERE id=?",[$r['pages']?'running':'queued',time(),$r['id']]);
+        }
+        q("UPDATE cm_job SET state='pending',next=?,updated=?,error='',attempts=0 WHERE id=? AND state='review'",[time(),time(),$id]);
+        cm_log('Повтор операции','Задание №'.$id,$actor);
+    });
 }

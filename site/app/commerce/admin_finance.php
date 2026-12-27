@@ -3,6 +3,8 @@ if(!defined('AVTOM'))exit;
 
 $channels=cm_channels_list();
 $base=cm_page('finance');
+if(isset($_GET['compare'])){require __DIR__.'/admin_performance.php';return;}
+if(isset($_GET['report'])){require __DIR__.'/admin_accruals.php';return;}
 if(!empty($_GET['sale'])){
     $o=cm_fin_sale((int)$_GET['sale']);$sale=$o['id'];
     $values=$o['actual']??$o['expected']??[];
@@ -16,7 +18,22 @@ if(!empty($_GET['sale'])){
     if(!$o['actual'])cm_empty($o['issue']?:'Пока здесь расчётные суммы. Сверьте каждую с выпиской и отчётом о продажах.');
     cm_empty('Укажите расходы за весь заказ в рублях. Вернувшийся на склад товар исключите из закупки. Одинаковые удержания учитывайте один раз.');
     if($o['waiting']){echo '<a href="'.cm_page('returns').'">Проверить возвраты</a></section>';return;}
-    echo cm_form('fin_settle',['id'=>$sale,'version'=>$o['version']],'cm-stack biz-verify').'<div class="cm-grid">';
+    $fromReport=[];
+    if(isset($_GET['source'])){
+        $source=cm_charge_order($sale,(int)$_GET['source']);
+        $sourceId=$source['report']['id'];
+        echo '<section class="biz-suggestions"><div class="cm-row"><h3>Удержания по отчёту №'.$sourceId.'</h3><a href="?report='.$sourceId.'">Вернуться к строкам</a></div>';
+        foreach($source['totals'] as $k=>$n)echo '<div class="cm-row"><span>'.h(CM_CHARGE_BUCKET[$k]).'</span><b>'.cm_rub($n).'</b></div>';
+        if($source['manual']||$source['info']||$source['credits'])cm_empty('Уточнить строк — '.$source['manual'].'. Справочных — '.$source['info'].'. Отдельно проверьте компенсации и итоговые суммы.');
+        if(isset($_GET['fill'])){
+            $values=array_replace($values,$source['allowed']);
+            $fromReport=['charge_id'=>$sourceId,'charge_digest'=>$source['digest']];
+            cm_empty('Подставлены суммы распознанных статей. Проверьте остальные расходы, укажите документ и подтвердите сверку.');
+            echo '<a href="?sale='.$sale.'&amp;source='.$sourceId.'">Вернуть исходные суммы</a>';
+        }elseif($source['allowed'])echo '<a class="cm-button" href="?sale='.$sale.'&amp;source='.$sourceId.'&amp;fill=1">Подставить суммы из отчёта</a>';
+        echo '</section>';
+    }
+    echo cm_form('fin_settle',['id'=>$sale,'version'=>$o['version']]+$fromReport,'cm-stack biz-verify').'<div class="cm-grid">';
     foreach(CM_REAL as $k=>$name)echo cm_field($k,$name,isset($values[$k])?cm_decimal($values[$k]):'','money');
     echo cm_field('reference','Номер отчёта или документа',$o['reference']??'').'</div>';
     echo '<div class="cm-row"><span>Прибыль до общих расходов</span><output data-sales="'.$o['revenue'].'" class="cm-price">'.cm_rub($o['profit']).'</output></div>';
@@ -44,7 +61,7 @@ $todo=count($orders)-$s['n']-count(array_filter($orders,fn($o)=>$o['state']==='c
 <?= cm_field('from','Дата начала',$filter['from'],'date').cm_field('to','Дата окончания',$filter['to'],'date').cm_select('channel','Магазин',[''=>'Все магазины']+$channels,$channel).cm_button('Сформировать отчёт') ?>
 </form>
 <section class="cm-sheet biz-summary">
-<h2>Результат продаж</h2><div class="cm-actions"><a href="<?= $href(['fin_export'=>1]) ?>">Скачать CSV</a><a class="cm-button" href="#expenses" data-expand="expenses">Добавить расход</a></div>
+<h2>Результат продаж</h2><div class="cm-actions"><a href="<?= $href(['compare'=>1]) ?>">Сравнить периоды</a><a href="<?= $href(['fin_export'=>1]) ?>">Скачать CSV</a><a class="cm-button" href="#expenses" data-expand="expenses">Добавить расход</a></div>
 <div class="biz-report">
 <div><small>Выручка</small><strong><?= cm_rub($s['revenue']) ?></strong><small>Получено заказов · <?= $s['n'] ?></small></div>
 <div><small>Возвраты</small><strong><?= cm_rub($s['returns']) ?></strong><small>Уже вычтены из выручки</small></div>
@@ -78,6 +95,11 @@ foreach($s['byChannel'] as $key=>$a): ?>
 </section>
 <?php return;endif ?>
 <section class="cm-sheet">
+<div class="cm-row"><div><h2>Сверка с площадками</h2><small>Загрузите удержания по заказам и проверьте расходы перед подтверждением.</small></div><a class="cm-button" href="<?= $href(['report'=>0]) ?>">Отчёты WB, Ozon и Маркета</a></div>
+<?php $fbo=cm_fbo_summary($filter);if($fbo['orders']): ?>
+<div class="cm-row"><div><h3>Со складов площадок</h3><small>Получено · <?= $fbo['delivered'] ?> на <?= cm_rub($fbo['amount']) ?>. Показаны отдельно от прибыли магазина.</small></div>
+<a href="<?= h(cm_page('fbo').'?'.http_build_query($filter)) ?>">Проверить заказы · <?= $fbo['orders'] ?></a></div>
+<?php endif ?>
 <details id="statement">
 <summary>Сверить несколько заказов по таблице</summary>
 <div class="cm-stack">

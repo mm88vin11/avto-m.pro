@@ -4,8 +4,8 @@ if (!defined('AVTOM')) exit;
 require_once __DIR__.'/core.php';
 require_once __DIR__.'/forms.php';
 require_once __DIR__.'/admin_actions.php';
-$tabs=['orders'=>'Заказы','stock'=>'Остатки','messages'=>'Вопросы и отзывы','returns'=>'Возвраты'];
-if(is_owner())$tabs=['finance'=>'Финансы','cost'=>'Цены и маржа']+$tabs+['suppliers'=>'Поставщики','purchase'=>'Закупки','cards'=>'Карточки','crm'=>'Клиенты и акции','jobs'=>'Очередь','connections'=>'Подключения'];
+$tabs=['orders'=>'Заказы','requests'=>'Запросы поставки','fbo'=>'Склады площадок','stock'=>'Остатки','messages'=>'Вопросы, отзывы и чаты','returns'=>'Возвраты'];
+if(is_owner())$tabs=['overview'=>'Рабочий день','finance'=>'Финансы','cost'=>'Цены и маржа']+$tabs+['inventory'=>'Сверить остатки','suppliers'=>'Поставщики','purchase'=>'Закупки','cards'=>'Карточки','crm'=>'Клиенты и акции','jobs'=>'Очередь','connections'=>'Подключения'];
 $tab=$a[1]??array_key_first($tabs);
 if(!isset($tabs[$tab])||count($a)>2)not_found();
 $actor=admin_user()['name'].' · №'.admin_user()['id'];
@@ -15,6 +15,18 @@ $why='';$result=[];$pid=0;
 try{
     if($sku!==''&&in_array($tab,['stock','cost','cards'],true))$pid=cm_product($sku);
     if($isPost&&a_require_post()){
+        if($tab==='orders'&&($_POST['task']??'')==='shipping_label'){
+            cm_require($id===cm_int($_POST['id']??'',1,2147483647),'Обновите заказ перед печатью.');
+            $pdf=cm_shipping_label($id);
+            cm_log('Запрос этикетки доставки',"Заказ №$id",$actor);
+            if($pdf===null){
+                flash('СДЭК готовит этикетку. Через несколько секунд нажмите «Скачать этикетку» в посылке.');
+                redirect(cm_page('orders').'?id='.$id,303);
+            }
+            private_headers();header('Content-Type: application/pdf');
+            header('Content-Disposition: attachment; filename="shipping-'.$id.'.pdf"');
+            echo $pdf;exit;
+        }
         $result=cm_admin_action($_POST,$actor);
         if(isset($result['redirect'])){
             flash($result['text']??'Изменения сохранены.');
@@ -27,7 +39,10 @@ try{
         }
     }
     if(!empty($_GET['wh_export'])&&is_owner()&&!$isPost)cm_warehouse_download($tab);
+    if($tab==='fbo'&&isset($_GET['fbo_export'])&&is_owner()&&!$isPost)cm_fbo_export($_GET);
+    if(isset($_GET['charge_export'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_charge_csv((int)($_GET['report']??0));
     if(isset($_GET['fin_export'])&&is_owner()&&!$isPost)cm_fin_export($tab,$_GET);
+    if($tab==='cards'&&!$isPost&&isset($_GET['staged']))cm_media_preview($pid,(int)($_GET['draft']??0),(string)$_GET['staged']);
     if($tab==='cards'&&isset($_GET['render'],$_GET['draft'])&&!$isPost)cm_render_card($pid,(int)$_GET['draft'],cm_int($_GET['render'],0,6));
     if($tab==="cards"&&isset($_GET["slides"])) cm_download_slides($pid,(int)$_GET["slides"]);
     if(isset($_GET['print'])&&$tab==='orders'){
@@ -43,7 +58,7 @@ try{
 }catch(Throwable $e){$why=cm_safe($e);}
 a_head('Продажи','/commerce');
 echo '<div class="cm"><div class="cm-top"><h1>'.h($tabs[$tab]).'</h1>';
-if(is_owner()&&($count=q_val("SELECT COUNT(*) FROM cm_job WHERE state='review'")))echo '<a href="/admin/commerce/jobs">Требуют проверки · '.$count.'</a>';
+if(is_owner()&&$tab!=='overview'&&($count=q_val("SELECT COUNT(*) FROM cm_job WHERE state='review'")))echo '<a href="/admin/commerce/jobs?state=review">Требуют проверки · '.$count.'</a>';
 echo '</div>';
 cm_business_nav($tabs,$tab);
 if($why)echo '<p class="cm-warning" role="alert">'.h($why).'</p>';

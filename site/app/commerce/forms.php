@@ -50,7 +50,7 @@ function cm_customer_order(array $o):void {
     if($o['discount']||$o['bonus']||$o['freight'])cm_empty('Скидка '.cm_rub($o['discount']).' · Бонусы '.cm_rub($o['bonus']).' · Доставка '.cm_rub($o['freight']));
     cm_refund_list($id);
     cm_timeline($id);
-    if($o['tracking'])echo '<p>Заявка на доставку №'.h($o['tracking']).'</p>';
+    if($o['market']==='site'&&$o['delivery']!=='pickup')cm_shipping_summary($o);
     if($o['payment']==='pending'&&$o['method']!=='offline'){
         $invoice=q_one("SELECT id,state,url FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$id]);
         if(!$invoice||$invoice['url'])echo cm_form('pay',['id'=>$id],'cm-row').cm_end('Оплатить '.cm_rub($o['total']));
@@ -64,7 +64,7 @@ function cm_customer_order(array $o):void {
 function cm_destination(array $o):string {
     $label=cm_delivery_name($o);
     if($o['address']==='')return $label;
-    return str_starts_with($o['address'],$label.' · ПВЗ ')?$o['address']:$label.' · '.$o['address'];
+    return str_starts_with($o['address'],$label.' · ПВЗ ')?$o['address']:$label.' · '.(!empty($o['shipping_postcode'])?$o['shipping_postcode'].', ':'').$o['address'];
 }
 function cm_timeline(int $sale):void {
     $events=q_all('SELECT * FROM cm_history WHERE sale=? ORDER BY id DESC',[$sale]);

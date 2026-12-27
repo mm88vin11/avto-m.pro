@@ -162,13 +162,3 @@ function cm_fin_cycle():void {
         }
     });
 }
-function cm_business_nav(array $tabs,string $tab):void {
-    echo '<nav class="biz-nav" aria-label="Управление продажами">';
-    foreach([['finance','cost'],['orders','returns','messages','crm'],['stock','purchase','suppliers','cards'],['jobs','connections']] as $keys){
-        $group=array_intersect($keys,array_keys($tabs));if(!$group)continue;
-        echo '<div>';
-        foreach($group as $key)echo '<a href="'.cm_page($key).'"'.($tab===$key?' aria-current="page"':'').'>'.h($tabs[$key]).'</a>';
-        echo '</div>';
-    }
-    echo '</nav>';
-}

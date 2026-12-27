@@ -65,7 +65,11 @@ try{
     check($feed['warehouse']===100&&$feed['order']===true&&$feed['stock']===true&&!$feed['publish']);
     check($feed['since']===strtotime($channel['since'])&&$feed['categories'][999]['category']===73);
     $shop=q_ins('integration_shops',['name'=>'Test connector','kind'=>'mp']);
-    $execute(['key'=>"ym.$shop",'campaign'=>333]+$channel);
+    $execute(['key'=>"ozon.$shop",'warehouse'=>'1020003080073000']+$channel);
+    check(cm_feed('ozon',$shop)['warehouse']===1020003080073000);
+    reject(fn()=>$execute(['key'=>"ozon.$shop",'warehouse'=>'9223372036854775808']+$channel));
+    reject(fn()=>$execute(['key'=>"ym.$shop",'campaign'=>333]+$channel));
+    $execute(['key'=>"ym.$shop",'campaign'=>333,'stock'=>0]+$channel);
     check(cm_feed('ym',$shop)['campaign']===333&&cm_feed('wb',0)['warehouse']===100);
     reject(fn()=>$execute(['key'=>"avito.$shop"]+$channel));
     $execute(['key'=>'avito.0','review'=>1,'reply'=>1]+$channel);

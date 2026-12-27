@@ -13,7 +13,7 @@ function cm_conn_seller(string $kind,int $shop,array $ops):array {
             $secret=(!$shop&&cfg('avito_client_secret'))||(!empty($s['secret'])&&is_file(cfg('data_dir').'/salt.txt')&&avito_secret_dec($s['secret'])!=='');
             if(!$client||!$secret)$warn[]='Проверьте ключи Авито';
             if(array_intersect($ops,['stock','reply'])&&cfg('avito_hold'))$warn[]='Отправка в Авито приостановлена на сервере';
-            if(array_intersect($ops,['question','publish']))$warn[]='Для публикации и чатов используйте раздел Авито';
+            if(array_intersect($ops,['question','publish']))$warn[]='Для публикации используйте раздел «Авито», для диалогов выберите «Сообщения Авито»';
             return $warn;
         }
         $a=mp_api_for_shop($shop);
@@ -48,7 +48,7 @@ function cm_preflight():array {
     foreach(cm_cfg('channels',[]) as $key=>$c){
         if(!preg_match('/^(wb|ozon|ym|avito)\.(\d+)$/D',$key,$m)||!is_array($c)){$warn[]='Исправьте идентификатор магазина в channels';continue;}
         $kind=$m[1];$shop=(int)$m[2];
-        $ops=array_keys(array_filter(array_intersect_key($c,CM_CONN_FEATURES)));
+        $ops=array_keys(array_filter(array_intersect_key($c,cm_conn_features($kind))));
         $channels[$key]=$ops;
         if(!$ops)continue;
         $name=CM_MARKETS[$kind].' · №'.$shop;
@@ -66,13 +66,10 @@ function cm_preflight():array {
     }
     foreach(cm_cfg('payments',[]) as $k=>$v)if(!empty($v['enabled'])){
         $label=CM_CONN_PAYMENTS[$k]??'Онлайн-оплата';
-        $valid=match($k){
-            'yoo'=>!empty($v['shop'])&&!empty($v['secret']),
-            'yandex'=>!empty($v['merchant'])&&!empty($v['key']),
-            'ozon'=>cm_conn_adapter($v)&&!empty($v['token'])&&!empty($v['hosts']),
-            default=>false
-        };
-        if(!$valid)$warn[]="$label — проверьте реквизиты";
+        if(!cm_billing_mode($k,$v))$warn[]="$label — способ недоступен, проверьте режим сайта и реквизиты платёжной среды";
+        elseif(!cm_billing_ready($k,$v))$warn[]="$label — проверьте реквизиты, настройки чеков и домены оплаты";
+        if(!empty($v['refund_api']))$warn[]=empty($v['refund_confirm'])?"$label — для возвратов подтвердите условия договора":"$label — включены возвраты владельцем, проверьте права, чеки и проверку статусов";
+        if(!empty($v['receipt']))$warn[]="$label — сверьте с кассой чеки, коды НДС и окончательный расчёт";
         if(!empty($v['sandbox']))$warn[]="$label — проверьте тестовый режим и ключи";
     }
     $delivery=['Самовывоз'];
@@ -81,6 +78,7 @@ function cm_preflight():array {
         $label=CM_CONN_DRIVERS[$driver]??'Доставка';
         if(count(cm_methods())===1)$warn[]="$label — подключите онлайн-оплату";
         $valid=match($driver){
+            'cdek-v2'=>cm_cdek_ready($v),
             'ozon-delivery'=>!empty($v['point_id'])&&!empty($v['shipment_method_id'])&&!empty($v['client'])&&!empty($v['secret']),
             'yandex-express'=>!empty($v['sender']['address']['fullname'])&&!empty($v['sender']['contact']['name'])&&!empty($v['sender']['contact']['phone'])&&!empty($v['token']),
             default=>cm_conn_adapter($v)&&!empty($v['token'])

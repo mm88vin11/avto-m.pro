@@ -5,10 +5,17 @@ function cm_admin_action(array $v,string $actor):array {
     $op=(string)($v['task']??'');
     $id=(int)($v['id']??0);
     $shop=(int)($v['shop']??0);$m=(string)($v['market']??'');
+    if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
-    if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','request','return','parcel'],true),'Это действие доступно владельцу.');
+    if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','return','parcel'],true),'Это действие доступно владельцу.');
+    if(str_starts_with($op,'payback_'))return cm_payback_action($v,$actor);
+    if(str_starts_with($op,'inventory_'))return cm_inventory_action($v,$actor);
+    if(str_starts_with($op,'fbo_'))return cm_fbo_action($v,$actor);
     if(str_starts_with($op,'conn_'))return cm_connections_action($v,$actor);
     if(str_starts_with($op,'wh_'))return cm_warehouse_action($v,$actor);
+    if(str_starts_with($op,'plan_'))return cm_plan_action($v,$actor);
+    if(str_starts_with($op,'mkt_'))return cm_marketing_action($v,$actor);
+    if(str_starts_with($op,'charge_'))return cm_charge_action($v,$actor);
     if(str_starts_with($op,'fin_'))return cm_fin_action($v,$actor);
     switch($op){
         case 'stock':
@@ -68,35 +75,20 @@ function cm_admin_action(array $v,string $actor):array {
             cm_require(($v['state']??'')!=='closed','Проверьте возврат денег и поступление товара.');
             cm_return_update($id,$v['state'],$actor);break;
         case 'reply':
-            cm_reply($id,$v['answer']);return ['text'=>'Ответ в очереди. Статус изменится после подтверждения площадки.'];
+            cm_reply($id,$v['answer'],$actor);return ['text'=>'Ответ в очереди. Статус изменится после подтверждения площадки.'];
         case 'template':
             q('INSERT INTO cm_template(title,body) VALUES(?,?) ON CONFLICT(title) DO UPDATE SET body=excluded.body',[cm_text($v['title'],80),cm_text($v['body'],1500)]);break;
         case 'coupon':cm_coupon($v['code'],$v['percent'],$v['expires'],cm_int($v['quota'],1));break;
-        case 'campaign':
-            cm_require(isset($v['confirm']),'Подтвердите рассылку.');
-            $n=cm_campaign($v['batch'],$v['subject'],$v['body'],$v['code'],cm_cents($v['bonus']));
-            cm_log('Рассылка',"$n получателей",$actor);
-            return ['text'=>"Писем поставлено в очередь — $n."];
+        case 'campaign':throw new DomainException('Сначала проверьте получателей и бюджет в разделе рассылок.');
         case 'bonus':
             $points=cm_cents($v['bonus']);cm_require($points>0,'Укажите сумму.');
             cm_entry($id,null,'Бонус от магазина',0,$points,'gift:'.$id.':'.cm_text($v['nonce'],32));break;
         case 'retry':
             cm_require(!empty($v['checked']),'Сначала убедитесь, что операция ещё не выполнена.');
-            q("UPDATE cm_job SET state='pending', next=?, error='',attempts=0 WHERE id=? AND state='review'",[time(),$id]);break;
-        case 'request':
-            q_upd('cm_request',['state'=>'done'],$id);break;
-        case 'parcel':
-            $o=cm_order($id);
-            cm_require($o['market']==='site'&&$o['delivery']!=='pickup'&&!$o['tracking'],'Проверьте доставку.');
-            $phone=preg_replace('/[\s()\-]/','',$v['phone']);
-            cm_require(preg_match('/^\+[1-9]\d{9,14}$/D',$phone),'Проверьте номер получателя с кодом страны.');
-            q('INSERT OR REPLACE INTO cm_parcel(sale,recipient,phone,length,width,height,weight) VALUES(?,?,?,?,?,?,?)',
-                [$id,cm_text($v['recipient'],80),$phone,cm_int($v['length'],1,500),cm_int($v['width'],1,500),cm_int($v['height'],1,500),cm_int($v['weight'],1,100000)]);
-            break;
-        case 'delivery':
-            $o=cm_order($id);
-            cm_require(q_val('SELECT sale FROM cm_parcel WHERE sale=?',[$id])&&$o['state']==='packed'&&$o['payment']==='paid'&&!$o['tracking'],'Сначала сохраните данные посылки и проверьте оплату и сборку.');
-            cm_queue('delivery',"delivery:$id",compact('id'));break;
+            cm_retry_job($id,$actor);
+            return ['text'=>'Операция снова в очереди.'];
+        case 'parcel':case 'delivery':case 'shipping_quote':case 'shipping_status':case 'shipping_reconcile':
+            return cm_shipping_action($v,$actor);
         case 'card_edit':
             $d=cm_card_edit($id,cm_int($v['draft'],1,2147483647),$v,$actor);
             return ['redirect'=>cm_page('cards').'?sku='.rawurlencode(cm_item($id)['sku']).'&draft='.$d,'text'=>'Новая версия сохранена. Текст на сайте не изменился.'];
@@ -111,15 +103,34 @@ function cm_admin_action(array $v,string $actor):array {
             if(!empty($v['barcode']))$input['barcode']=cm_text($v['barcode'],32);
             if(($v['vat']??'')!=='')$input['vat']=$v['vat'];
             if(!empty($v['draft']))$input['draft']=cm_int($v['draft'],1,2147483647);
+            $input['album']=$v['album']??'gallery';
+            cm_require(is_string($input['album'])&&isset(CM_ALBUM[$input['album']]),'Выберите вариант фотографий.');
+            if($input['album']!=='gallery'){
+                $input['slides_version']=cm_int($v['slides_version']??0,1,2147483647);
+                $input['assets']=cm_media_stage($id,$input['slides_version'],array_keys((array)($v['include_slide']??[])));
+            }
             $payload=cm_publication($id,$m,$shop,$input);
+            $images=cm_media_images($id,$input);
             $token=cm_id();
-            $_SESSION['cm_preview']=['token'=>$token,'market'=>$m,'shop'=>$shop,'product'=>$id,'input'=>$input,'digest'=>hash('sha256',cm_json($payload)),'at'=>time()];
-            return compact('payload','token','m','shop');
+            $_SESSION['cm_preview']=['token'=>$token,'market'=>$m,'shop'=>$shop,'product'=>$id,'input'=>$input,'digest'=>cm_publication_digest($id,$m,$input,$payload),'at'=>time(),'actor'=>$actor];
+            return compact('payload','token','m','shop','images','input');
         case 'publish':
             $job=$_SESSION['cm_preview']??[];
             cm_require($job&&hash_equals($job['token'],$v['token'])&&time()-$job['at']<1800,'Повторите предпросмотр карточки.');
             cm_require(!empty(cm_feed($job['market'],$job['shop'])['publish']),'Публикация в этом магазине не подключена.');
-            cm_queue('publish','publish:'.$job['market'].':'.$job['shop'].':'.$job['digest'],$job);
+            cm_tx(function()use($job){
+                $uniq='publish:'.$job['market'].':'.$job['shop'].':'.$job['digest'];
+                $state=q_val('SELECT state FROM cm_job WHERE uniq=?',[$uniq]);
+                cm_require(!$state,match($state){
+                    'done'=>'Эта версия уже принята площадкой. Проверьте её статус в магазине.',
+                    'review'=>'Задание уже есть в очереди. Проверьте ответ площадки перед повтором.',
+                    default=>'Эта версия уже в очереди. Повторное задание не создано.'});
+                $data=cm_publication($job['product'],$job['market'],$job['shop'],$job['input']);
+                cm_require(hash_equals($job['digest'],cm_publication_digest($job['product'],$job['market'],$job['input'],$data)),
+                    'Карточка изменилась. Заново проверьте её перед отправкой.');
+                cm_queue('publish',$uniq,$job);
+                cm_publication_record($job,'queued');
+            });
             unset($_SESSION['cm_preview']);
             return ['text'=>'Карточка в очереди. Проверьте приём задания и модерацию у площадки.'];
         default:throw new DomainException('Проверьте выбранную операцию.');

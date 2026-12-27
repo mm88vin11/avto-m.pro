@@ -79,41 +79,45 @@ function cm_coupon(string $code,string $percent,string $date,int $quota):void {
     cm_require(!q_val('SELECT code FROM cm_coupon WHERE code=?',[$code]),'Промокод уже есть в списке.');
     q_ins('cm_coupon',compact('code','bp','expires')+['quota'=>cm_int($quota,1)]);
 }
+// Compatibility for existing internal callers. Admin launches require a checked preview.
 function cm_campaign(string $batch,string $subject,string $body,string $code,int $bonus):int {
-    $subject=cm_text($subject,120);$body=cm_text($body,3000);
-    cm_require(!preg_match('/[\r\n]/',$subject)&&preg_match('/^[a-f0-9]{32}$/D',$batch),'Проверьте тему и повторите отправку.');
-    if($code!==''){
-        $coupon=q_one('SELECT * FROM cm_coupon WHERE code=? AND expires>=? AND quota>0',[cm_code($code),time()]);
-        cm_require($coupon,'Выберите действующий промокод.');
-        $body.="\nПромокод ".$coupon['code'].' на '.cm_decimal($coupon['bp']).'% до '.date('d.m.Y',$coupon['expires']).'.';
-    }
-    if($bonus)$body.="\nНачислено бонусов на ".cm_rub($bonus).'.';
-    return cm_tx(function()use($batch,$subject,$body,$bonus){
-        $n=0;
-        foreach(q('SELECT id FROM cm_customer WHERE consent=1 AND verified=1') as $row){
-            $customer=$row['id'];$ref="campaign:$batch:$customer";
-            if($bonus)cm_entry($customer,null,'Бонусы по акции',0,$bonus,$ref);
-            cm_queue('email',$ref,compact('customer','subject')+['text'=>$body,'marketing'=>true,'url'=>'/account/profile']);$n++;
-        }
-        return $n;
+    cm_require(preg_match('/^[a-f0-9]{32}$/D',$batch)&&$bonus>=0,'Проверьте параметры рассылки.');
+    return cm_tx(function()use($batch,$subject,$body,$code,$bonus){
+        $old=q_val('SELECT audience FROM cm_mkt_campaign WHERE batch=?',[$batch]);
+        if($old!==null)return $old;
+        $input=cm_marketing_input(compact('subject','body','code')+['bonus'=>cm_decimal($bonus)]);
+        $view=cm_marketing_snapshot($input);
+        cm_marketing_launch(compact('batch','input')+['actor'=>'Система']+$view,true);
+        return $view['count'];
     });
 }
 function cm_send_email(array $payload):bool {
+    if(isset($payload['campaign_id']))return cm_marketing_send($payload['campaign_id'],$payload['customer']);
     $c=q_one('SELECT * FROM cm_customer WHERE id=?',[$payload['customer']]);
     if(!$c||(!empty($payload['marketing'])&&(!$c['verified']||!$c['consent'])))return false;
-    if(str_contains($payload['url'],'?token=')){
+    if(empty($payload['marketing'])&&str_contains($payload['url'],'?token=')){
         $token=substr($payload['url'],strpos($payload['url'],'?token=')+7);
         if(!q_val('SELECT 1 FROM cm_token WHERE digest=? AND customer=? AND expires>=?',[hash('sha256',$token),$c['id'],time()]))return false;
     }
     cm_require(CM_CANONICAL||cfg('dev'),'Укажите постоянный HTTPS-адрес сайта.');
-    $url=site_url($payload['url']);
-    $link=empty($payload['marketing'])?'Открыть на сайте':'Настроить подписку или отписаться';
-    $html='<p>'.nl2br(h($payload['text'])).'</p><a href="'.h($url).'">'.$link.'</a>';
-    if(cfg('dev')&&cm_cfg('mailer') instanceof Closure) return cm_cfg('mailer')($c['email'],$payload['subject'],$html);
-    cm_require(cm_cfg('mail')===true&&cm_cfg('network')===true,'Почта не подключена. Проверьте SMTP и разрешение на отправку.');
-    $error=mail_send($c['email'],$payload['subject'],$html,$payload['text']."\n".$url);
-    cm_require(!$error,'Почтовый сервер не подтвердил отправку. Проверьте SMTP.');
+    if(!empty($payload['marketing'])){
+        if($c['consent_version']!==($payload['version']??0))return false;
+        $url=cm_marketing_link($c);
+        if(!$url)return false;
+    }else $url=site_url($payload['url']);
+    cm_deliver_email($c['email'],$payload['subject'],$payload['text'],$url,!empty($payload['marketing']));
     return true;
+}
+function cm_deliver_email(string $email,string $subject,string $body,string $url,bool $marketing):void {
+    $link=$marketing?'Отписаться от рассылки':'Открыть на сайте';
+    $html='<p>'.nl2br(h($body)).'</p><a href="'.h($url).'">'.$link.'</a>';
+    if(cfg('dev')&&cm_cfg('mailer') instanceof Closure){
+        cm_require(cm_cfg('mailer')($email,$subject,$html),'Почта не подтвердила отправку.');
+        return;
+    }
+    cm_require(cm_cfg('mail')===true&&cm_cfg('network')===true,'Почта не подключена. Проверьте SMTP и разрешение на отправку.');
+    $error=mail_send($email,$subject,$html,$body."\n\n".$link."\n".$url);
+    cm_require(!$error,'Почтовый сервер не подтвердил отправку. Проверьте SMTP.');
 }
 
 // The public page only queues exact article/brand pairs. Credentials and source

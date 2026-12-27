@@ -7,8 +7,8 @@ const CM_CONN_KEY='commerce.connections.v1';
 const CM_CONN_ERROR='Не удалось открыть настройки продаж. Обмен остановлен. Проверьте OpenSSL и восстановите исходную пару базы и файла salt.txt.';
 const CM_CONN_FEATURES=['order'=>'Получать заказы','question'=>'Получать вопросы','review'=>'Получать отзывы',
     'stock'=>'Обновлять остатки','reply'=>'Отправлять ответы','publish'=>'Публиковать карточки'];
-const CM_CONN_PAYMENTS=['yoo'=>'ЮKassa и СБП','yandex'=>'Яндекс Пэй','ozon'=>'Ozon Pay'];
-const CM_CONN_DRIVERS=['ozon-delivery'=>'Ozon Доставка','yandex-express'=>'Яндекс Доставка','bridge'=>'Адаптер доставки'];
+const CM_CONN_PAYMENTS=['yoo'=>'ЮKassa и СБП','yandex'=>'Яндекс Пэй','ozon-checkout'=>'Ozon Pay Checkout','ozon'=>'Ozon Pay через адаптер'];
+const CM_CONN_DRIVERS=['cdek-v2'=>'СДЭК API v2','ozon-delivery'=>'Ozon Доставка','yandex-express'=>'Яндекс Доставка','bridge'=>'Адаптер доставки'];
 
 function cm_conn_key(bool $create):string {
     $salt=secret_salt($create);
@@ -140,7 +140,7 @@ function cm_supplier_rest_offer(array $api,string $sku,string $brand):array {
     return $matches[0];
 }
 function cm_conn_features(string $market):array {
-    return $market==='avito'?array_diff_key(CM_CONN_FEATURES,['question'=>0,'publish'=>0]):CM_CONN_FEATURES;
+    return $market==='avito'?array_diff_key(CM_CONN_FEATURES,['question'=>0,'publish'=>0])+['chat'=>'Получать сообщения Авито']:CM_CONN_FEATURES+['accruals'=>'Читать отчёты об удержаниях по заказам','fbo'=>'Получать заказы со складов площадки без списания в магазине'];
 }
 function cm_conn_tick(array $v,string $name):bool {
     return in_array($v[$name]??null,['1',1],true);
@@ -177,7 +177,7 @@ function cm_conn_channel(array $v,string $key,array $cfg,array &$patch):void {
     if($v['task']==='conn_channel'){
         $next=[];
         foreach(cm_conn_features($market) as $flag=>$_)$next[$flag]=cm_conn_tick($v,$flag);
-        cm_require($market!=='avito'||(!isset($v['publish'])&&!isset($v['question'])),'Для публикации и чатов откройте раздел Авито.');
+        cm_require($market!=='avito'||(!isset($v['publish'])&&!isset($v['question'])),'Для размещения объявлений перейдите в раздел «Авито», для переписки выберите «Сообщения Авито».');
         if(in_array(true,$next,true))cm_conn_confirm($v);
         if($market==='avito')$next+=['question'=>false,'publish'=>false];
         $next['since']=cm_conn_since($v['since']??'');
@@ -185,7 +185,7 @@ function cm_conn_channel(array $v,string $key,array $cfg,array &$patch):void {
         $location=$market==='ym'?'campaign':'warehouse';
         if($market!=='avito'){
             $id=$v[$location]??'';
-            $next[$location]=cm_int($id===''?0:$id,0,999999999999);
+            $next[$location]=in_array($id,['',0,'0'],true)?0:cm_inventory_id($id);
             cm_require((!$next['order']&&!$next['stock'])||$next[$location],'Укажите ID склада или кампании для обмена заказами и остатками.');
             // Order matching also uses bindings with stock transmission disabled.
             if($next[$location]&&($next['stock']||$next['order']||$next[$location]!==($old[$location]??0))){
@@ -198,6 +198,7 @@ function cm_conn_channel(array $v,string $key,array $cfg,array &$patch):void {
         if($next['since']!==($old['since']??0)||($next[$location]??0)!==($old[$location]??0)){
             q('DELETE FROM cm_sync WHERE name=?',[$key.'.order']);
         }
+        if($market==='ym')cm_inventory_require_ym((int)$m[2],$old,$next);
         $patch['channels'][$key]=$next;
         return;
     }
@@ -254,17 +255,42 @@ function cm_conn_payment(array $v,string $key,array $cfg,array &$patch):void {
     $delta['enabled']=cm_conn_tick($v,'enabled');
     if($key!=='ozon')$delta['sandbox']=cm_conn_tick($v,'sandbox');
     if($key==='yoo')$delta['sbp']=cm_conn_tick($v,'sbp');
-    $keys=match($key){'yoo'=>['shop','secret'],'yandex'=>['merchant','key'],'ozon'=>['token']};
+    $keys=match($key){'yoo'=>['shop','secret'],'yandex'=>['merchant','key'],'ozon-checkout'=>['access','secret'],'ozon'=>['token']};
     foreach($keys as $k)cm_conn_secret($v,$k,$delta);
+    if($key==='ozon-checkout')cm_conn_secret($v,'notification_secret',$delta);
+    if($key!=='ozon'){
+        $delta['refund_api']=cm_conn_tick($v,'refund_api');
+        $delta['refund_confirm']=$delta['refund_api']&&cm_conn_tick($v,'refund_confirm');
+        if($delta['enabled']&&$delta['refund_api']){
+            cm_require($delta['refund_confirm'],'Подтвердите договор и порядок оформления возвратов.');
+            cm_require($key!=='yandex'||!cm_conn_tick($v,'receipt'),'Для Яндекс Пэй с передачей чека возврат оформляют в кабинете оператора.');
+        }
+        $delta['receipt']=cm_conn_tick($v,'receipt');
+        $delta['receipt_confirm']=$delta['receipt']&&cm_conn_tick($v,'receipt_confirm');
+        $codes=cm_billing_vats($key);
+        foreach(['vat','delivery_vat'] as $k){
+            $delta[$k]=cm_text($v[$k]??'',20,true);
+            if($delta['receipt'])cm_require(isset($codes[$delta[$k]]),'Выберите коды НДС для товаров и доставки по договору.');
+        }
+        if($delta['receipt']&&$delta['enabled'])cm_require($delta['receipt_confirm'],'Подтвердите условия передачи чеков по договору.');
+    }
     if($delta['enabled']){
         cm_conn_confirm($v);
         cm_conn_required($delta+$old,$keys);
-        if($key==='ozon')cm_require(cm_conn_adapter($old)&&!empty($old['hosts'])&&is_array($old['hosts']),
+        cm_require(cm_billing_mode($key,$delta+$old),'Сверьте режим и платёжные ключи. На стенде разрешены тестовые платежи, на рабочем сайте — рабочие.');
+        if($key==='ozon-checkout')cm_require(cm_billing_hosts($old),
+            'Сначала укажите в закрытой конфигурации разрешённые домены страницы Ozon Pay Checkout.');
+        if($key==='ozon')cm_require(cm_conn_adapter($old)&&cm_billing_hosts($old),
             'Для Ozon Pay на сервере нужны адрес адаптера и разрешённые домены банка.');
     }
 }
 function cm_conn_delivery(array $v,string $key,array $cfg,array &$patch):string {
     $routes=cm_conn_routes($cfg);
+    if($key==='new-cdek'){
+        $key='cdek-'.strtolower(cm_cdek_point($v['point']??''));
+        cm_require(!isset($routes[$key]),'Для этого ПВЗ уже есть способ доставки. Откройте его в списке.');
+        $routes[$key]=cm_conn_templates()['delivery']['cdek-v2'];
+    }
     if($key==='new-ozon'){
         $key='ozon-'.cm_int($v['point_id']??'',1,99999999999);
         cm_require(!isset($routes[$key]),'Для этого ПВЗ уже есть способ доставки. Откройте его в списке.');
@@ -281,7 +307,19 @@ function cm_conn_delivery(array $v,string $key,array $cfg,array &$patch):string 
     $delta['label']=cm_text($v['label']??'',120);
     cm_require(!preg_match('/[\r\n]/',$delta['label']),'Введите название доставки в одну строку.');
     $delta['price']=cm_decimal(cm_cents(cm_text($v['price']??'',14)));
-    if($driver==='ozon-delivery'){
+    if($driver==='cdek-v2'){
+        foreach(['client','secret'] as $k)cm_conn_secret($v,$k,$delta);
+        foreach(['from_code','tariff'] as $k)$delta[$k]=cm_int(($v[$k]??'')===''?0:$v[$k],0,2147483647);
+        $delta['limit']=cm_decimal(cm_cents(cm_text($v['limit']??'',14)));
+        $delta['point']=($v['point']??'')===''?'':cm_cdek_point($v['point']);
+        $delta['address']=cm_text($v['address']??'',255,true);
+        $delta['contact']=cm_text($v['contact']??'',80,true);
+        $delta['phone']=cm_text($v['phone']??'',40,true);
+        if($delta['enabled']){
+            $delta['phone']=cm_phone($delta['phone']);
+            cm_cdek_config($delta+$old);
+        }
+    }elseif($driver==='ozon-delivery'){
         foreach(['client','secret'] as $k)cm_conn_secret($v,$k,$delta);
         foreach(['point_id','shipment_method_id'] as $k)$delta[$k]=cm_int(($v[$k]??'')===''?0:$v[$k],0,99999999999);
         $delta['limit']=cm_decimal(cm_cents(cm_text($v['limit']??'',14)));

@@ -18,17 +18,17 @@ try{
             if($method==='POST'){
                 ++$posts;$issued=$body;
                 if($mode==='reject')throw new CmRequestRejected('Declined');
-                if($mode==='invalid')return ['id'=>'invalid-url','confirmation'=>['confirmation_url'=>'https://bad.invalid/']];
+                if($mode==='invalid')return ['id'=>'invalid-url','test'=>false,'status'=>'pending','metadata'=>$issued['metadata'],'amount'=>$issued['amount'],'recipient'=>['account_id'=>'pay-fixture'],'confirmation'=>['confirmation_url'=>'https://bad.invalid/']];
                 throw new CmTransient('Timeout after request');
             }
             check($method==='GET');++$reads;
             if(str_contains($url,'yandex.ru/')){
                 check(str_ends_with($url,'/'.$issued['orderId']));
-                return ['data'=>['order'=>['paymentStatus'=>'CAPTURED']+$issued]];
+                return ['data'=>['order'=>['merchantId'=>'fixture','paymentStatus'=>'CAPTURED']+$issued]];
             }
             $meta=$issued['metadata'];
             if($wrong)$meta['sale']='999999';
-            return ['id'=>basename($url),'recipient'=>['account_id'=>'pay-fixture'],'amount'=>$issued['amount'],
+            return ['id'=>basename($url),'test'=>false,'recipient'=>['account_id'=>'pay-fixture'],'amount'=>$issued['amount'],
                 'confirmation'=>['confirmation_url'=>'https://yookassa.ru/payment/recovered'],
                 'metadata'=>$meta,'status'=>$status,'paid'=>$status==='succeeded'];
         }

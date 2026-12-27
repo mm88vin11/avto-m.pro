@@ -16,9 +16,14 @@
     toggle.type='button';
     toggle.className='cm-button biz-open';
     toggle.setAttribute('aria-expanded','false');
-    toggle.textContent='Разделы продаж ▾';
+    toggle.setAttribute('aria-controls',menu.id);
+    toggle.textContent='Разделы продаж';
     menu.before(toggle);
-    toggle.onclick=()=>toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded')!=='true'));
+    const setOpen=open=>toggle.setAttribute('aria-expanded',String(open));
+    toggle.onclick=()=>setOpen(toggle.getAttribute('aria-expanded')!=='true');
+    menu.addEventListener('keydown',ev=>{
+      if(ev.key==='Escape'&&toggle.offsetWidth){setOpen(false);toggle.focus();}
+    });
   }
   const all = document.querySelector('[data-price-all]');
   if (all) {
@@ -85,7 +90,14 @@
     const price=(inp.value===''?Number(inp.dataset.current):val('price'));
     if (Number.isNaN(price)) return show({},'Проверьте пробную цену.');
     const p=price||recommended;
-    const expenses=fixed+charge(p,rate), profit=p-cost-expenses, discount=profit>=charge(p,target)?Math.max(0,p-minPrice):0;
+    let safeFloor=minPrice;
+    if(rate && target){
+      const guaranteed=ceil((cost+fixed+1)*10000/(10000-rate-target));
+      for(let test=guaranteed-1;test>minPrice;test--){
+        if(test-cost-fixed-charge(test,rate)<charge(test,target)){safeFloor=test+1;break;}
+      }
+    }
+    const expenses=fixed+charge(p,rate), profit=p-cost-expenses, discount=profit>=charge(p,target)?Math.max(0,p-safeFloor):0;
     show({price:p,cost,expenses,reserve,profit,margin:100*profit/p,roi:100*profit/cost,median,recommended,markupPrice,minPrice,breakEven,discount},
       profit<charge(p,target) ? 'Цена ниже целевой маржи. Проверьте рекомендацию и округление.' :
       'Целевая маржа достигнута. Скидка до '+fmt(discount)+' сохранит её.');

@@ -19,6 +19,8 @@ function cm_api(string $m,int $shop,string $method,string $path,?array $data=nul
     if($m==='wb'){
         cm_require(!empty($a['wb_token']),'Подключите ключ Wildberries.');
         $host=match(true){
+            str_starts_with($path,'/api/finance/')=>'finance-api',
+            str_starts_with($path,'/api/v1/supplier/')=>'statistics-api',
             str_starts_with($path,'/api/v1/tariffs/')=>'common-api',
             str_starts_with($path,'/api/v1/')=>'feedbacks-api',
             str_starts_with($path,'/content/')=>'content-api',default=>'marketplace-api'};
@@ -38,6 +40,7 @@ function cm_api(string $m,int $shop,string $method,string $path,?array $data=nul
 function cm_stock_send(array $job):bool {
     $l=q_one('SELECT l.*,s.qty,s.buffer,s.revision,p.sku FROM cm_link l JOIN cm_stock s ON s.product=l.product JOIN products p ON p.id=l.product WHERE l.id=?',[$job['link']]);
     if(!$l||!$l['enabled']||$l['revision']!==$job['revision'])return false;
+    if(isset($job['inventory'])&&!cm_inventory_guard($job,$l))return false;
     $qty=max(0,$l['qty']-$l['buffer']);$wh=(int)$l['warehouse'];$remote=$l['remote'];$m=$l['market'];$shop=$l['shop'];
     $cfg=cm_feed($m,$shop);
     cm_require(!empty($cfg['stock']),'Передача остатков отключена для этого магазина.');
@@ -50,12 +53,14 @@ function cm_stock_send(array $job):bool {
         $items=array_filter($r['items']??[],fn($v)=>($v['offer_id']??'')===$remote&&!empty($v['id']));
         cm_require(count($items)===1,'Проверьте привязку товара Ozon.');
         $pid=(int)reset($items)['id'];
+        if(isset($job['inventory']))cm_require($pid===($job['target']['product_id']??null),'У товара Ozon изменился идентификатор. Повторите сверку.');
         $r=cm_api($m,$shop,'POST','/v2/products/stocks',['stocks'=>[['product_id'=>$pid,'offer_id'=>$remote,'stock'=>$qty,'warehouse_id'=>$wh]]]);
         $record=$r['result'][0]??[];
         cm_require(!empty($record['updated'])&&empty($record['errors'])&&(int)($record['product_id']??0)===$pid&&(int)($record['warehouse_id']??0)===$wh,'Ozon не подтвердил остаток. Проверьте склад и товар.');
     }elseif($m==='ym'){
         cm_require($wh===(int)($cfg['campaign']??0)&&$wh>0,'Кампания Маркета не совпадает с магазином.');
-        cm_api($m,$shop,'PUT','/v2/campaigns/{campaign}/offers/stocks',['skus'=>[['sku'=>$remote,'items'=>[['count'=>$qty,'updatedAt'=>gmdate('c')]]]]]);
+        if(isset($job['inventory']))return cm_inventory_send_ym($job,$l);
+        return cm_inventory_regular_ym($job,$l);
     }else{
         cm_require(cm_cfg('network')===true,'Внешние подключения отключены.');
         $prev=$GLOBALS['integration_shop']??[];
@@ -79,25 +84,33 @@ function cm_stock_send(array $job):bool {
 }
 function cm_message(string $m,int $shop,string $kind,array $r):void {
     cm_scope($m,$shop);
-    cm_require(in_array($kind,['question','review'],true),'Проверьте тип сообщения.');
-    q("INSERT INTO cm_thread(market,shop,kind,remote,sku,body,rating,state,created) VALUES(?,?,?,?,?,?,?,'open',?)
-    ON CONFLICT(market,shop,kind,remote) DO UPDATE SET body=excluded.body,rating=excluded.rating WHERE cm_thread.state='open'",
-        [$m,$shop,$kind,cm_text($r['id']),cm_text($r['sku']??'',120,true),cm_text($r['body']??'',12000,true),$r['rating']??null,$r['created']??time()]);
+    cm_require(in_array($kind,$m==='avito'?['chat','review']:['question','review'],true),'Проверьте тип сообщения.');
+    cm_tx(fn()=>cm_inbox_save($m,$shop,$kind,$r));
 }
-function cm_reply(int $id,string $answer):void {
-    cm_tx(function()use($id,$answer){
-        $answer=cm_text($answer,1500);
-        cm_require(q("UPDATE cm_thread SET answer=?,state='pending' WHERE id=? AND state='open'",[$answer,$id])->rowCount(),'Ответ уже обработан. Откройте очередь.');
+function cm_reply(int $id,string $answer,string $actor='Сотрудник'):void {
+    cm_tx(function()use($id,$answer,$actor){
+        $t=q_one("SELECT * FROM cm_thread WHERE id=? AND head=1 AND state='open'",[$id]);
+        cm_require($t,'Ответ уже обработан или диалог обновился. Проверьте переписку.');
+        cm_scope($t['market'],$t['shop']);
+        cm_inbox_require_reply($t);
+        $answer=cm_text($answer,$t['kind']==='chat'?1000:1500);
+        cm_require(!q_val('SELECT id FROM cm_job WHERE uniq=?',["reply:$id"]),'По обращению уже есть задание. Проверьте очередь.');
+        q("UPDATE cm_thread SET answer=?,state='pending' WHERE id=?",[$answer,$id]);
         cm_queue('reply',"reply:$id",compact('id'));
+        cm_log('Ответ в очереди',"Обращение №$id",$actor);
     });
 }
 function cm_send_answer(int $id):void {
     $t=q_one("SELECT * FROM cm_thread WHERE id=? AND state='pending'",[$id]);
     cm_require($t,'Ответ уже обработан.');
     $m=$t['market'];$s=$t['shop'];$remote=$t['remote'];$text=$t['answer'];$question=$t['kind']==='question';
-    cm_require(!empty(cm_feed($m,$s)['reply']),'Отправка ответов не разрешена в настройках канала.');
-    if($m==='wb'){
-        if($question)cm_api($m,$s,'PATCH','/api/v1/questions',['id'=>$remote,'answer'=>['text'=>$text],'state'=>'wbRu']);
+    cm_inbox_require_reply($t);
+    if($t['kind']==='chat')cm_inbox_send_chat($t);
+    elseif($m==='wb'){
+        if($question){
+            $r=cm_api($m,$s,'PATCH','/api/v1/questions',['id'=>$remote,'answer'=>['text'=>$text],'state'=>'wbRu']);
+            cm_require(($r['error']??null)===false||($r['status']??'')==='OK','WB не подтвердил ответ на вопрос. Проверьте кабинет.');
+        }
         else cm_api($m,$s,'POST','/api/v1/feedbacks/answer',['id'=>$remote,'text'=>$text]);
     }elseif($m==='ozon'){
         $r=$question?cm_api($m,$s,'POST','/v1/question/answer/create',['question_id'=>$remote,'sku'=>(int)$t['sku'],'text'=>$text]):
@@ -111,7 +124,7 @@ function cm_send_answer(int $id):void {
         $r=cm_api($m,$s,'POST','/ratings/v1/answers',['reviewId'=>(int)$remote,'message'=>$text]);
         cm_require(!empty($r['id']),'Авито не подтвердил ответ.');
     }else throw new DomainException('Для этого канала используйте кабинет продавца.');
-    q_upd('cm_thread',['state'=>'sent'],$id);
+    q("UPDATE cm_thread SET state='sent' WHERE id=? AND state='pending'",[$id]);
 }
 function cm_label(array $order):string {
     $m=$order['market'];$s=$order['shop'];$id=$order['remote'];

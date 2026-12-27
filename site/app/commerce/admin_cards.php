@@ -41,7 +41,17 @@ foreach($b['slides'] as $i=>$slide): $pic=$photos?(($slide['photo']??$i)%count($
 <?= cm_form('preview',['id'=>$pid],'cm-stack') ?><div class="cm-grid">
 <?= cm_select('market','Площадка',['wb'=>'Wildberries','ozon'=>'Ozon','ym'=>'Яндекс Маркет'],$_POST['market']??'').cm_select('shop','Магазин',shop_list('mp'),$_POST['shop']??0).cm_field('price','Цена, ₽',$_POST['price']??($site['current']??''),'money') ?></div>
 <?php if($draft)echo cm_select('draft','Описание для отправки',[0=>'Из карточки сайта',$draft['id']=>'Из сохранённой версии №'.$draft['id']],$_POST['draft']??0); ?>
-<p class="cm-quiet">На площадку отправятся фотографии галереи. Сохранённые макеты можно скачать и добавить в галерею перед размещением.</p>
+<?php if($draft&&!empty($b['pictures'])&&!empty($b['slides'])): ?>
+<fieldset class="cm-stack cm-media-options">
+<legend>Фотографии для площадки</legend>
+<?= cm_hidden('slides_version',$draft['id']).cm_select('album','Что отправить',CM_ALBUM,$_POST['album']??'gallery') ?>
+<div class="cm-media-choice">
+<small>Отметьте слайды из версии №<?= $draft['id'] ?>. Порядок такой же, как в макете. В галерее сайта всё останется без изменений.</small>
+<div class="cm-actions">
+<?php foreach($b['slides'] as $i=>$s)echo cm_check('include_slide['.$i.']',($i+1).'. '.$s['title'],!isset($_POST['album'])||isset($_POST['include_slide'][$i])); ?>
+</div></div>
+</fieldset>
+<?php else: ?><p class="cm-quiet">На площадку отправятся фотографии товара. Чтобы добавить инфографику, сначала соберите макеты с фото.</p><?php endif ?>
 <h3>Упаковка для отгрузки</h3><div class="cm-grid">
 <?php foreach(['length'=>'Длина, мм','width'=>'Ширина, мм','height'=>'Высота, мм','weight'=>'Вес, г','barcode'=>'Штрихкод'] as $field=>$label)echo cm_field($field,$label,$_POST[$field]??'',$field==='barcode'?'text':'number',false); ?>
 <?= cm_select('vat','НДС для Ozon',[''=>'Из настроек категории','0'=>'Без НДС','0.05'=>'5%','0.07'=>'7%','0.1'=>'10%','0.2'=>'20%','0.22'=>'22%'],$_POST['vat']??'') ?>
@@ -51,6 +61,26 @@ foreach($b['slides'] as $i=>$slide): $pic=$photos?(($slide['photo']??$i)%count($
 <?= cm_end('Проверить карточку',false) ?>
 <?php if(isset($result['payload'])): ?>
 <h3><?= CM_MARKETS[$result['m']].' · '.h(shop_list('mp')[$result['shop']]) ?></h3>
-<pre><?= h(json_encode($result['payload'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)) ?></pre>
+<div class="cm-row"><strong><?= h($p['sku']) ?> · <?= cm_rub(cm_cents($result['input']['price'])) ?></strong><span><?= h(CM_ALBUM[$result['input']['album']]) ?> · <?= count($result['images']) ?> шт.</span></div>
+<div class="cm-media-strip">
+<?php foreach($result['images'] as $j=>$url):
+$slideNo=array_search(basename($url),$result['input']['assets']??[],true);
+if($slideNo!==false)$url='?'.http_build_query(['sku'=>$sku,'draft'=>$result['input']['slides_version'],'staged'=>$result['input']['assets'][$slideNo]]);
+?><a href="<?= h($url) ?>" target="_blank" rel="noopener"><img loading="lazy" alt="Снимок <?= $j+1 ?>" src="<?= h($url) ?>"><small><?= ($j+1).($slideNo!==false?' · Слайд':' · Фото') ?></small></a><?php endforeach ?>
+</div>
+<?php if($result['m']==='wb')cm_empty('WB создаёт карточку и принимает фотографии отдельно. Если на WB уже есть снимки, они сохранятся. Цена округлится вверх до рубля.'); ?>
+<details><summary>Данные для площадки</summary><pre><?= h(json_encode($result['payload'],JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)) ?></pre></details>
 <?= cm_form('publish',['token'=>$result['token']],'cm-actions').cm_end('Отправить в выбранный магазин',true,'data-confirm="Отправить эти сведения на площадку?"') ?>
 <?php endif ?></section>
+
+<?php $runs=q_all('SELECT * FROM cm_publication WHERE product=? ORDER BY id DESC LIMIT 25',[$pid]);
+if($runs): ?>
+<section class="cm-sheet"><div class="cm-row"><h2>История отправок</h2><a href="/admin/commerce/jobs">Очередь</a></div>
+<?php foreach($runs as $run): ?>
+<div class="cm-row">
+<div><b><?= h(CM_MARKETS[$run['market']].' · '.(shop_list('mp')[$run['shop']]??'Магазин №'.$run['shop'])) ?></b>
+<small><?= cm_time($run['updated']).' · '.h($run['actor']) ?></small></div>
+<div><?= h(CM_PUB_STATE[$run['state']]??$run['state']) ?>
+<?php if($run['task']!==''): ?><small>Задание №<?= h($run['task']) ?></small><?php endif ?>
+<?php if($run['detail']!==''): ?><small><?= h($run['detail']) ?></small><?php endif ?></div>
+</div><?php endforeach ?></section><?php endif ?>

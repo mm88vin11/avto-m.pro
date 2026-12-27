@@ -1,6 +1,10 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+if(isset($_GET['marketing'])||isset($result['marketing'])){
+    require __DIR__.'/admin_marketing.php';
+    return;
+}
 $term=trim((string)($_GET['q']??''));
 if($id){
     $person=q_one('SELECT id,name,email,phone,address,created,consent,verified FROM cm_customer WHERE id=?',[$id]);
@@ -40,7 +44,11 @@ foreach($orders as $o): ?>
 <b><?= cm_rub($e['amount']?:$e['bonus']) ?></b></div><?php endforeach ?></details><?php endif ?>
 </section>
 <section class="cm-sheet"><h2>История общения</h2><?php cm_comments($id,true); ?></section></div>
-<?php return;
+<?php $letters=q_all('SELECT c.id,c.subject,c.starts,m.state FROM cm_mkt_status m JOIN cm_mkt_campaign c ON c.id=m.campaign WHERE m.customer=? ORDER BY c.id DESC LIMIT 10',[$id]);
+if($letters): ?><section class="cm-sheet"><h2>Рассылки покупателю</h2>
+<?php foreach($letters as $letter): ?><div class="cm-row"><a href="?marketing=history&amp;run=<?= $letter['id'] ?>"><?= h($letter['subject']) ?></a>
+<span><?= cm_time($letter['starts']) ?></span><b><?= CM_MKT_STATES[$letter['state']] ?></b></div><?php endforeach ?>
+</section><?php endif; return;
 }
 $offset=min(1000000,max(0,(int)($_GET['page']??1)-1))*40;
 $number=preg_replace('/[^0-9]/','',$term);
@@ -55,9 +63,9 @@ $people=q_all("SELECT c.id,c.name,c.email,c.verified,c.consent,c.phone,
  ORDER BY c.id DESC LIMIT 41 OFFSET $offset",['%'.$term.'%','%'.$term.'%',$number,$number,'%'.$term.'%']);
 $audience=q_val('SELECT COUNT(*) FROM cm_customer WHERE consent=1 AND verified=1');
 $coupons=q_all('SELECT * FROM cm_coupon ORDER BY expires DESC');
-$codes=[''=>'Без промокода'];
-foreach($coupons as $c)if($c['quota']>0&&$c['expires']>=time())$codes[$c['code']]=$c['code'].' · '.cm_decimal($c['bp']).'%';
 ?>
+<div class="cm-actions"><a class="cm-button cm-primary" href="?marketing=compose">Подготовить рассылку</a>
+<a class="cm-button" href="?marketing=history">История и отложенные письма</a></div>
 <div class="cm-split">
 <section class="cm-sheet"><div class="cm-top"><h2>Покупатели</h2><small>Подписаны · <?= $audience ?></small></div>
 <form method="get" class="cm-actions"><?= cm_field('q','Имя, телефон или почта',$term,'text',false).cm_button('Найти',false) ?></form>
@@ -75,6 +83,3 @@ if($offset)echo '<a href="?'.h(http_build_query(['page'=>$offset/40,'q'=>$term])
 <?php foreach(array_slice($coupons,0,12) as $c)echo '<div class="cm-row"><b>'.h($c['code']).'</b><span>'.cm_decimal($c['bp']).'%</span><small>Осталось '.$c['quota'].' до '.date('d.m.Y',$c['expires']).'</small></div>'; ?>
 <?= cm_form('coupon').cm_field('code','Новый код').cm_field('percent','Скидка, %','','money').cm_field('quota','Лимит заказов',1,'number',true,'min="1"').cm_field('expires','Действует по','','date').cm_end('Создать промокод',false) ?></section>
 </div>
-<section class="cm-sheet"><h2>Письмо подписчикам</h2><p>Будут выбраны клиенты с подтверждённым адресом и согласием на рассылку. Перед отправкой каждого письма проверим согласие повторно.</p>
-<?= cm_form('campaign',['batch'=>cm_id()],'cm-stack').cm_field('subject','Тема').cm_field('body','Текст письма','','textarea') ?>
-<div class="cm-grid"><?= cm_select('code','Промокод',$codes).cm_field('bonus','Начислить каждому, ₽','0','money').cm_check('confirm','Подтверждаю список и начисления',false,true).cm_button('Поставить в очередь · '.$audience,true,'data-confirm="Начислить бонусы и поставить рассылку в очередь?"') ?></div></form></section>

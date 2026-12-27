@@ -1,0 +1,71 @@
+<?php
+if(PHP_SAPI!=='cli'||!defined('AVTOM')||!cfg('dev')||!cm_cfg('test'))exit(2);
+require_once APP_DIR.'/commerce/admin_actions.php';
+require_once APP_DIR.'/commerce/forms.php';
+$beforeUser=$GLOBALS['avtom_admin_user']??null;
+$get=$_GET;
+db()->beginTransaction();
+try{
+    $GLOBALS['avtom_admin_user']=['role'=>'owner','id'=>1,'name'=>'QA'];
+    $id=q_val('SELECT id FROM products WHERE published=1 ORDER BY id LIMIT 1 OFFSET 24');
+    $sku=cm_item($id)['sku'];
+    cm_stock($id,16,2,179900,'QA');
+    $terms=['task'=>'estimate','channel'=>'site.0','id'=>$id,'cost'=>'950','commission'=>16,'tax'=>6,'target'=>18,'logistics'=>120,'step'=>100];
+    $v=cm_fin_estimate($terms,'QA');
+    check($v['values']['profit']===33322,$sku);
+    cm_fin_estimate(['channel'=>'wb.0','commission'=>9,'cost'=>955]+$terms,'QA');
+    $r=cm_fin_one($id,'site.0');
+    $p=cm_plan_read(['quantity'=>'10','overhead'=>'500','objective'=>'2000','scenario_price'=>'1799']);
+    $result=cm_plan_sale($r,$p);
+    check($result['profit']===283220&&$result['volume']===8&&$result['short']===0);
+    check($result['revenue']===1799000&&$result['invested']===950000&&$result['margin']===15.74);
+    check(cm_plan_read(cm_plan_print($p))===$p);
+    $promo=cm_plan_sale($r,['discount'=>1000,'extra'=>250,'growth'=>500,'quantity'=>20]+$p);
+    check($promo['cost']===99750&&$promo['net']===161910&&$promo['short']===6&&$promo['unit']['rate']===2450);
+    $loss=cm_plan_sale($r,['discount'=>7500]+$p);
+    check($loss['profit']<0&&!$loss['meets']&&$loss['volume']===null);
+    reject(fn()=>cm_plan_sale(['stale'=>true]+$r,$p));
+    reject(fn()=>cm_plan_read(['discount'=>'100']));
+    reject(fn()=>cm_plan_read(['quantity'=>'0']));
+    reject(fn()=>cm_plan_read(['extra'=>'-1']));
+    reject(fn()=>cm_plan_read(['scenario_price'=>'0']));
+    $edge=cm_margin(5021,8000,['commission'=>20,'target'=>17]);
+    check($edge['minPrice']===7970&&$edge['safeFloor']===7972&&$edge['discount']===28,'fractional threshold');
+    foreach([1,3,13,23,80] as $size)foreach([0,500,1687,3700,9447] as $promo){
+        $x=['quantity'=>$size,'discount'=>$promo]+$p;
+        $price=cm_plan_sale($r,$x)['required'];
+        check(cm_plan_sale($r,['price'=>$price]+$x)['meets'],'required before discount');
+        check(!cm_plan_sale($r,['price'=>$price-1]+$x)['meets'],'one kopeck too little');
+    }
+    $matrix=cm_plan_matrix($id,'site.0',$p);
+    check($matrix['best']===['wb.0']&&$matrix['result']['site.0']['calc']['profit']===283220);
+    $form=['id'=>$id,'channel'=>'site.0','task'=>'plan_save','title'=>'Сезонная скидка','nonce'=>cm_id(),'digest'=>$matrix['digest']]+cm_plan_print($p);
+    $state=q_one('SELECT * FROM cm_stock WHERE product=?',[$id]);
+    $before=q_val('SELECT count(*) FROM cm_job');
+    $reply=cm_admin_action($form,'QA');
+    check(cm_admin_action($form,'QA')===$reply);
+    check(q_val('SELECT count(*) FROM cm_scenario WHERE product=?',[$id])===1);
+    check(q_val('SELECT count(*) FROM cm_job')===$before&&q_one('SELECT * FROM cm_stock WHERE product=?',[$id])===$state);
+    reject(fn()=>cm_admin_action(['title'=>'Другое имя']+$form,'QA'));
+    reject(fn()=>cm_admin_action(['nonce'=>cm_id(),'discount'=>1]+$form,'QA'));
+    $saved=q_val('SELECT id FROM cm_scenario WHERE product=?',[$id]);
+    $day=cm_fin_date(date('Y-m-d'));
+    q('UPDATE cm_price_day SET day=day-86400 WHERE product=?',[$id]);
+    cm_stock($id,16,2,199900,'QA');
+    check(cm_price_day_cycle()>=2);
+    check(cm_price_day_cycle()===0);
+    $trend=cm_plan_trend($id,'site.0');
+    check(count($trend['rows'])===2&&$trend['stats']['current']['middle']===189900&&$trend['stats']['current']['change']===20000);
+    reject(fn()=>cm_plan_trend($id,'site.0',32));
+    $_GET=['sku'=>$sku,'plan'=>1,'saved'=>$saved,'channel'=>'site.0'];
+    $pid=$id;
+    ob_start();require APP_DIR.'/commerce/admin_cost.php';$out=ob_get_clean();
+    check(str_contains($out,'Сезонная скидка')&&str_contains($out,'Сравнение магазинов')&&str_contains($out,'<svg'));
+    $archive=['id'=>$id,'saved'=>q_val('SELECT id FROM cm_scenario WHERE product=?',[$id]),'channel'=>'site.0','task'=>'plan_archive'];
+    cm_admin_action($archive,'QA');
+    reject(fn()=>cm_admin_action($archive,'QA'));
+    $GLOBALS['avtom_admin_user']=['role'=>'manager'];
+    reject(fn()=>cm_admin_action($form,'QA'));
+}finally{
+    db()->rollBack();$_GET=$get;$GLOBALS['avtom_admin_user']=$beforeUser;
+}

@@ -6,7 +6,9 @@ function cm_enqueue_stock(int $product):void {
     if(!$rev) return;
     foreach(q_all('SELECT * FROM cm_link WHERE product=? AND enabled=1',[$product]) as $link){
         $id=$link['id'];
-        cm_queue('stock',"stock:$id:$rev",['link'=>$id,'revision'=>$rev]);
+        $payload=['link'=>$id,'revision'=>$rev];
+        if($link['market']==='ym')$payload['ym_route']=cm_inventory_route_stamp($link);
+        cm_queue('stock',"stock:$id:$rev",$payload);
     }
 }
 function cm_link_location(string $market,int $shop,string $warehouse,bool $enabled):void {
@@ -23,6 +25,8 @@ function cm_link_values(string $market,int $shop,string $remote,string $warehous
     cm_require(!in_array($market,['wb','avito'])||ctype_digit($remote),'Требуется числовой идентификатор варианта или объявления.');
     cm_require($warehouse===''||(ctype_digit($warehouse)&&(int)$warehouse>0),'Укажите положительный ID склада или кампании.');
     cm_require(!in_array($market,['wb','avito'],true)||(int)$remote>0,'Проверьте ID товара на площадке.');
+    if($warehouse!=='')cm_inventory_id($warehouse);
+    if(in_array($market,['wb','avito'],true))cm_inventory_id($remote);
     return [$remote,$warehouse];
 }
 function cm_link(int $product,string $market,int $shop,string $remote,string $warehouse,bool $enabled):void {
@@ -72,13 +76,13 @@ function cm_entry(int $customer,?int $sale,string $kind,int $amount,int $bonus,s
 }
 function cm_methods():array {
     $methods=['offline'=>'Оплата при получении'];
-    foreach(['yoo'=>'Карта','sbp'=>'СБП • QR-код','yandex'=>'Яндекс Пэй','ozon'=>'Ozon Pay'] as $id=>$label)
+    foreach(['yoo'=>'Карта','sbp'=>'СБП • QR-код','yandex'=>'Яндекс Пэй','ozon-checkout'=>'Ozon Pay Checkout','ozon'=>'Ozon Pay'] as $id=>$label)
         if(cm_ready_payment($id))$methods[$id]=$label;
     return $methods;
 }
 function cm_delivery():array {
     $all=['pickup'=>['label'=>'Самовывоз','price'=>0]];
-    foreach(cm_cfg('delivery',[]) as $k=>$d) if(!empty($d['enabled'])&&count(cm_methods())>1&&cm_cfg('network')===true) $all[$k]=['label'=>cm_text($d['label']),'price'=>cm_cents($d['price'])];
+    foreach(cm_cfg('delivery',[]) as $k=>$d) if(!empty($d['enabled'])&&count(cm_methods())>1&&cm_cfg('network')===true&&(($d['driver']??'')!=='cdek-v2'||cm_cdek_ready($d))) $all[$k]=['label'=>cm_text($d['label']),'price'=>cm_cents($d['price'])];
     return $all;
 }
 function cm_quote(int $customer,array $in):array {
@@ -98,6 +102,7 @@ function cm_quote(int $customer,array $in):array {
         $s=q_one('SELECT * FROM cm_stock WHERE product=?',[$product]);
         $price=$s['price']??(int)round(100*($p['site_offer']['current']??0));
         cm_require($price>0&&$s&&$qty<=$s['qty']-$s['buffer'],'По артикулу '.$p['sku'].' нужно уточнить цену или наличие. Уменьшите количество или оставьте заявку в корзине.');
+        if(isset($in['supply']))$price=cm_supply_price($customer,$in,$product,$qty);
         $lines[]=compact('product','qty','price')+['sku'=>$p['sku'],'title'=>$p['name']];
         $subtotal+=$price*$qty;
     }
@@ -112,9 +117,14 @@ function cm_quote(int $customer,array $in):array {
     cm_require($delivery==='pickup'||$method!=='offline','Для доставки выберите онлайн-оплату. Оплатить при получении можно при самовывозе.');
     $freight=$routes[$delivery]['price'];
     $route=cm_cfg('delivery',[])[$delivery]??[];
-    $pp=($route['driver']??'')==='ozon-delivery';
+    $point=cm_shipping_point($route);
+    $shipping_postcode='';
+    if(($route['driver']??'')==='cdek-v2'&&!$point){
+        $shipping_postcode=cm_shipping_postcode($in['shipping_postcode']??'');
+    }
     $delivery_label=$routes[$delivery]['label'];
-    $address=$delivery==='pickup'?trim((string)site('address')):($pp?$delivery_label.' · ПВЗ '.cm_int($route['point_id'],1,99999999999):cm_address($in['address']??''));
+    $address=$delivery==='pickup'?trim((string)site('address')):($point?$delivery_label.' · ПВЗ '.$point:cm_address($in['address']??''));
+    if($shipping_postcode!=='')cm_require(mb_strlen($address)<=255,'Для СДЭК сократите адрес до 255 символов.');
     $discount=0;$coupon=mb_strtoupper(cm_text($in['coupon']??'',32,true));
     if($coupon!=='') {
         $rule=q_one('SELECT * FROM cm_coupon WHERE code=? AND expires>=? AND quota>0',[$coupon,time()]);
@@ -124,11 +134,14 @@ function cm_quote(int $customer,array $in):array {
     $bonus=cm_cents(($in['bonus']??'')?:0);
     cm_require($bonus<=min($subtotal-$discount,cm_balance($customer)['points']),'Проверьте сумму списания бонусов.');
     $total=$subtotal-$discount-$bonus+$freight;
-    return compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','freight','method','total');
+    $quote=compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','shipping_postcode','freight','method','total');
+    if($method!=='offline'&&$total>0)cm_billing_basket($quote+compact('customer'),cm_payment_config($method));
+    return $quote;
 }
 function cm_notify(int $id,string $event):void {
     $o=q_one('SELECT * FROM cm_order WHERE id=?',[$id]);
     if(!$o['customer']) return;
+    cm_phone_notify($o,$event);
     cm_queue('email',"order:$id:$event",['customer'=>$o['customer'],'subject'=>"Заказ №$id",'text'=>$event.'. Статус заказа — '.CM_STATE[$o['state']].'. Оплата — '.CM_PAY[$o['payment']].'.','url'=>'/account/orders']);
 }
 function cm_checkout(int $customer,array $input,string $nonce,string $check):int {
@@ -151,6 +164,7 @@ function cm_checkout(int $customer,array $input,string $nonce,string $check):int
             q_ins('cm_use',compact('customer','code','sale'));
         }
         if($quote['bonus']) cm_entry($customer,$sale,'Списание бонусов',0,-$quote['bonus'],"use:$sale");
+        if(isset($input['supply']))cm_supply_purchased($customer,$input,$sale);
         cm_notify($sale,'Заказ принят');
         return $sale;
     });
@@ -194,6 +208,7 @@ function cm_state(int $id,string $state,string $actor):void {
         cm_require(in_array($state,$routes[$o['state']]??[],true),'Статус уже изменился. Проверьте заказ.');
         cm_require($o['market']==='site'||in_array($state,['packing','packed'],true),'Изменение статуса доставки нужно подтвердить на площадке.');
         if($state==='packed')cm_require(!q_val('SELECT COUNT(*) FROM cm_line WHERE sale=? AND picked<>qty',[$id]),'Сначала отметьте все позиции в листе подбора.');
+        if($o['market']==='site'&&$o['delivery']!=='pickup')cm_shipping_transition($o,$state);
         if($state==='cancelled')cm_cancel($o,$actor);
         else {
             if($state==='done'||(in_array($state,['shipped','ready'],true)&&$o['method']!=='offline'))cm_require($o['payment']==='paid','Сначала проверьте оплату.');
@@ -207,7 +222,9 @@ function cm_discount(int $sale,int $amount,string $actor):void {
     cm_tx(function()use($sale,$amount,$actor){
         $o=cm_order($sale);
         cm_require($o['market']==='site'&&$o['payment']==='pending'&&!q_val('SELECT id FROM cm_payment WHERE sale=?',[$sale])&&$amount>0&&$amount<$o['total']-$o['freight'],'Проверьте скидку. Сумму можно снизить только до выставления счёта.');
-        q_upd('cm_order',['discount'=>$o['discount']+$amount,'total'=>$o['total']-$amount,'updated'=>time()],$sale);
+        $changes=['discount'=>$o['discount']+$amount,'total'=>$o['total']-$amount,'updated'=>time()];
+        if($o['method']!=='offline')cm_billing_basket($changes+$o,cm_payment_config($o['method']));
+        q_upd('cm_order',$changes,$sale);
         cm_log('Дополнительная скидка '.cm_rub($amount),"№$sale",$actor);
         cm_notify($sale,'Итого '.cm_rub($o['total']-$amount));
     });

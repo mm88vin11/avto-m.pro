@@ -1,0 +1,46 @@
+<?php
+if(PHP_SAPI!=='cli'||!defined('AVTOM')||!cfg('dev')||!cm_cfg('test'))exit(2);
+db()->beginTransaction();
+try{
+    $day=cm_fin_date('2031-02-01');
+    $p=['from'=>$day,'to'=>$day+86400,'channel'=>'site.0'];
+    $sample=array_fill_keys(array_keys(CM_REAL),0);
+    $make=function($num,$created,$revenue,$cost,$source='site')use($sample){
+        $id=q_ins('cm_order',['remote'=>'cmp-'.$num,'market'=>$source,'shop'=>0,'method'=>'offline','delivery'=>'pickup','address'=>'',
+            'version'=>1,'subtotal'=>$revenue,'total'=>$revenue,'updated'=>$created,'created'=>$created,'recipient'=>'QA','phone'=>'','payment'=>'paid','state'=>'done']);
+        q_ins('cm_line',['product'=>1,'sku'=>'QA','qty'=>1,'price'=>$revenue,'sale'=>$id,'title'=>'QA']);
+        if($cost!==null)q_ins('cm_settlement',['sale'=>$id,'revision'=>1,'amounts'=>cm_json(['returns'=>0,'purchase'=>$cost]+$sample),'created'=>$created,'actor'=>'QA','reference'=>'QA']);
+        return $id;
+    };
+    $make('previous',$day-1,20000,8000);
+    $make('another',$day,9000,5000,'wb');
+    for($i=0;$i<701;$i++)$make($i,$day+5,12000,9000);
+    $make('loss',$day+8,10000,20000);
+    $make('outside',$day+86400,9000,8000);
+    cm_fin_expense(['amount'=>'20','booked'=>'2031-02-01','note'=>'QA','nonce'=>cm_id(),'category'=>'rent','channel'=>'site.0'],'QA');
+    cm_fin_expense(['amount'=>'30','booked'=>'2031-02-01','note'=>'QA','nonce'=>cm_id(),'category'=>'rent','channel'=>''],'QA');
+    $report=cm_perf_compare($p);$a=$report['now'];$b=$report['past'];
+    check($a['orders']===702&&$b['orders']===1&&$b['profit']===12000);
+    check($a['revenue']===701*12000+10000&&$a['profit']===701*3000-12000);
+    check($a['mean']===11997&&$a['median']===12000);
+    check($a['overhead']===2000&&$a['worst'][0]['profit']===-10000&&$a['losses']===1);
+    check(array_sum($report['bridge'])===$a['profit']-$b['profit']);
+    check(cm_perf_compare(['channel'=>'']+$p)['now']['overhead']===5000);
+    check(cm_perf_compare(['channel'=>'wb.0']+$p)['now']['orders']===1);
+    $raw=cm_fin_summary(cm_fin_orders($p),2000);
+    check($raw['revenue']===$a['revenue']&&$raw['net']===$a['profit']);
+    $missing=$make('missing',$day+9,35000,null);
+    q('DELETE FROM cm_snapshot WHERE line IN(SELECT id FROM cm_line WHERE sale=?)',[$missing]);
+    $broken=cm_perf_compare($p);
+    check($broken['now']['profit']===null&&$broken['now']['missing']===1&&$broken['bridge']===[]);
+    $partial=cm_perf_csv($p);
+    check($partial&&$partial[0]===['Магазин','site.0']);
+    $o=cm_fin_sale($missing);$o['basis']='actual';$o['profit']=3000;
+    $o['actual']=['purchase'=>28000,'shipping'=>4000]+$sample;
+    $o['expected']=['purchase'=>28500,'shipping'=>2500]+$sample;
+    $m=cm_perf_zero();cm_perf_sale($m,$o);$r=cm_perf_result($m);
+    check($r['matched']===1&&$r['overrun']===1000&&$r['deltas'][0]['driver']==='shipping');
+    $o['last_return']=$day;$o['returned']=100;
+    cm_perf_sale($m,$o);$r=cm_perf_result($m);
+    check($r['matched']===1&&$r['orders']===2);
+}finally{db()->rollBack();}

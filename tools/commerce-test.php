@@ -17,7 +17,7 @@ function reject(callable $f){
     try{$f();}catch(DomainException $e){check(true);return;}
     throw new Exception('Did not reject line '.debug_backtrace()[0]['line']);
 }
-check(q_val('PRAGMA user_version')===35);
+check(q_val('PRAGMA user_version')===37);
 if(($argv[1]??'')==='upgrade')check(setting_global('upgrade_sentinel')==='keep');
 check(q_val('SELECT count(*) FROM products')>100);
 check(q_val('PRAGMA integrity_check')==='ok');
@@ -74,6 +74,9 @@ $pid=(int)q_val("SELECT id FROM products WHERE published=1 ORDER BY id LIMIT 1")
 $sku=cm_item($pid)['sku'];
 cm_stock($pid,20,2,10000,'QA',0);
 cm_link($pid,'wb',0,'404','100',true);
+setting_save('mp_api',['wb_token'=>'test','ymarket_token'=>'test','ymarket_business_id'=>678,'ozon_client_id'=>'1','ozon_api_key'=>'test']);
+$cfg['channels']['ym.0']=['stock'=>true,'campaign'=>200,'reply'=>true];
+cm_inventory_upgrade();
 cm_link($pid,'ym',0,'s1','200',true);
 cm_link($pid,'ozon',0,'oz','300',false);
 reject(fn()=>cm_link($draft,'wb',0,'404','100',true));
@@ -126,7 +129,6 @@ cm_external_order('wb',0,['version'=>1000]+$event);check(qty()===19);
 reject(fn()=>cm_external_order('wb',456,$event));
 $cfg['channels']=['wb.0'=>['stock'=>true,'reply'=>true,'order'=>true,'since'=>time()-2000],
     'ym.0'=>['stock'=>true,'campaign'=>200,'reply'=>true],'ozon.0'=>['stock'=>true,'reply'=>true]];
-setting_save('mp_api',['wb_token'=>'test','ymarket_token'=>'test','ymarket_business_id'=>678,'ozon_client_id'=>'1','ozon_api_key'=>'test']);
 $sent=[];
 $cfg['http']=function($verb,$url,$headers,$body)use(&$sent){
     $sent[]=[$verb,$url,$body];
@@ -170,9 +172,9 @@ check(cm_expire_reservations()===0);
 $req=[];$amount='49.99';
 $cfg['http']=function($method,$url,$headers,$body)use(&$req,&$amount){
     if($method==='POST'){
-        $req=$body;return ['id'=>'pay-test','confirmation'=>['confirmation_url'=>'https://yookassa.ru/payment/fixture']];
+        $req=$body;return ['id'=>'pay-test','test'=>false,'status'=>'pending','recipient'=>['account_id'=>'fixture'],'metadata'=>$req['metadata'],'amount'=>$req['amount'],'confirmation'=>['confirmation_url'=>'https://yookassa.ru/payment/fixture']];
     }
-    return ['id'=>'pay-test','metadata'=>$req['metadata'],'amount'=>['value'=>$amount,'currency'=>'RUB'],'paid'=>true,'status'=>'succeeded','recipient'=>['account_id'=>'fixture']];
+    return ['id'=>'pay-test','test'=>false,'metadata'=>$req['metadata'],'amount'=>['value'=>$amount,'currency'=>'RUB'],'paid'=>true,'status'=>'succeeded','recipient'=>['account_id'=>'fixture']];
 };
 $link=cm_pay_open($sale,$user);check(cm_pay_open($sale,$user)===$link&&$req['payment_method_data']['type']==='sbp');
 $payment=q_val('SELECT id FROM cm_payment WHERE sale=?',[$sale]);
@@ -223,7 +225,7 @@ $payRequest=[];
 $cfg['http']=function($method,$url,$headers,$body)use(&$payRequest){
     if(str_contains($url,'yandex.ru/api/merchant')){
         if($method==='POST'){$payRequest=$body;return ['data'=>['paymentUrl'=>'https://sandbox.pay.yandex.ru/pay']];}
-        return ['data'=>['order'=>['paymentStatus'=>'CAPTURED']+$payRequest]];
+        return ['data'=>['order'=>['merchantId'=>'fixture','paymentStatus'=>'CAPTURED']+$payRequest]];
     }
     if($body['action']==='payment.create'){
         $payRequest=$body['data'];
@@ -244,10 +246,11 @@ $called=[];
 $cfg['http']=function($method,$url,$headers,$body)use(&$called){
     $called[]=$url;
     if(str_contains($url,'xapi.ozon'))return ['access_token'=>'fixture'];
-    if(str_contains($url,'checkout'))return ['results'=>[['request_id'=>$body['postings'][0]['request_id'],'posting'=>['estimated_delivery_cost'=>['amount'=>'249.00','currency_code'=>'RUB']]]]];
+    if(str_ends_with($url,'/v2/delivery/check-client'))return ['available'=>true,'is_unregistered_recipient'=>false,'required_data'=>[],'available_delivery_types'=>['pick_point']];
+    if(str_ends_with($url,'/v2/order/checkout'))return ['results'=>[['request_id'=>$body['postings'][0]['request_id'],'posting'=>['estimated_delivery_cost'=>['amount'=>'249.00','currency_code'=>'RUB'],'estimated_insurance_cost'=>['amount'=>'10.00','currency_code'=>'RUB'],'estimated_delivery_days'=>3]]]];
     if(str_contains($url,'create')&&str_contains($url,'ozon.ru')){
         check($body['delivery']['delivery_point']['delivery_point_id']===9&&$body['postings'][0]['dimensions']['width_mm']===200);
-        return ['order_number'=>'ORDER','postings'=>[['request_id'=>$body['postings'][0]['request_id']]]];
+        return ['order_number'=>'ORDER','postings'=>[['posting_number'=>'POSTING','request_id'=>$body['postings'][0]['request_id']]]];
     }
     if(str_contains($url,'yandex.net')){
         check($body['items'][0]['dropoff_point']===2);
@@ -264,10 +267,12 @@ foreach(['ozon','yandex'] as $ship){
     q_upd('cm_order',['state'=>'packed'],$sale);
     q_ins('cm_parcel',['sale'=>$sale,'recipient'=>'Test','phone'=>'+70000000000','length'=>20,'width'=>20,'height'=>10,'weight'=>1500]);
     if($ship==='ozon'){
-        $cfg['delivery']['ozon']['limit']=200;
         reject(fn()=>cm_shipping($sale));
+        $cfg['delivery']['ozon']['limit']=200;
+        reject(fn()=>cm_shipping_quote($sale));
         check(!cm_order($sale)['tracking']);
         unset($cfg['delivery']['ozon']['limit']);
+        check(cm_shipping_quote($sale)['price']===25900);
     }
     cm_shipping($sale);check((bool)cm_order($sale)['tracking']);reject(fn()=>cm_shipping($sale));
 }
@@ -350,16 +355,16 @@ $cfg['channels']['wb.0']=$oldWB;
 require_once APP_DIR.'/commerce/preflight.php';
 $before=q_val('SELECT COUNT(*) FROM cm_job');
 $info=cm_preflight();
-check($info['schema']===35&&in_array('Внешние операции продаж отключены',$info['notes'],true));
+check($info['schema']===37&&in_array('Внешние операции продаж отключены',$info['notes'],true));
 check(!str_contains(cm_json($info),'fixture')&&!str_contains(cm_json($info),'Bearer '));
 check($before===q_val('SELECT COUNT(*) FROM cm_job'));
 $cfg['channels']['wb.0']['warehouse']=999;
 $link=q_val("SELECT id FROM cm_link WHERE market='wb' AND product=?",[$pid]);
 reject(fn()=>cm_stock_send(['link'=>$link,'revision'=>q_val('SELECT revision FROM cm_stock WHERE product=?',[$pid])]));
 reject(fn()=>cm_link($pid,'wb',0,'0','0',true));
-foreach(['finance','connections','warehouse','fulfill','pay'] as $suite){
+foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests'] as $suite){
     $module=__DIR__.'/test-'.$suite.'.php';
-    if(is_file($module))(static function($path){require $path;})($module);
+    (static function($path){require $path;})($module);
 }
 check(q_all('PRAGMA foreign_key_check')===[]);
 check(q_val('PRAGMA integrity_check')==='ok');

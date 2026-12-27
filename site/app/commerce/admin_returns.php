@@ -45,10 +45,14 @@ $next=['new'=>['approved'=>'Согласовать','rejected'=>'Отклони�
 <?php if($r['ref']!==null): ?>
 <small>Документ <?= h($r['ref'].' · '.$r['actor']).' · '.cm_time($r['payout']) ?></small>
 <?php elseif(is_owner()): ?>
+<?php require_once __DIR__.'/admin_payback.php';if(!cm_admin_payback($r['sale'],$r['id'])): ?>
+<details><summary><?= $r['amount']?'Записать уже выданную сумму':'Записать акт без выплаты' ?></summary>
 <p><?= $r['amount']?'Сначала верните деньги через кассу или платёжный сервис. Запись в системе не переводит деньги.':'Денежная выплата не требуется. Укажите нулевую сумму и номер акта возврата.' ?></p>
 <?= cm_form('fulfill_settle',['id'=>$r['id']],'cm-stack') ?>
 <div class="cm-grid"><?= cm_field('amount','Фактически возвращено, ₽','','money').cm_field('ref','Номер чека, операции или акта','','text',true,'maxlength="100"') ?></div>
 <?= cm_check('checked','Сумма и номер сверены с документом',false,true).cm_end('Записать расчёт и закрыть заявку',true,'data-confirm="Сохранить документ и закрыть заявку?"') ?>
+</details>
+<?php endif ?>
 <?php else: ?><p>Расчёт по документу регистрирует владелец.</p><?php endif ?>
 <?php elseif($r['state']==='closed'): ?><small>Заявка из предыдущей версии. Сведения о выплате и осмотре не записаны.</small>
 <?php endif ?></section>

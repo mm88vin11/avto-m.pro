@@ -5,6 +5,9 @@ require_once APP_DIR.'/lib/marketplace.php';
 require_once __DIR__.'/catalog.php';
 require_once __DIR__.'/orders.php';
 require_once __DIR__.'/gateway.php';
+require_once __DIR__.'/billing.php';
+require_once __DIR__.'/marketing.php';
+require_once __DIR__.'/planner.php';
 require_once __DIR__.'/channels.php';
 require_once __DIR__.'/worker.php';
 require_once __DIR__.'/customer.php';
@@ -12,13 +15,24 @@ require_once __DIR__.'/connections.php';
 require_once __DIR__.'/warehouse.php';
 require_once __DIR__.'/fulfill.php';
 require_once __DIR__.'/finance.php';
+require_once __DIR__.'/media.php';
+require_once __DIR__.'/insights.php';
+require_once __DIR__.'/shipping.php';
+require_once __DIR__.'/fbo.php';
+require_once __DIR__.'/inbox.php';
+require_once __DIR__.'/inventory.php';
+require_once __DIR__.'/operations.php';
+require_once __DIR__.'/performance.php';
+require_once __DIR__.'/phone.php';
+require_once __DIR__.'/refund_api.php';
+require_once __DIR__.'/supplier_requests.php';
 
 const CM_MARKETS=['site'=>'Сайт','wb'=>'Wildberries','ozon'=>'Ozon','ym'=>'Яндекс Маркет','avito'=>'Авито'];
 const CM_STATE=['new'=>'Новый','packing'=>'Сборка','packed'=>'Собран','ready'=>'Готов к выдаче','shipped'=>'Передан в доставку','done'=>'Получен','cancelled'=>'Отменён'];
 const CM_PAY=['pending'=>'Ожидает оплаты','paid'=>'Оплачен','external'=>'Расчёты площадки','refund_due'=>'Нужен возврат','refunded'=>'Возвращено','void'=>'Отменено'];
 const CM_RET=['new'=>'На рассмотрении','approved'=>'Ожидаем товар','rejected'=>'Отклонена','received'=>'Товар принят','closed'=>'Возврат завершён'];
 const CM_JOB=['pending'=>'В очереди','running'=>'В работе','done'=>'Выполнено','review'=>'Нужна проверка','retry'=>'Повторим','skipped'=>'Пропущено'];
-const CM_KIND=['wb_media'=>'Фотографии WB','stock'=>'Остаток','reply'=>'Ответ','email'=>'Письмо','publish'=>'Карточка','delivery'=>'Доставка','order'=>'Заказ','supplier'=>'Поставщик','lookup'=>'Поиск у поставщика','payment'=>'Платёж'];
+const CM_KIND=['phone_code'=>'Код входа по SMS','phone_notice'=>'SMS о заказе','refund_status'=>'Сверка возврата','accruals'=>'Сверка начислений','ozon_import'=>'Проверка импорта Ozon','shipping_status'=>'Статус доставки','wb_media'=>'Фотографии WB','stock'=>'Остаток','reply'=>'Ответ','email'=>'Письмо','publish'=>'Карточка','delivery'=>'Доставка','order'=>'Заказ','supplier'=>'Поставщик','lookup'=>'Поиск у поставщика','payment'=>'Платёж'];
 function cm_cfg(string $key,$default=null) {return cm_effective_config()[$key]??$default;}
 function cm_require($ok,string $message):void {if(!$ok) throw new DomainException($message);}
 function cm_json($a):string {return json_encode($a,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);}

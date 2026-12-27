@@ -1,6 +1,26 @@
 <?php
 if(!defined('AVTOM'))exit;
 $heading=$tabs[$section]??(['checkout'=>'Оформление заказа','request'=>'Запрос поставки','login'=>'Личный кабинет','register'=>'Регистрация','forgot'=>'Восстановление пароля','verify'=>'Подтверждение почты','reset'=>'Новый пароль'][$section]);
+$smsAvailable=in_array($section,['login','profile'],true)&&cm_phone_enabled();
+$smsLogin=$smsAvailable&&$section==='login'&&($_GET['phone']??'')==='1';
+if($smsLogin)$heading='Вход по SMS';
+$smsFields=static function(?array $pending,bool $profile=false,bool $change=false):string {
+    if($pending){
+        $token=['challenge'=>$pending['id']];
+        $hint=$profile?'Если номер свободен, на него придёт SMS.':'Если вы привязали этот номер, на него придёт SMS.';
+        return '<p>'.h($hint).' Номер '.h($pending['mask']).'. Код действует 5 минут с момента запроса.</p>'.
+            cm_form('phone_confirm',$token,'cm-stack').
+            cm_field('code','Код из SMS','','text',true,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр"').
+            cm_end($profile?'Подтвердить номер':'Войти').
+            '<small>Не пришёл код? Через минуту можно ввести номер повторно.</small>'.
+            cm_form('phone_cancel',$token,'cm-stack').cm_end('Вернуться к вводу номера',false);
+    }
+    $form=cm_form('phone_request',[],'cm-stack').
+        cm_field('mobile',$change?'Новый мобильный номер':'Мобильный номер','','tel',true,'autocomplete="tel" maxlength="40" placeholder="+7 900 000-00-00"');
+    if($profile)$form.=cm_field('password','Текущий пароль кабинета','','password',true,'autocomplete="current-password"').
+        cm_check('agree',$change?'Заменить номер после проверки кода и отключить SMS о заказах':'Подключить вход по SMS на мой номер',false,true);
+    return $form.cm_end('Получить код');
+};
 meta('title',$heading.' | AVTO-M');meta('robots','noindex, nofollow');meta('commerce',true);
 ?>
 <div class="wrap cm cm-public">
@@ -15,6 +35,11 @@ meta('title',$heading.' | AVTO-M');meta('robots','noindex, nofollow');meta('comm
 <?php if(in_array($section,['login','register','forgot','reset','verify'],true)): ?>
 <section class="cm-sheet cm-auth">
 <h1><?= h($heading) ?></h1>
+<?php if($smsLogin): ?>
+<?php if(!cm_phone_pending('login'))cm_empty('Введите номер, который вы подтвердили в профиле.'); ?>
+<?= $smsFields(cm_phone_pending('login')) ?>
+<a class="cm-button" href="/account/login">Войти по почте и паролю</a>
+<?php else: ?>
 <?php
 if($section==='login'){
     if(str_starts_with($_SESSION['destination']??'','/checkout'))cm_empty('Войдите или создайте аккаунт. Выбранные товары останутся в корзине.');
@@ -31,7 +56,9 @@ if($section==='register'){
 }
 echo cm_end(['login'=>'Войти','register'=>'Создать аккаунт','forgot'=>'Отправить ссылку','verify'=>'Подтвердить адрес','reset'=>'Сохранить пароль'][$section]);
 ?>
+<?php if($section==='login'&&$smsAvailable): ?><a class="cm-button" href="/account/login?phone=1">Войти по SMS</a><?php endif ?>
 <div class="cm-row"><?php if($section==='login'): ?><a href="/account/register">Создать аккаунт</a><a href="/account/forgot">Забыли пароль?</a><?php else: ?><a href="/account/login">Вернуться ко входу</a><?php endif ?></div>
+<?php endif ?>
 </section>
 <?php elseif($section==='orders'): ?>
 <?php if($payUrl): ?><section class="cm-sheet"><h2>Счёт готов</h2><a rel="noopener noreferrer" class="cm-button cm-primary" href="<?= h($payUrl) ?>">Перейти на страницу оплаты</a></section><?php endif ?>
@@ -41,13 +68,9 @@ $orders=q_all("SELECT * FROM cm_order WHERE customer=? ORDER BY id DESC LIMIT 21
 if(!$orders)echo '<section class="cm-sheet"><h2>У вас пока нет заказов</h2><p>Выберите детали и перейдите к оформлению из корзины.</p><a class="cm-button cm-primary" href="/catalog">Открыть каталог</a></section>';
 foreach(array_slice($orders,0,20) as $o)cm_customer_order($o);
 if(count($orders)>20)echo '<a href="?page='.($offset/20+2).'">Следующие заказы</a>';
-$requests=q_all('SELECT r.*,o.sku,o.brand FROM cm_request r JOIN cm_offer o ON o.id=r.offer WHERE r.customer=? ORDER BY r.id DESC',[$cid]);
-if($requests){
-    echo '<section class="cm-sheet"><h2>Запросы поставщикам</h2>';
-    foreach($requests as $r)echo '<div class="cm-row"><strong>'.h($r['brand'].' '.$r['sku']).'</strong><span>'.$r['qty'].' шт.</span><span>'.cm_rub($r['price']*$r['qty']).'</span><span>'.($r['state']==='new'?'На рассмотрении':'Обработан').'</span></div>';
-    echo '</section>';
-}
+if(q_val('SELECT 1 FROM cm_request WHERE customer=? LIMIT 1',[$cid]))echo '<p><a href="/account/requests">Мои запросы поставки</a></p>';
 ?>
+<?php elseif($section==='requests'): require APP_DIR.'/commerce/client_requests.php'; ?>
 <?php elseif($section==='garage'): ?>
 <section class="cm-sheet">
 <?php $cars=q_all('SELECT * FROM cm_car WHERE customer=? ORDER BY id DESC',[$cid]);
@@ -70,6 +93,37 @@ foreach($cars as $car){
 <?= cm_form('consent',[],'cm-row').cm_check('consent','Получать новости, бонусы и промокоды по почте',(bool)$client['consent']).cm_end('Сохранить') ?>
 <?= cm_form('logout',[],'cm-row').cm_end('Выйти из кабинета',false) ?>
 </section>
+<?php $smsLink=$client['verified']?cm_phone_link($cid):null; ?>
+<?php if($client['verified']&&($smsAvailable||$smsLink)): ?>
+<section id="sms" class="cm-sheet">
+<h2>Вход по SMS</h2>
+<?php if($smsLink): ?>
+<p>Номер для входа <strong><?= h($smsLink['mask']) ?></strong>. Телефон в заказах можно менять отдельно.</p>
+<?php if(!$smsAvailable): ?><p class="cm-warning">Отправка SMS приостановлена. Используйте почту и пароль.</p><?php endif ?>
+<?php if(cm_phone_enabled(true)||$smsLink['opted']): ?>
+<?= cm_form('phone_notices',[],'cm-row').cm_check('notices','Получать SMS о выдаче, отправке и отмене заказов',$smsLink['opted']).cm_end('Сохранить настройки SMS',false) ?>
+<?php endif ?>
+<?php else: ?>
+<p>Вместо пароля можно вводить код из SMS. Привяжите личный номер. Он хранится отдельно от контактов для доставки.</p>
+<?php endif ?>
+<small>Вход по почте останется доступен. Сброс пароля по почте также отключит вход по SMS.</small>
+<?php if($smsAvailable): ?>
+<?php if($pending=cm_phone_pending('bind')): ?>
+<?= $smsFields($pending,true) ?>
+<?php else: ?>
+<details<?= $error&&($_POST['task']??'')==='phone_request'?' open':'' ?>><summary><?= $smsLink?'Изменить номер':'Привязать номер' ?></summary>
+<?= $smsFields(null,true,(bool)$smsLink) ?>
+</details>
+<?php endif ?>
+<?php endif ?>
+<?php if($smsLink): ?>
+<details<?= $error&&($_POST['task']??'')==='phone_remove'?' open':'' ?>><summary>Отключить вход по SMS</summary>
+<?= cm_form('phone_remove',[],'cm-stack').cm_field('password','Текущий пароль кабинета','','password',true,'autocomplete="current-password"').
+    cm_check('remove','Отвязать номер и отключить SMS о заказах',false,true).cm_end('Отвязать номер',false) ?>
+</details>
+<?php endif ?>
+</section>
+<?php endif ?>
 <?php elseif($section==='balance'): $b=cm_balance($cid); ?>
 <section class="cm-sheet"><div class="cm-row"><h2>Бонусы на <?= cm_rub($b['points']) ?></h2><strong>К выплате магазином <?= cm_rub($b['money']) ?></strong></div>
 <?php $entries=q_all('SELECT * FROM cm_ledger WHERE customer=? ORDER BY id DESC LIMIT 200',[$cid]);
@@ -95,7 +149,12 @@ foreach($returns as $r): ?>
 <section class="cm-sheet"><?php try{
     $o=cm_request_offer((int)($_GET['offer']??0));
     echo '<h2>'.h($o['title']).'</h2><p>'.h($o['brand'].' · '.$o['sku']).' · '.cm_rub($o['retail']).' за шт.</p>';
-    echo cm_form('request',['id'=>$o['id'],'price'=>$o['retail']]).cm_field('qty','Количество',1,'number',true,'min="1" max="'.$o['qty'].'"').cm_end('Запросить поставку');
+    $days=(int)$o['eta'];
+    echo '<div class="cm-row"><span>Количество у поставщика</span><strong>'.(int)$o['qty'].' шт.</strong></div>';
+    echo '<div class="cm-row"><span>Ожидаемый срок поставки</span><strong>'.($days?$days.' '.plural($days,'день','дня','дней'):'Сегодня').'</strong></div>';
+    echo '<p>Товар пока не резервируется. Магазин подтвердит цену и срок в вашем кабинете.</p>';
+    echo cm_form('request',['id'=>$o['id'],'price'=>$o['retail'],'nonce'=>cm_id(),'offer_stamp'=>cm_supply_offer_stamp($o)]).cm_field('qty','Количество',1,'number',true,'min="1" max="'.min(99,$o['qty']).'"').cm_end('Запросить поставку');
+    echo '<a href="/account/requests">Мои запросы поставки</a>';
 }catch(Throwable $e){cm_empty(cm_safe($e));} ?></section>
 <?php elseif($section==='checkout'): ?>
 <section class="cm-sheet">
@@ -103,18 +162,26 @@ foreach($returns as $r): ?>
 <?php
 $contact=q_one("SELECT recipient,phone FROM cm_order WHERE customer=? AND phone<>'' ORDER BY id DESC LIMIT 1",[$cid]);
 $direct=$buy===null?null:(products_all(false,false,[$buy],false)[$buy]??null);
-$predefined=['pickup'];$routes=[];
+$predefined=['pickup'];$routes=[];$postcodes=[];
 foreach(cm_delivery() as $key=>$d){
     $r=cm_cfg('delivery',[])[$key]??[];
-    $point=($r['driver']??'')==='ozon-delivery';
+    $point=cm_shipping_point($r);
+    if(!$point&&($r['driver']??'')==='cdek-v2')$postcodes[]=$key;
     if($point)$predefined[]=$key;
-    $routes[$key]=$d['label'].($point?' · ПВЗ '.($r['point_id']??''):'').' · '.cm_rub($d['price']);
+    $routes[$key]=$d['label'].($point?' · ПВЗ '.$point:'').' · '.cm_rub($d['price']);
 }
 ?>
+<?php if($supply!==null)try{$terms=cm_supply_terms($cid,$supply,$buy);}catch(Throwable $e){
+    cm_empty(cm_safe($e));echo '<a href="/account/requests">Мои запросы</a></section></div>';return;
+} ?>
 <?= cm_form('quote',[],'cm-stack',$checkoutPath) ?>
 <?php if($buy!==null): ?>
 <div class="cm-row"><div><strong><?= h($direct['name']??'Товар недоступен') ?></strong><small><?= h($direct['sku']??'') ?></small></div>
-<?= cm_field('qty','Количество, шт.',$values['qty']??1,'number',true,'min="1" max="99"') ?></div>
+<?php if($supply!==null): ?>
+<input type="hidden" name="qty" value="<?= (int)$terms['qty'] ?>"><span><?= (int)$terms['qty'] ?> шт. по <?= cm_rub($terms['price']) ?></span>
+<?php else: ?>
+<?= cm_field('qty','Количество, шт.',$values['qty']??1,'number',true,'min="1" max="99"') ?>
+<?php endif ?></div>
 <?php else: ?>
 <input type="hidden" name="cart" data-selection="<?= h($selection) ?>">
 <div class="cm-row"><strong data-selected-summary></strong><a href="/cart">Изменить корзину</a></div>
@@ -127,10 +194,11 @@ foreach(cm_delivery() as $key=>$d){
 </div>
 <h2>Доставка и оплата</h2>
 <div class="cm-grid">
-<?= cm_select('delivery','Как получить',$routes,$values['delivery']??'','data-points="'.h(cm_json($predefined)).'"') ?>
+<?= cm_select('delivery','Как получить',$routes,$values['delivery']??'','data-points="'.h(cm_json($predefined)).'" data-postcodes="'.h(cm_json($postcodes)).'"') ?>
 <?= cm_select('method','Как оплатить',cm_methods(),$values['method']??'') ?>
 </div>
 <?php if(site('address')): ?><small data-pickup>Самовывоз · <?= h(site('address')) ?></small><?php endif ?>
+<?php if($postcodes)echo cm_field('shipping_postcode','Почтовый индекс для курьера СДЭК',$values['shipping_postcode']??'','text',false,'autocomplete="postal-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"'); ?>
 <?php if(count($routes)>1)echo cm_field('address','Город, улица, дом, квартира',$values['address']??$client['address'],'text',false,'autocomplete="street-address" maxlength="400"'); ?>
 <div class="cm-grid">
 <?= cm_field('coupon','Промокод',$values['coupon']??'','text',false,'maxlength="32"') ?>

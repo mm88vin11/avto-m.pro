@@ -13,17 +13,29 @@ function cm_fin_period(array $data):array {
     $channel=($data['channel']??'')!==''?cm_fin_channel($data):'';
     return compact('from','to','channel');
 }
-function cm_fin_orders(array $period,?int $only=null):array {
+function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before=null):array {
     ['from'=>$from,'to'=>$to,'channel'=>$channel]=$period;
     $where='o.created>=? AND o.created<?';$args=[$from,$to];
-    if($channel!==''){$where.=" AND (o.market||'.'||o.shop)=?";$args[]=$channel;}
+    if($channel!==''){
+        [$market,$shop]=explode('.',$channel,2);
+        $where.=' AND o.market=? AND o.shop=?';$args[]=$market;$args[]=(int)$shop;
+    }
+    if($before){
+        $where.=' AND (o.created,o.id)<(?,?)';$args[]=$before[0];$args[]=$before[1];
+    }
+    $suffix=$limit>0?' LIMIT '.(int)$limit:'';
     if($only){$where='o.id=?';$args=[$only];}
     $rows=q_all("SELECT o.id,o.remote,o.total,o.subtotal,o.freight,o.discount,o.bonus,o.market,o.shop,o.created,o.state,o.payment,
         a.amounts,a.actor,a.reference,a.revision,a.created verified_at,
         (SELECT coalesce(sum(r.amount),0) FROM cm_return r WHERE r.sale=o.id AND r.state IN ('received','closed')) returned,
         (SELECT count(*) FROM cm_return r WHERE r.sale=o.id AND r.state IN ('received','closed') AND r.inspected IS NULL) waiting,
         (SELECT coalesce(sum(r.inspected),0) FROM cm_return r WHERE r.sale=o.id AND r.state IN ('received','closed')) last_return
-        FROM cm_order o LEFT JOIN cm_settlement a ON a.sale=o.id WHERE $where ORDER BY o.created DESC,o.id DESC",$args);
+        FROM cm_order o LEFT JOIN cm_settlement a ON a.sale=o.id WHERE $where ORDER BY o.created DESC,o.id DESC$suffix",$args);
+    if(!$rows)return [];
+    if($limit>0){
+        $where='o.id IN ('.implode(',',array_map('intval',array_column($rows,'id'))).')';
+        $args=[];
+    }
     $lines=[];
     foreach(q("SELECT l.id,l.sale,l.product,l.sku,l.qty,l.price,s.fees,s.purchase,s.captured,s.oldest,
         (SELECT coalesce(sum(r.restock),0) FROM cm_return r WHERE r.line=l.id AND r.state IN ('received','closed')) restock
@@ -123,6 +135,8 @@ function cm_fin_settle(array $v,string $actor):void {
         $sale=cm_int($v['id'],1,2147483647);$o=cm_fin_sale($sale);
         cm_require(hash_equals($o['version'],(string)($v['version']??'')),'Заказ изменился. Проверьте возвраты и расходы повторно.');
         cm_require(!$o['waiting'],'Сначала проверьте принятый возврат и его сумму.');
+        cm_charge_checked($v,$sale);
+        if(empty($v['charge_id']))q('DELETE FROM cm_charge_match WHERE sale=?',[$sale]);
         $data=[];
         foreach(CM_REAL as $k=>$label)$data[$k]=cm_cents($v[$k]??'');
         $data['returns']=$o['last_return'];
@@ -131,7 +145,7 @@ function cm_fin_settle(array $v,string $actor):void {
         q('INSERT INTO cm_settlement(sale,revision,amounts,reference,actor,created) VALUES(?,1,?,?,?,?)
           ON CONFLICT(sale) DO UPDATE SET revision=revision+1,amounts=excluded.amounts,reference=excluded.reference,actor=excluded.actor,created=excluded.created',
             [$sale,cm_json($data),$ref,$actor,time()]);
-        q_ins('cm_fin_history',compact('sale','actor')+['created'=>time(),'details'=>cm_json(['reference'=>$ref,'amounts'=>$data])]);
+        q_ins('cm_fin_history',compact('sale','actor')+['created'=>time(),'details'=>cm_json(['reference'=>$ref,'amounts'=>$data,'report'=>(int)($v['charge_id']??0)])]);
     });
 }
 function cm_fin_csv_cell($v):string {
@@ -141,7 +155,10 @@ function cm_fin_csv_cell($v):string {
 function cm_fin_export(string $tab,array $q):never {
     cm_require(in_array($tab,['finance','cost'],true),'Откройте отчёт заново.');
     if($tab==='finance'){
-        $period=cm_fin_period($q);$rows=cm_fin_orders($period);
+        $period=cm_fin_period($q);
+        if($q['fin_export']==='compare')$lines=cm_perf_csv($period);
+        else{
+        $rows=cm_fin_orders($period);
         if($q['fin_export']==='template')$lines=cm_doc_template($rows);
         elseif($q['fin_export']==='abc'){
             $lines=[['Группа','Артикул','Выручка','Доля %','Прибыль до общих затрат','Основание']];
@@ -151,6 +168,7 @@ function cm_fin_export(string $tab,array $q):never {
             foreach($rows as $r)$lines[]=[$r['id'],$r['remote'],date('d.m.Y',$r['created']),$r['channel'],CM_STATE[$r['state']],cm_decimal($r['total']),cm_decimal($r['returned']),$r['state']==='done'?cm_decimal($r['revenue']):'',$r['profit']!==null?cm_decimal($r['profit']):'',cm_fin_basis($r)];
             $lines[]=[];$lines[]=['Дата','Статья','Канал','Сумма','Комментарий'];
             foreach(cm_fin_expenses($period) as $e)$lines[]=[date('d.m.Y',$e['booked']),CM_BILLS[$e['category']],$e['channel'],cm_decimal($e['amount']),$e['note']];
+        }
         }
     }else{
         $lines=[['Артикул','Товар','Закупка','Цена','Медиана','Минимум','Рекомендация','Прибыль','Маржа %','Статус']];

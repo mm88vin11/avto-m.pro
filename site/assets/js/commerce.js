@@ -116,6 +116,13 @@
         address.closest('label').hidden = fixed;
         address.required = !fixed;
         address.disabled = fixed;
+        const postcode = form.elements.shipping_postcode;
+        if (postcode) {
+          const needed = JSON.parse(delivery.dataset.postcodes || '[]').includes(delivery.value);
+          postcode.closest('label').hidden = !needed;
+          postcode.disabled = !needed;
+          postcode.required = needed;
+        }
         const pickup = form.querySelector('[data-pickup]');
         if (pickup) pickup.hidden = delivery.value !== 'pickup';
         const method = form.elements.namedItem('method');

@@ -145,7 +145,7 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
         cm_require(isset($list[$key]),'Выберите действующий магазин.');
         [$market,$shop]=explode('.',$key);
         $c=$cfg['channels'][$key]??[];
-        $ops=array_keys(array_filter(array_intersect_key($c,CM_CONN_FEATURES)));
+        $ops=array_keys(array_filter(array_intersect_key($c,cm_conn_features($market))));
         $seller=cm_conn_seller($market,(int)$shop,$ops);
         $sellerUrl=($shop?'/admin/shop/'.$shop:'/admin').($market==='avito'?'/avito/settings#av-keys':'/products/mp');
         $where=$market==='ym'?'campaign':'warehouse';
@@ -159,14 +159,15 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
             </div>
             <?= cm_conn_form('channel',$key) ?>
             <div class="cm-grid">
-                <?php if($market!=='avito')echo cm_field($where,$market==='ym'?'ID кампании Маркета':'ID склада продавца',($c[$where]??0)?:'','text',false,'inputmode="numeric" pattern="[0-9]{1,12}"'); ?>
+                <?php if($market!=='avito')echo cm_field($where,$market==='ym'?'ID кампании Маркета':'ID склада продавца',($c[$where]??0)?:'','text',false,'inputmode="numeric" pattern="[0-9]{1,19}"'); ?>
                 <?= cm_field('since','Момент сверки, Москва',!empty($c['since'])?date('Y-m-d\TH:i:s',$c['since']):'','datetime-local',false,'step="1"') ?>
             </div>
             <p class="cm-quiet">Сначала вычтите старые резервы из остатков. Заказы до момента сверки пропускаются. Площадки ограничивают глубину загрузки, обычно до 28 дней.</p>
             <div class="cn-options">
                 <?php foreach(cm_conn_features($market) as $flag=>$title)echo cm_check($flag,$title,!empty($c[$flag])); ?>
             </div>
-            <?php cm_empty($market==='avito'?'Чаты и публикацию объявлений откройте в разделе Авито.':'Для отправки остатка включите привязку товара. Публикация карточек требует отдельного подтверждения для каждого товара.'); ?>
+            <?php cm_empty($market==='avito'?'Для диалогов нужны права мессенджера и доступ к собственному профилю. Публикация остаётся в разделе «Авито».':'Для отправки остатка включите привязку товара. Публикация карточек требует отдельного подтверждения для каждого товара.'); ?>
+            <?php if($market==='ym'): ?><p>Для нового магазина сохраните ID кампании без передачи остатков. Затем <a href="/admin/commerce/inventory?channel=<?= rawurlencode($key) ?>">проверьте склад Маркета</a> и включите обмен.</p><?php endif ?>
             <?= cm_conn_submit('Сохранить канал','Сверил магазин и остатки, разрешаю выбранные операции') ?>
         </section>
         <?php if($market!=='avito')cm_conn_category_ui($key,$market,$c); ?>
@@ -182,20 +183,45 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
             <div class="cm-grid">
                 <?php if($key==='yoo')echo cm_conn_password('shop','Номер магазина (shopId)',$api).cm_conn_password('secret','Секретный ключ',$api);
                 elseif($key==='yandex')echo cm_conn_password('merchant','Номер продавца (Merchant ID)',$api).cm_conn_password('key','Ключ API Яндекс Пэй',$api);
+                elseif($key==='ozon-checkout')echo cm_conn_password('access','Идентификатор токена (accessKey)',$api)
+                    .cm_conn_password('secret','Секретный ключ (secretKey)',$api).cm_conn_password('notification_secret','Секрет уведомлений, если подключены',$api);
                 else echo cm_conn_password('token','Токен адаптера Ozon Pay',$api); ?>
             </div>
             <?php if($key==='yoo'): ?>
                 <p>Для уведомлений ЮKassa укажите путь <code>/payment-notification</code>. Для тестовых платежей нужны реквизиты тестового магазина.</p>
             <?php elseif($key==='yandex'): ?>
                 <p>Реквизиты платёжной системы выдаёт Яндекс Пэй отдельно от кабинета Маркета.</p>
+            <?php elseif($key==='ozon-checkout'): ?>
+                <p>Токен создаётся в кабинете эквайринга Ozon Банка для одного магазина. Для уведомлений укажите путь <code>/payment-notification</code>.</p>
+                <p><?= cm_billing_hosts($api)?'Домены платёжных ссылок заданы на сервере.':'Перед включением попросите специалиста добавить домены платёжных ссылок из договора в закрытые настройки.' ?></p>
             <?php else: ?>
-                <p><?= cm_conn_adapter($api)&&!empty($api['hosts'])?'Адрес адаптера и домены банка заданы на сервере.':'Нужны договор с банком, адрес адаптера и разрешённые домены в закрытых настройках сервера.' ?></p>
+                <p><?= cm_conn_adapter($api)&&cm_billing_hosts($api)?'Адрес адаптера и домены банка заданы на сервере.':'Нужны договор с банком, адрес адаптера и разрешённые домены в закрытых настройках сервера.' ?></p>
             <?php endif ?>
             <div class="cn-options">
                 <?= cm_check('enabled','Разрешить оплату',!empty($api['enabled'])) ?>
                 <?php if($key==='yoo')echo cm_check('sbp','Принимать СБП',!empty($api['sbp'])); ?>
-                <?php if($key!=='ozon')echo cm_check('sandbox',$key==='yoo'?'Принимать тестовые ответы':'Тестовая среда',$api['sandbox']??false); ?>
+                <?php if($key!=='ozon')echo cm_check('sandbox',$key==='yandex'?'Тестовая среда':'Тестовые реквизиты по договору',$api['sandbox']??false); ?>
             </div>
+            <?php if($key!=='ozon'):
+                $codes=[''=>'Выберите код']+cm_billing_vats($key); ?>
+                <details <?= !empty($api['receipt'])?'open':'' ?>><summary>Данные для чека</summary>
+                    <p>Подходит для немаркированных товаров с одной ставкой НДС. Доставка идёт отдельной услугой. Для предоплаты заранее согласуйте с кассой порядок окончательного расчёта и возврата.</p>
+                    <p class="cm-quiet">Используйте коды НДС выбранной системы. Коды ЮKassa и Яндекс Пэй различаются.</p>
+                    <div class="cm-grid">
+                        <?= cm_select('vat','НДС товаров',$codes,$api['vat']??'').cm_select('delivery_vat','НДС доставки',$codes,$api['delivery_vat']??'') ?>
+                    </div>
+                    <?= cm_check('receipt','Передавать позиции и почту покупателя для чека',!empty($api['receipt'])) ?>
+                    <?= cm_check('receipt_confirm','Подтверждаю подключение фискализации и коды НДС по договору') ?>
+                </details>
+            <?php endif ?>
+            <?php if($key!=='ozon'): ?>
+                <details <?= !empty($api['refund_api'])?'open':'' ?>><summary>Возврат денег через платёжный сервис</summary>
+                    <p>Владелец сможет отправить выплату по отменённому заказу или осмотренной заявке. Для каждого возврата потребуется отдельно ввести сумму и подтвердить операцию.</p>
+                    <?php if($key==='yandex'): ?><p>Для Яндекс Пэй доступна только отдельная касса. Если в платёж передаётся чек, оформляйте возврат в кабинете оператора.</p><?php endif ?>
+                    <?= cm_check('refund_api','Разрешить владельцу возвращать деньги через API',!empty($api['refund_api'])) ?>
+                    <?= cm_check('refund_confirm','Проверил права, условия договора и порядок оформления возвратных чеков') ?>
+                </details>
+            <?php endif ?>
             <?= cm_conn_submit('Сохранить способ оплаты','Проверил реквизиты и режим приёма платежей') ?>
         </section>
     <?php elseif($section==='delivery'):
@@ -203,9 +229,10 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
         $key=$key?:array_key_first($routes);
         $options=[];
         foreach($routes as $id=>$route)$options[$id]=$route['label']??$id;
+        $options['new-cdek']='+ Добавить ПВЗ СДЭК';
         $options['new-ozon']='+ Добавить ПВЗ Ozon';
         cm_require(isset($options[$key]),'Выберите способ доставки.');
-        $api=$routes[$key]??cm_conn_templates()['delivery']['ozon'];
+        $api=$routes[$key]??cm_conn_templates()['delivery'][$key==='new-cdek'?'cdek-v2':'ozon'];
         $driver=$api['driver']??'bridge';
         cm_conn_picker($section,$options,$key); ?>
         <section class="cm-sheet">
@@ -214,9 +241,21 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
             <?= cm_conn_form('delivery',$key) ?>
             <div class="cm-grid">
                 <?= cm_field('label','Название на сайте',$api['label']??'').cm_field('price','Для покупателя, ₽',$api['price']??0,'money') ?>
-                <?php if($driver==='ozon-delivery')echo cm_field('limit','Лимит с учётом страховки, ₽',$api['limit']??$api['price']??0,'money'); ?>
+                <?php if(in_array($driver,['ozon-delivery','cdek-v2'],true))echo cm_field('limit','Лимит с учётом страховки, ₽',$api['limit']??$api['price']??0,'money'); ?>
             </div>
-            <?php if($driver==='ozon-delivery'): ?>
+            <?php if($driver==='cdek-v2'): ?>
+                <p class="cm-quiet">Нужен договор интернет-магазина СДЭК в рублях. Укажите код тарифа по договору. Стоимость и срок проверим по фактической упаковке перед отправкой.</p>
+                <div class="cm-grid">
+                    <?= cm_conn_password('client','Идентификатор аккаунта',$api).cm_conn_password('secret','Секретный ключ',$api) ?>
+                    <?= cm_field('from_code','Код города отправителя СДЭК',($api['from_code']??0)?:'','number',false,'min="1"') ?>
+                    <?= cm_field('address','Адрес отправителя',$api['address']??'','text',false,'maxlength="255"') ?>
+                    <?= cm_field('contact','Контакт отправителя',$api['contact']??'','text',false,'maxlength="80"') ?>
+                    <?= cm_field('phone','Телефон отправителя',$api['phone']??'','tel',false) ?>
+                    <?= cm_field('tariff','Код тарифа',($api['tariff']??0)?:'','number',false,'min="1"') ?>
+                    <?= cm_field('point','Код ПВЗ для получения',$api['point']??'','text',$key==='new-cdek','maxlength="32"') ?>
+                </div>
+                <p class="cm-quiet">Для курьера оставьте код ПВЗ пустым. Для пункта выдачи укажите его город и адрес в названии на сайте. Сверьте адрес, который вернёт СДЭК при расчёте.</p>
+            <?php elseif($driver==='ozon-delivery'): ?>
                 <p class="cm-quiet">Укажите в названии адрес ПВЗ. Нужны отдельные ключи Ozon Доставки и способ отгрузки этого склада.</p>
                 <div class="cm-grid">
                     <?= cm_field('point_id','ID пункта выдачи',($api['point_id']??0)?:'','number',false,'min="1"') ?>

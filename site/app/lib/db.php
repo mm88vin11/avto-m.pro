@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 35;
+const DB_SCHEMA_VERSION = 37;
 
 function db() {
   static $pdo = null;
@@ -437,6 +437,24 @@ SQL);
   }
   if ($from<35) {
     foreach (['finance','fulfill','warehouse'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<36) {
+    foreach (['media','insights','shipping','inbox','fbo','inventory','planner','marketing','billing'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+    if($from>=34){
+      require_once APP_DIR.'/commerce/core.php';
+      cm_inventory_upgrade();
+    }
+  }
+  if ($from<37) {
+    foreach (['operations','phone','refund_api','supplier_requests'] as $module) {
       $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
       if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
       $pdo->exec($schema);

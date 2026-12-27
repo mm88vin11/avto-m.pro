@@ -5,6 +5,7 @@ $channel=cm_fin_channel($_GET);$ch=cm_channels_list();$local=$channel==='site.0'
 $base=cm_page('cost');
 $plan=json_decode(q_val('SELECT params FROM cm_rate_plan WHERE channel=?',[$channel])?:'[]',true);
 $costUrl=fn($a)=>h($base.'?'.http_build_query($a+['channel'=>$channel]));
+if($pid&&isset($_GET['plan'])){require __DIR__.'/admin_planner.php';return;}
 $fields=static function(array $fees){
     echo '<div class="biz-fields">';
     foreach(CM_RATE_FIELDS as $k=>$label)echo cm_field($k,$label.', %',$fees[$k]??0,'money');
@@ -96,7 +97,7 @@ $initial=$result['values']??null;
 if(!$initial&&$r['fees'])try{$initial=cm_fin_simulate($r,$r['fees']);}catch(DomainException $e){cm_empty($e->getMessage());}
 ?>
 <section class="cm-sheet">
-<div class="cm-row"><h2>Экономика одной продажи</h2><strong>Цена сейчас · <?= cm_rub($r['current']?:null) ?></strong></div>
+<div class="cm-row"><h2>Экономика одной продажи</h2><a class="cm-button" href="<?= $costUrl(['sku'=>$sku,'plan'=>1]) ?>">Сравнить магазины и скидки</a><strong>Цена сейчас · <?= cm_rub($r['current']?:null) ?></strong></div>
 <?= cm_form('estimate',['id'=>$pid,'channel'=>$channel],'cm-stack biz-calc') ?>
 <div class="biz-report">
 <?php foreach(['recommended'=>'Рекомендуемая цена','profit'=>'Прибыль с продажи','margin'=>'Маржа','roi'=>'Прибыль к закупке'] as $k=>$label)

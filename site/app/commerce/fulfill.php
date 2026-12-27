@@ -21,7 +21,7 @@ function cm_delivery_name(array $o):string {
     return $o['delivery_label']?:($o['delivery']==='market'?'Доставка площадки':(cm_delivery()[$o['delivery']]['label']??$o['delivery']));
 }
 function cm_method_name(string $method):string {
-    return ['offline'=>'Оплата при получении','yoo'=>'Карта','sbp'=>'СБП','yandex'=>'Яндекс Пэй','ozon'=>'Ozon Pay','market'=>'Оплата на площадке'][$method]??$method;
+    return ['offline'=>'Оплата при получении','yoo'=>'Карта','sbp'=>'СБП','yandex'=>'Яндекс Пэй','ozon-checkout'=>'Ozon Pay Checkout','ozon'=>'Ozon Pay','market'=>'Оплата на площадке'][$method]??$method;
 }
 
 // Compute the difference of two cumulative allocations in integer kopecks.
@@ -56,7 +56,8 @@ function cm_inspect_return(int $id,int $restock,string $decision,string $actor):
         ['amount'=>$amount,'bonus'=>$bonus]=cm_return_value($r);
         $product=q_val('SELECT product FROM cm_line WHERE id=?',[$r['line']]);
         if($restock)cm_move($product,$restock,"Возврат №$id по заказу №$sale",$actor);
-        q_upd('cm_return',compact('restock','amount','bonus','decision')+['inspected'=>time(),'inspector'=>$actor,'updated'=>time()],$id);
+        $unit_offset=q_val('SELECT COALESCE(SUM(qty),0) FROM cm_return WHERE line=? AND restock IS NOT NULL',[$r['line']]);
+        q_upd('cm_return',compact('restock','amount','bonus','decision','unit_offset')+['inspected'=>time(),'inspector'=>$actor,'updated'=>time()],$id);
         if($amount)cm_entry($o['customer'],$sale,"К возврату по заявке №$id",$amount,0,"due:$id");
         if($bonus)cm_entry($o['customer'],$sale,"Бонусы по возврату №$id",0,$bonus,"restore:$id");
         cm_log("Осмотр, в продажу $restock из ".$r['qty'],"Возврат №$id",$actor);
@@ -69,6 +70,7 @@ function cm_refund_ref($ref):string {
     return $value;
 }
 function cm_record_refund(int $sale,?int $claim,int $amount,int $bonus,string $ref,string $actor):void {
+    cm_require(!cm_payback_busy($sale),'Сначала дождитесь результата возврата через платёжный сервис.');
     $ref_key=mb_strtoupper($ref);
     cm_require(!q_val('SELECT id FROM cm_refund WHERE ref_key=?',[$ref_key]),'Этот номер операции уже указан в другом возврате.');
     $o=cm_order($sale);
