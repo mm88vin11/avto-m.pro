@@ -26,6 +26,15 @@ try{
     $GLOBALS['avtom_admin_user']=['role'=>'manager'];reject(fn()=>$act($sizes));$GLOBALS['avtom_admin_user']=['role'=>'owner'];
     reject(fn()=>$act(['sizes'=>$sizes['sizes']."\n".'bad;1;0;bad;4']+$sizes));
     check(!q_val('SELECT 1 FROM cm_parcel_size WHERE product=?',[$a['id']]));
+    $act(['sizes'=>$a['sku'].';1000;500;500;5']+$sizes);
+    $stack=[['product'=>$a['id'],'sku'=>$a['sku'],'qty'=>99]];$padding=['tare'=>1000,'padding'=>0];
+    $max=cm_point_package($stack,$padding);
+    check($max['height']===495&&$max['weight']===100000&&$max['length']===500&&$max['width']===500);
+    reject(fn()=>cm_point_package($stack,['tare'=>1001]+$padding));
+    reject(fn()=>cm_point_package($stack,['padding'=>1]+$padding));
+    $act(['sizes'=>$a['sku'].';500;100;90;500']+$sizes);
+    check(cm_point_package([['qty'=>1]+$stack[0]],$padding)['height']===500);
+    reject(fn()=>cm_point_package([['qty'=>2]+$stack[0]],$padding));
     $act($sizes);
     $first=true;
     foreach(['search-cdek','search-ozon'] as $route){
@@ -171,7 +180,9 @@ try{
         $mode='moved';reject(fn()=>cm_shipping_quote($sale));
         $mode='';cm_shipping_quote($sale);
         $approval=cm_shipping_approval(cm_shipping_context($sale));
-        $act(['task'=>'delivery','id'=>$sale,'approval'=>$approval]);
+        $delivery=['task'=>'delivery','id'=>$sale,'approval'=>$approval];
+        if($oz)reject(fn()=>$act($delivery));
+        $act($delivery+['confirm_recipient'=>1,'contact_ref'=>cm_shipping_context($sale)['digest']]);
         $mode='wrong';reject(fn()=>cm_shipping($sale));check(!cm_shipment($sale));
         $mode='';cm_shipping($sale);reject(fn()=>cm_shipping($sale));check($orders===1);
         $cfg['delivery'][$route]['client']='another';

@@ -1,5 +1,6 @@
 <?php
 if (!defined('AVTOM')) exit;
+require_once __DIR__.'/replies.php';
 
 // Each list owns its checkpoint. Page validation and writes succeed or roll back together.
 function cm_inbox_pull(string $market,int $shop,string $kind,bool $history=false):int {
@@ -197,7 +198,7 @@ function cm_inbox_avito(int $shop,bool $chat,array $page):array {
         foreach(cm_inbox_list($r['reviews']??null,20) as $v){
             $answer=cm_text($v['answer']['text']??'',12000,true);
             $rows[]=['id'=>cm_inbox_number($v['id']??null),'created'=>cm_inbox_time($v['createdAt']??null),
-                'sku'=>$v['item']['id']??'','body'=>$v['text']??'','rating'=>$v['score']??null,'answer'=>$answer,
+                'source_page'=>$offset,'sku'=>$v['item']['id']??'','body'=>$v['text']??'','rating'=>$v['score']??null,'answer'=>$answer,
                 'moderation'=>$v['answer']['status']??'',
                 'state'=>isset($v['answer'])?'answered':(($v['canAnswer']??false)===true?'open':'archive')];
         }
@@ -212,6 +213,8 @@ function cm_inbox_avito(int $shop,bool $chat,array $page):array {
 
 function cm_inbox_close(array $thread,string $state,?string $answer=null):void {
     if($thread['state']==='sent')return;
+    q("UPDATE cm_reply_work SET outcome='external',settled=?,version=version+1
+        WHERE thread=? AND outcome IN ('draft','queued','review')",[time(),$thread['id']]);
     if($thread['state']==='pending'){
         q("UPDATE cm_job SET state='skipped',updated=?,error='Обращение изменилось на площадке. Новый ответ не отправлен.'
            WHERE uniq=? AND state IN ('review','pending','retry')",[time(),'reply:'.$thread['id']]);
@@ -228,6 +231,7 @@ function cm_inbox_save(string $m,int $shop,string $kind,array $row):void {
     if($answer!=='')$state='answered';
     $created=cm_inbox_time($row['created']??time());
     $head=(int)($row['head']??true);
+    $source_page=cm_int($row['source_page']??0,0,2147483647);
     $sku=cm_text($row['sku']??'',255,true);
     $body=cm_text($row['body']??'',36002,true);
     $rating=isset($row['rating'])?cm_int($row['rating'],0,5):null;
@@ -247,7 +251,7 @@ function cm_inbox_save(string $m,int $shop,string $kind,array $row):void {
     }
     if(!$old){
         $id=q_ins('cm_thread',['market'=>$m]+compact('shop','kind','remote','sku','body','rating','answer','state','created',
-            'account','dialog','direction','head','moderation'));
+            'account','dialog','direction','head','moderation','source_page'));
     }else{
         $id=$old['id'];
         // Older chat pages can include the current message. Only the list determines the head.
@@ -255,13 +259,12 @@ function cm_inbox_save(string $m,int $shop,string $kind,array $row):void {
             if($direction==='system')q_upd('cm_thread',compact('body','direction'),$id);
             return;
         }
-        // Never silently rewrite the message an operator approved for a pending reply.
-        if($old['state']!=='pending')
-            q_upd('cm_thread',compact('sku','body','rating','direction','head','moderation'),$id);
+        // The approved context is immutable. A changed message must invalidate it before dispatch.
+        q_upd('cm_thread',compact('sku','body','rating','direction','head','moderation','source_page'),$id);
         if($state==='answered'||($state==='archive'&&!in_array($old['state'],['answered','archive'],true)
             &&!($m==='ym'&&$kind==='question'))){
             cm_inbox_close($old,$state,$answer);
-        }elseif($state==='open'&&$old['state']==='archive'){
+        }elseif($state==='open'&&$old['state']==='archive'&&!cm_reply_work($id)){
             q_upd('cm_thread',compact('state'),$id);
         }
     }
@@ -285,7 +288,7 @@ function cm_inbox_require_reply(array $t):void {
     cm_require($t['kind']==='chat'||!q_val('SELECT 1 FROM cm_inbox_fetch WHERE thread=?',[$t['id']]),
         'Сначала дождитесь загрузки ответов с площадки. Проверьте переписку перед отправкой.');
 }
-function cm_inbox_send_chat(array $t):void {
+function cm_inbox_check_chat(array $t):void {
     $shop=$t['shop'];
     $account=cm_inbox_account($shop);
     cm_require($t['account']===$account,'Сменился кабинет Авито. Сверьте получателя.');
@@ -294,6 +297,9 @@ function cm_inbox_send_chat(array $t):void {
     $latest=cm_inbox_chat_head($account,$chat);
     cm_require($latest&&$latest['id']===$t['remote']&&$latest['sku']===$t['sku']&&$latest['state']==='open'&&$latest['body']===$t['body'],
         'Диалог Авито изменился. Обновите переписку и проверьте последнее сообщение.');
+}
+function cm_inbox_send_chat(array $t):void {
+    $shop=$t['shop'];$account=$t['account'];$dialog=rawurlencode(cm_inbox_chat_id($t['dialog']));
     $text=cm_text($t['answer'],1000);
     $result=cm_api('avito',$shop,'POST',"/messenger/v1/accounts/$account/chats/$dialog/messages",['message'=>compact('text'),'type'=>'text']);
     cm_require(!empty($result['id'])&&($result['direction']??'')==='out'&&($result['type']??'')==='text'

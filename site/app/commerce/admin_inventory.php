@@ -1,6 +1,11 @@
 <?php
 if(!defined('AVTOM'))exit;
 cm_require(is_owner(),'Сверка остатков доступна владельцу.');
+if(isset($_GET['guard'])||isset($result['guard_preview'])){
+    require_once __DIR__.'/stock_guard_admin.php';
+    cm_stock_guard_page($_GET,$result??[]);
+    return;
+}
 $channels=cm_wh_channels();
 if(isset($result['route'])):
     $check=$result['route'];$target=$check['target'];$c=$check['context'];
@@ -70,7 +75,7 @@ catch(Throwable $e){$problem=cm_safe($e);}
 ?>
 <div class="cm-top"><a href="<?= cm_page('stock') ?>">← К остаткам магазина</a>
 <div class="cm-actions"><a href="<?= cm_page('connections').'?section=channels&amp;key='.rawurlencode($channel) ?>">Настройки магазина</a>
-<a href="<?= cm_page('jobs') ?>">Очередь отправки</a></div></div>
+<a href="<?= h(cm_stock_guard_url()) ?>">Риски</a><a href="<?= h(cm_stock_guard_url(compact('channel'))) ?>">Сверить кабинет</a><a href="<?= cm_page('jobs') ?>">Очередь отправки</a></div></div>
 <section class="cm-sheet">
 <form method="get" class="cm-grid">
 <?= cm_select('channel','Площадка и магазин',$channels,$channel)

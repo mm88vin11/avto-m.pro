@@ -8,8 +8,10 @@ function cm_admin_action(array $v,string $actor):array {
     if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
     if(str_starts_with($op,'dispatch_'))return cm_dispatch_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
-    if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','return','parcel'],true),'Это действие доступно владельцу.');
+    if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','reply_draft','reply_cancel','stock','return','parcel'],true),'Это действие доступно владельцу.');
     if(str_starts_with($op,'rates_'))return cm_rate_action($v,$actor);
+    if(str_starts_with($op,'cf_'))return cm_cf_action($v,$actor);
+    if(str_starts_with($op,'stock_guard_'))return cm_stock_guard_action($v,$actor);
     if(str_starts_with($op,'watch_'))return cm_watch_change($v,$actor);
     if($op==='queue_poll')return cm_queue_poll($v,$actor);
     if(str_starts_with($op,'ozon_delivery_'))return cm_ozon_delivery_action($v,$actor);
@@ -95,8 +97,8 @@ function cm_admin_action(array $v,string $actor):array {
         case 'return':
             cm_require(($v['state']??'')!=='closed','Проверьте возврат денег и поступление товара.');
             cm_return_update($id,$v['state'],$actor);break;
-        case 'reply':
-            cm_reply($id,$v['answer'],$actor);return ['text'=>'Ответ в очереди. Статус изменится после подтверждения площадки.'];
+        case 'reply':case 'reply_draft':case 'reply_cancel':case 'reply_settle':
+            return cm_reply_action($v,$actor);
         case 'template':
             q('INSERT INTO cm_template(title,body) VALUES(?,?) ON CONFLICT(title) DO UPDATE SET body=excluded.body',[cm_text($v['title'],80),cm_text($v['body'],1500)]);break;
         case 'coupon':cm_coupon($v['code'],$v['percent'],$v['expires'],cm_int($v['quota'],1));break;

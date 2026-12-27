@@ -116,7 +116,16 @@ try{
     check(str_contains($html,'data-template')&&str_contains($html,'maxlength="1000"')&&!str_contains($html,'Сохранить шаблон'));
     check(str_contains($render(['status'=>'answered']),'Наш ответ'));
     reject(fn()=>cm_reply($id,str_repeat('а',1001)));
-    cm_admin_action(['task'=>'reply','answer'=>'Да, есть','id'=>$id],'QA');
+    $stamp=static fn(int $id)=>cm_reply_stamp(q_one('SELECT * FROM cm_thread WHERE id=?',[$id]),cm_reply_work($id));
+    $draft=static fn(int $id,string $text)=>cm_admin_action(['task'=>'reply_draft','id'=>$id,'stamp'=>$stamp($id),'answer'=>$text],'QA');
+    $approve=static fn(int $id)=>cm_admin_action(['task'=>'reply','id'=>$id,'stamp'=>$stamp($id),'confirm'=>'1'],'QA');
+    $before=$stamp($id);$draft($id,'Да, есть');
+    check(cm_reply_work($id)['outcome']==='draft'&&!q_val('SELECT id FROM cm_job WHERE uniq=?',["reply:$id"]));
+    reject(fn()=>cm_admin_action(['task'=>'reply','answer'=>'Да, есть','id'=>$id],'QA'));
+    reject(fn()=>cm_admin_action(['task'=>'reply_draft','answer'=>'Другое','id'=>$id,'stamp'=>$before],'QA'));
+    reject(fn()=>cm_admin_action(['task'=>'reply','id'=>$id,'stamp'=>$stamp($id)],'QA'));
+    reject(fn()=>cm_admin_action(['task'=>'reply','id'=>$id,'stamp'=>$stamp($id),'answer'=>'Подмена','confirm'=>'1'],'QA'));
+    $approve($id);reject(fn()=>$approve($id));
     reject(fn()=>cm_reply($id,'Повтор'));
     check(q_val('SELECT COUNT(*) FROM cm_job WHERE uniq=?',["reply:$id"])===1);
     $response=$other;
@@ -153,6 +162,82 @@ try{
     check(cm_inbox_history(time()+10)===0&&count($calls)===$before);
     $GLOBALS['avtom_admin_user']=['role'=>'owner'];
     check(str_contains($render(['status'=>'','market'=>'avito']),'Сохранить шаблон'));
+    // Work remains a draft until a separate, versioned approval. A changed
+    // message or a changed seller channel cannot be acknowledged by an old tab.
+    $config['channels']=$channels;
+    $plain=['id'=>'review-900','created'=>time()-90000,'body'=>'Проверьте совместимость','sku'=>'QA-900','rating'=>2];
+    cm_message('wb',0,'review',$plain);
+    $id=$thread('wb','review','review-900')['id'];
+    $config['channels']['wb.0']['reply']=false;
+    $draft($id,'Текст без отправки');reject(fn()=>$approve($id));
+    check(str_contains($render(['view'=>'draft']),'Текст без отправки'));
+    check(str_contains($render(['view'=>'low']),'Проверьте совместимость'));
+    check(str_contains($render(['view'=>'late']),'Ждёт более суток'));
+    $config['channels']['wb.0']['reply']=true;
+    foreach(['{{ответ}}','<a href="#">ссылка</a>','номер +7 900 111 22 33','a@example.invalid','https://example.invalid'] as $text){
+        $draft($id,$text);reject(fn()=>$approve($id));
+    }
+    reject(fn()=>$draft($id,"скрыто\u{202e}"));
+    $draft($id,'Модель автомобиля и год выпуска?');
+    check(str_contains($render(['thread'=>$id]),'Проверил текст'));
+    $oldStamp=$stamp($id);
+    cm_message('wb',0,'review',['body'=>'Исправленный вопрос']+$plain);
+    reject(fn()=>$approve($id));
+    reject(fn()=>cm_admin_action(['task'=>'reply','id'=>$id,'stamp'=>$oldStamp,'confirm'=>'1'],'QA'));
+    $draft($id,'Ответ на исправленный вопрос');$approve($id);
+    $cancel=static fn(int $id)=>cm_admin_action(['task'=>'reply_cancel','id'=>$id,'stamp'=>$stamp($id),'confirm'=>'1'],'QA');
+    $cancel($id);
+    check(cm_reply_work($id)['outcome']==='draft');
+    reject(fn()=>$cancel($id));
+    $approve($id);
+    check(q_val("SELECT COUNT(*) FROM cm_job WHERE uniq=? AND state='pending'",["reply:$id"])===1);
+    $before=count($calls);
+    cm_message('wb',0,'review',$plain);
+    reject(fn()=>cm_send_answer($id));check(count($calls)===$before);
+    $cancel($id);$draft($id,'Пожалуйста, уточните модель.');$approve($id);
+    $remote=['id'=>$plain['id'],'text'=>$plain['body'],'state'=>'none','productDetails'=>['supplierArticle'=>$plain['sku']],'productValuation'=>2];
+    $response=['data'=>['answer'=>['text'=>'Уже ответили']]+$remote];
+    reject(fn()=>cm_send_answer($id));check(cm_reply_work($id)['started']===null);
+    $response=['data'=>['productValuation'=>4]+$remote];
+    reject(fn()=>cm_send_answer($id));check(cm_reply_work($id)['started']===null);
+    $postCount=0;
+    $response=static function($method,$url,$body)use($id,$remote,&$postCount){
+        if($method==='GET')return ['data'=>$remote];
+        check(str_ends_with($url,'/feedbacks/answer')&&$body['id']===$remote['id']);
+        ++$postCount;
+        reject(fn()=>cm_send_answer($id));
+        throw new CmTransient('SECRET unknown upstream outcome');
+    };
+    $job=q_one('SELECT * FROM cm_job WHERE uniq=?',["reply:$id"]);
+    try{cm_send_answer($id);check(false);}catch(DomainException $e){check(!str_contains($e->getMessage(),'SECRET'));}
+    check($postCount===1&&cm_reply_work($id)['outcome']==='review');
+    q("UPDATE cm_job SET state='review' WHERE id=?",[$job['id']]);
+    reject(fn()=>cm_send_answer($id));reject(fn()=>cm_retry_job($job['id'],'QA'));reject(fn()=>$cancel($id));reject(fn()=>$approve($id));
+    check($postCount===1&&str_contains($render(['view'=>'trouble','status'=>'']),'Результат сверки'));
+    $settle=static fn()=>cm_admin_action(['task'=>'reply_settle','id'=>$id,'stamp'=>$stamp($id),'confirm'=>'1','outcome'=>'closed'],'QA');
+    $GLOBALS['avtom_admin_user']=['role'=>'manager'];reject($settle);
+    $GLOBALS['avtom_admin_user']=['role'=>'owner'];$settle();reject($settle);
+    cm_message('wb',0,'review',$plain);
+    check($thread('wb','review','review-900')['state']==='archive'&&$postCount===1);
+    reject(fn()=>$draft($id,'Не повторять'));
+    // A second response to an Ozon question cannot be attributed reliably.
+    cm_message('ozon',0,'question',['id'=>'oz-verify','sku'=>'328','body'=>'Год?']);
+    $id=$thread('ozon','question','oz-verify')['id'];
+    $draft($id,'Год выпуска?');$approve($id);
+    $response=['id'=>'oz-verify','text'=>'Год?','sku'=>328,'answers_count'=>1,'status'=>'NEW'];
+    reject(fn()=>cm_send_answer($id));check(cm_reply_work($id)['started']===null);
+    $cancel($id);
+    // A changed public seller comment prevents sending a now stale answer.
+    cm_message('ym',0,'review',['id'=>770,'sku'=>'SALES-77','body'=>'Где описание?','rating'=>2]);
+    $id=$thread('ym','review',770)['id'];
+    $draft($id,'Проверьте описание товара.');$approve($id);
+    $response=static function($verb,$url,$body){
+        if(str_contains($url,'comments?'))return ['result'=>['comments'=>[['id'=>34,'feedbackId'=>770,'canModify'=>true,'text'=>'Ответ магазина']]]];
+        check($body===['feedbackIds'=>[770]]);
+        return ['status'=>'OK','result'=>['feedbacks'=>[['feedbackId'=>770,'identifiers'=>['offerId'=>'SALES-77'],
+            'needReaction'=>true,'description'=>['comment'=>'Где описание?'],'statistics'=>['commentsCount'=>1,'rating'=>2]]]]];
+    };
+    reject(fn()=>cm_send_answer($id));check(cm_reply_work($id)['started']===null);
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$saved;

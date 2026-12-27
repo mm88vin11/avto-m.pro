@@ -220,6 +220,7 @@ function cm_inventory_plan(string $channel,array $ids):array {
     $target=null;$group=false;
     if($c['market']==='ym')$saved=cm_inventory_route($c['shop'],(int)$c['location']);
     foreach($items as $id=>$r){
+        cm_stock_guard_allow($r['product'],$r['site']);
         $s=q_one('SELECT * FROM cm_inventory WHERE id=?',[$id]);
         cm_require($s&&$s['checked']>=time()-CM_INVENTORY_TTL&&$s['scope']===$r['scope']&&$s['actual']!==null
             &&$s['actual']!==$r['site']&&$s['error']===''&&$s['job']===null,
@@ -401,7 +402,7 @@ function cm_inventory_route_stamp(array $link):string {
     try{return cm_inventory_route($shop,$campaign)['stamp']??'unverified';}
     catch(DomainException $e){return 'unverified';}
 }
-function cm_inventory_regular_ym(array $job,array $link):bool {
+function cm_inventory_regular_ym(array $job,array $link,string $scope):bool {
     $shop=$link['shop'];$campaign=(int)$link['warehouse'];
     $route=cm_inventory_route($shop,$campaign);
     if(!$route)throw new DomainException('Подтвердите склад Маркета для этого кабинета в разделе «Сверить остатки».');
@@ -423,5 +424,6 @@ function cm_inventory_regular_ym(array $job,array $link):bool {
     if($latest!==$context||cm_inventory_route_stamp($link)!==$route['stamp'])return false;
     $fresh=cm_inventory_select($latest,[$link['id']=>$link['binding_rev']])[$link['id']];
     if($fresh['scope']!==cm_inventory_scope($context,$link))return false;
+    if(!cm_stock_guard_check($job,$link,$scope))return false;
     return cm_inventory_send_ym(compact('target'),$link);
 }

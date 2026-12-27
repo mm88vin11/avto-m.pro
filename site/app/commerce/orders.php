@@ -7,7 +7,8 @@ function cm_enqueue_stock(int $product):void {
     if(!$rev) return;
     foreach(q_all('SELECT * FROM cm_link WHERE product=? AND enabled=1',[$product]) as $link){
         $id=$link['id'];
-        $payload=['link'=>$id,'revision'=>$rev];
+        $ctx=cm_stock_guard_context($link['market'].'.'.$link['shop']);
+        $payload=['link'=>$id,'revision'=>$rev,'account'=>cm_stock_guard_token($link,$ctx)];
         if($link['market']==='ym')$payload['ym_route']=cm_inventory_route_stamp($link);
         cm_queue('stock',"stock:$id:$rev",$payload);
     }
@@ -40,7 +41,10 @@ function cm_link(int $product,string $market,int $shop,string $remote,string $wa
             cm_link_location($market,$shop,$warehouse,$enabled);
         }
         if($old) q_upd('cm_link',['enabled'=>(int)$enabled,'binding_rev'=>$old['binding_rev']+1],$old['id']);
-        else q_ins('cm_link',compact('product','market','shop','remote','warehouse')+['enabled'=>(int)$enabled]);
+        else {
+            $id=q_ins('cm_link',compact('product','market','shop','remote','warehouse')+['enabled'=>(int)$enabled]);
+            if($enabled)cm_stock_guard_initial($id);
+        }
         q('UPDATE cm_stock SET revision=revision+1 WHERE product=?',[$product]);
         cm_enqueue_stock($product);
     });
@@ -148,6 +152,8 @@ function cm_quote(int $customer,array $in,?array $verified=null):array {
     $bonus=cm_cents(($in['bonus']??'')?:0);
     cm_require($bonus<=min($subtotal-$discount,cm_balance($customer)['points']),'Проверьте сумму списания бонусов.');
     $total=$subtotal-$discount-$bonus+$freight;
+    if(($route['driver']??'')==='cdek-v2')cm_require($total>$freight,
+        'Для СДЭК нужна положительная стоимость товаров. Уменьшите списание бонусов или выберите самовывоз.');
     $quote=compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','shipping_postcode','freight','method','total');
     if($delivery!=='pickup'&&!$chosen)$quote['route_ref']=cm_shipping_route_ref($route);
     if($packages)$quote['packages']=$packages;

@@ -4,6 +4,7 @@ cm_require(is_owner(),'Рассылки доступны владельцу ма
 $mode=isset($result['marketing'])?'preview':($_GET['marketing']??'compose');
 $page=min(100000,max(1,(int)($_GET['part']??1)));
 $offset=($page-1)*40;
+$policy=cm_mkt_policy();
 $run=max(0,(int)($_GET['run']??0));
 $link=static fn($values)=>'?'.h(http_build_query($values));
 $pager=static function(int $count,array $values)use($link,$page,$offset){
@@ -14,7 +15,9 @@ $pager=static function(int $count,array $values)use($link,$page,$offset){
 };
 ?>
 <nav class="cm-actions" aria-label="Рассылки"><a href="/admin/commerce/crm">Покупатели и промокоды</a>
-<a href="?marketing=compose">Новое письмо</a><a href="?marketing=history">История рассылок</a></nav>
+<a href="?marketing=compose">Новое письмо</a><a href="?marketing=history">История рассылок</a>
+<a href="?marketing=settings">Настройки рассылок</a></nav>
+<?php if($mode==='settings'){require __DIR__.'/admin_marketing_policy.php';return;} ?>
 <?php if($mode==='history'): ?>
 <section class="cm-sheet">
 <?php if(!$run):
@@ -24,7 +27,7 @@ $items=q_all("SELECT c.*,SUM(m.state='sent') sent,SUM(m.state IN ('queued','send
 <?php if(!$items)cm_empty('Здесь появятся подтверждённые рассылки.');
 foreach(array_slice($items,0,40) as $item):
 $status=match(true){
-    !empty($item['cancelled'])=>'Отменена',$item['starts']>time()=>'Запланирована',
+    !empty($item['cancelled'])=>($item['sent']?'Остановлена':'Отменена'),$item['starts']>time()=>'Запланирована',
     $item['issues']>0=>'Нужна проверка',$item['waiting']>0=>'В очереди',default=>'Обработана'}; ?>
 <div class="cm-row"><div><a href="?marketing=history&amp;run=<?= $item['id'] ?>"><?= h($item['subject']) ?></a>
 <small><?= cm_time($item['starts']).' · '.h($item['actor']) ?></small></div><strong><?= $status ?></strong>
@@ -48,10 +51,14 @@ $items=q_all("SELECT m.*,c.name,c.email FROM cm_mkt_status m JOIN cm_customer c 
 <details><summary>Условия отбора получателей</summary><p><?= h(cm_crm_segment_text(json_decode($record['segment'],true)?:[])) ?></p></details>
 <p><?= nl2br(h($record['body'])) ?></p>
 <?php if($record['cancelled']): ?>
-<p class="cm-notice">Отменил <?= h($record['cancelled_by']) ?> · <?= cm_time($record['cancelled']) ?></p>
+<p class="cm-notice">Остановил <?= h($record['cancelled_by']) ?> · <?= cm_time($record['cancelled']) ?></p>
 <?php elseif($record['starts']>time()): ?>
 <?= cm_form('mkt_cancel',['id'=>$run],'cm-stack').cm_check('confirm','Отменить отложенную рассылку',false,true)
     .cm_end('Отменить запуск',false,'data-confirm="Отменить запуск для всех получателей?"') ?>
+<?php elseif(q_val("SELECT 1 FROM cm_mkt_member WHERE campaign=? AND state='queued' LIMIT 1",[$run])): ?>
+<p>Можно остановить ещё не переданные письма. Уже начатые отправки и начисления сохранятся.</p>
+<?= cm_form('mkt_stop',['id'=>$run],'cm-stack').cm_check('confirm','Остановить оставшиеся письма этой рассылки',false,true)
+    .cm_end('Остановить отправку',false,'data-confirm="Отменить оставшиеся письма этой рассылки?"') ?>
 <?php endif ?>
 <?php $response=cm_crm_response($run);if($response['sent']): ?>
 <div class="cm-row"><h3>Отклик за 30 дней после письма</h3>
@@ -106,11 +113,15 @@ else: ?>
 <?php foreach($view['rows'] as $r): ?>
 <div class="cm-row"><div><a href="?id=<?= $r['id'] ?>"><?= h($r['name']) ?></a><small><?= h($r['email']) ?></small></div>
 <span><?= $r['received']?'Последнее получение · '.date('d.m.Y',$r['received']):'Покупок нет' ?></span>
+<?php if(!empty($r['duplicate'])): ?><b>Совпало с другим письмом</b><?php endif ?>
 <span>Покупок · <?= $r['purchases'] ?></span><span>Оборот · <?= cm_rub($r['turnover']) ?></span><span>Бонусы · <?= cm_rub($r['points']) ?></span></div>
 <?php endforeach; $pager($view['count'],['marketing'=>'preview']); ?>
 </details>
 <small>Предпросмотр действует 15 минут. Если данные изменятся, потребуется новая проверка. Бонус начисляется перед попыткой отправки и останется на балансе, даже если почта не подтвердит приём.</small>
-<?php if(cm_marketing_ready()): ?>
+<?php $block=cm_mkt_block($policy,$view['count'],$view['budget'],$view['duplicates']); ?>
+<?php if($block!==''): ?>
+<p class="cm-warning"><?= h($block) ?> <a href="?marketing=settings">Настройки рассылок</a></p>
+<?php elseif(cm_marketing_ready()&&cm_notice_ready()): ?>
 <?= cm_form('mkt_confirm',['batch'=>$view['batch']],'cm-stack').cm_check('confirm','Проверил получателей, письмо и бюджет начислений',false,true)
     .cm_end($input['starts']?'Запланировать рассылку':'Подтвердить рассылку',true,'data-confirm="Подтвердить запуск рассылки?"') ?>
 <?php else: ?>
@@ -150,7 +161,9 @@ foreach(q_all('SELECT * FROM cm_coupon WHERE quota>0 AND expires>=? ORDER BY exp
     $codes[$cp['code']]=$cp['code'].' · '.cm_decimal($cp['bp']).'% · осталось '.$cp['quota'];
 ?>
 <section class="cm-sheet">
-<h2>Новое письмо</h2>
+<div class="cm-top"><h2>Новое письмо</h2><a href="?marketing=settings">Настроить ограничения</a></div>
+<?php if(!$policy['active']): ?><p class="cm-notice">Рекламные письма отключены. Можно сохранить шаблон или проверить аудиторию и бюджет.</p>
+<?php else: ?><small>Ограничения магазина · до <?= $policy['audience'] ?> получателей · до <?= cm_rub($policy['budget']) ?> бонусов за рассылку · перерыв <?= $policy['gap'] ?> дн.</small><?php endif ?>
 <p>В список попадут только подписчики с подтверждённой почтой. Пустые поля не ограничивают выборку.</p>
 <details><summary>Шаблоны писем · <?= count($templates) ?></summary>
 <?php foreach($templates as $tpl): ?>

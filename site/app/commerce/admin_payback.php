@@ -15,7 +15,11 @@ function cm_admin_payback(int $sale,?int $claim=null):bool {
                 <p>Номер возврата в магазине <b><?= h($a['nonce']) ?></b></p>
                 <?php if($a['external']): ?><p>Операция банка <?= h($a['external']) ?></p><?php endif ?>
             </details>
-            <?= cm_form('payback_check',['sale'=>$sale,'id'=>$a['id']],'cm-actions').cm_end('Проверить статус возврата') ?>
+            <?php if($until=cm_billing_wait_until('refund_status:'.$a['id'])): ?>
+                <p>Сервис просит подождать до <?= date('d.m.Y, H:i:s',$until) ?> по Москве. После этого можно проверить статус.</p>
+            <?php else: ?>
+                <?= cm_form('payback_check',['sale'=>$sale,'id'=>$a['id']],'cm-actions').cm_end('Проверить статус возврата') ?>
+            <?php endif ?>
         </div>
         <?php
         return true;

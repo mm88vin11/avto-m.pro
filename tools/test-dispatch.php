@@ -164,6 +164,37 @@ try{
     check(!str_contains($board(['channel'=>'wb.0','location'=>'502']),'610559'));
     check(str_contains($board(['scan'=>cm_dispatch_code($legacy)]),'DISP-49380'));
     check(str_contains($board(['scan'=>'D0-00000']),'Не удалось найти'));
+
+    // Split prices for one physical SKU still receive continuous label numbering.
+    $split=$add(['id'=>'610560','items'=>cm_market_amount('49380',501,3,10001)]+$event);
+    check(count(cm_dispatch_lines($split))===2);
+    $html=$render($split,$actor,1);
+    check(substr_count($html,'class="cm-tag"')===3&&str_contains($html,'1 из 3')&&str_contains($html,'3 из 3'));
+
+    // The courier may cancel or return a parcel while the scan screen is open.
+    $parcel=cm_checkout($customer,$in,cm_id(),hash('sha256',cm_json(cm_quote($customer,$in))));
+    cm_paid($parcel,cm_order($parcel)['total'],'Касса');
+    $post($pick($parcel));
+    cm_state($parcel,'packed',$actor);
+    $service=['driver'=>'yandex-express','token'=>'local-test-only'];
+    $cfg['delivery']['dispatch-test']=$service;
+    q_upd('cm_order',['delivery'=>'dispatch-test','tracking'=>'TRACK-25'],$parcel);
+    q_ins('cm_shipment',['sale'=>$parcel,'driver'=>'yandex-express','remote'=>'claim-25','tracking'=>'TRACK-25',
+        'status'=>'accepted','account_ref'=>cm_carrier_account($service),'created'=>time()]);
+    $post($print($parcel,'item'));
+    $pending=$pass($parcel)+['reference'=>'TRACK-25'];
+    check(!$snapshot($parcel)['issues']);
+    q('UPDATE cm_shipment SET status=? WHERE sale=?',['returning',$parcel]);
+    reject(fn()=>$post($pending));
+    reject(fn()=>$post($pass($parcel)+['reference'=>'TRACK-25']));
+    check(isset($snapshot($parcel)['issues']['route']));
+    q('UPDATE cm_shipment SET status=? WHERE sale=?',['accepted',$parcel]);
+    $cfg['delivery']['dispatch-test']['token']='other-test-account';
+    check(isset($snapshot($parcel)['issues']['route']));
+    $cfg['delivery']['dispatch-test']=$service;
+    reject(fn()=>$post($pass($parcel)+['reference'=>'TRACK-26']));
+    $post($pass($parcel)+['reference'=>'TRACK-25']);
+    check(cm_dispatch_active($parcel)&&cm_order($parcel)['state']==='packed');
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$save;$GLOBALS['avtom_admin_user']=$oldUser;

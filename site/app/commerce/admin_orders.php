@@ -90,13 +90,14 @@ $work=!$batch&&!$partial&&cm_pick_eligible($o);
 <div class="cm-row"><span><?= h(cm_method_name($o['method'])) ?></span>
 <?php if($o['coupon'])echo '<span>Промокод '.h($o['coupon']).'</span>';
 if(is_owner()&&$o['state']==='done')echo '<a href="/admin/commerce/finance?sale='.$id.'">Расчёт прибыли</a>';
+if(is_owner()&&$siteOrder)echo '<a href="/admin/commerce/settlement?sale='.$id.'">Задачи по заказу</a>';
 if($n=q_val('SELECT count(*) FROM cm_return WHERE sale=?',[$id]))echo '<a href="/admin/commerce/returns?sale='.$id.'">Заявки на возврат · '.$n.'</a>'; ?></div>
 <div class="cm-row"><span>Товары <?= cm_rub($o['subtotal']) ?></span><span>Скидка <?= cm_rub($o['discount']) ?></span><span>Бонусы <?= cm_rub($o['bonus']) ?></span><span>Доставка <?= cm_rub($o['freight']) ?></span><strong>Итого <?= cm_rub($o['total']) ?></strong><b><?= CM_PAY[$o['payment']] ?></b></div>
 <?php cm_refund_list($id);cm_timeline($id);if($siteOrder&&is_owner())cm_receipt_panel($id); ?>
 <?php
 $invoice=is_owner()&&$siteOrder?q_one("SELECT * FROM cm_payment WHERE sale=? AND state IN ('opening','pending') ORDER BY id DESC LIMIT 1",[$id]):null;
 if($invoice): ?>
-<div class="cm-stack">
+<div class="cm-stack" id="invoice">
 <h3>Сверка платежа</h3>
 <p>Счёт №<?= $invoice['id'] ?> от <?= cm_time($invoice['created']) ?> · <?= cm_rub($invoice['amount']) ?> · <?= h(cm_method_name($invoice['gateway'])) ?></p>
 <?php if($until=cm_billing_retry_at($invoice['id'])): ?>
@@ -125,6 +126,7 @@ if($configured):
 <?php if($o['method']==='offline')echo cm_form('cash',compact('id'),'cm-actions').cm_field('amount','Получено, ₽','','money').cm_end('Подтвердить получение денег',true,'data-confirm="Оплата действительно получена?"'); ?>
 </details>
 <?php elseif(is_owner()&&$o['payment']==='refund_due'): ?>
+<h3 id="payback">Возврат при отмене</h3>
 <?php require_once __DIR__.'/admin_payback.php';if(!cm_admin_payback($id)): ?>
 <details><summary>Записать уже выплаченные <?= cm_rub($o['total']) ?></summary>
 <p>Сначала верните деньги через кассу или платёжный сервис. Запись документа не переводит деньги.</p>

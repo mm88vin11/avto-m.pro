@@ -89,6 +89,17 @@ try{
     }
     $retry=cm_queue_poll(['checks'=>$poll],'QA');
     check(str_contains($retry['text'],'Нет новых проверок'));
+    foreach([429,503] as $code){
+        $a1=$ids['payment'];$a2=$ids['shipping_status'];
+        q("UPDATE cm_job SET state='review',next=?,updated=?,error='' WHERE id IN (?,?)",[$now+1800,$now,$a1,$a2]);
+        q('UPDATE cm_job SET error=? WHERE id=?',[(new CmServiceWait(1800,$code))->getMessage(),$a1]);
+        $current=cm_queue_query(['job'=>$a1])['jobs'][0];
+        check($current['hold']&&!isset($current['uniq']));
+        $mixed=cm_queue_poll(['checks'=>[$a1=>$now,$a2=>$now]],'QA');
+        check(str_contains($mixed['text'],'подождать · 1.')&&str_contains($mixed['text'],'статуса · 1.'));
+        check(q_val("SELECT state FROM cm_job WHERE id=?",[$a1])==='review');
+        check(q_val("SELECT state FROM cm_job WHERE id=?",[$a2])==='pending');
+    }
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$before;

@@ -138,6 +138,8 @@ function cm_package_card(int $id):array {
 function cm_package_plan(array $input):array {
     ['product'=>$product,'revision'=>$revision,'items'=>$items]=$input;
     $parent=cm_package_card($product);
+    cm_require(!q_val('SELECT 1 FROM cm_stock_guard WHERE product=? AND minutes>0',[$product]),
+        'На готовом товаре включена защита остатка. Сначала проверьте её в разделе «Сверить остатки → Риски».');
     cm_require($parent['revision']===$revision,'Остатки или настройки комплекта изменились. Обновите страницу.');
     cm_require(!$parent['qty']&&!$parent['buffer'],'Сначала сверьте готовую продукцию. Для переключения нужны нулевые физический остаток и запас комплекта.');
     cm_require(!q_val('SELECT 1 FROM cm_package_parts WHERE component=? LIMIT 1',[$product]),

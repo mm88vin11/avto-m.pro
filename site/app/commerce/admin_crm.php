@@ -86,7 +86,8 @@ $audience=q_val('SELECT COUNT(*) FROM cm_customer WHERE consent=1 AND verified=1
 $coupons=q_all('SELECT * FROM cm_coupon ORDER BY expires DESC');
 ?>
 <div class="cm-actions"><a class="cm-button cm-primary" href="?marketing=compose">Подготовить рассылку</a>
-<a class="cm-button" href="?marketing=history">История и отложенные письма</a></div>
+<a class="cm-button" href="?marketing=history">История и отложенные письма</a>
+<a class="cm-button" href="?marketing=settings">Настройки рассылок</a></div>
 <?php $summary=cm_crm_summary(); ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Повторные покупки</h2><small>За всё время · заказы сайта</small></div>

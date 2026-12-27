@@ -2,6 +2,7 @@
 if (!defined('AVTOM')) exit;
 
 require_once __DIR__.'/crm.php';
+require_once __DIR__.'/marketing_policy.php';
 
 const CM_MKT_STATES=['queued'=>'В очереди','sending'=>'Отправляется','sent'=>'Принято почтой',
     'skipped'=>'Пропущено','review'=>'Требуется проверка','cancelled'=>'Отменено'];
@@ -52,6 +53,7 @@ function cm_marketing_input(array $v):array {
 function cm_marketing_audience(array $input,?int $only=null):PDOStatement {
     cm_wh_register();
     $s=$input['segment'];
+    $s['quiet_days']=max($s['quiet_days']??0,cm_mkt_policy()['gap']);
     $where=['c.verified=1','c.consent=1'];$args=[];$car=['g.customer=c.id'];
     if($s['model']!==''){
         $car[]='instr(wh_upper(g.model),wh_upper(?))>0';
@@ -98,19 +100,22 @@ function cm_marketing_snapshot(array $input,int $page=1):array {
         $coupon=q_one('SELECT * FROM cm_coupon WHERE code=? AND expires>=? AND quota>0',[$input['coupon'],$input['starts']??time()]);
         cm_require($coupon,'Промокод недействителен, закончился или истечёт до запуска.');
     }
-    $ctx=hash_init('sha256');
-    hash_update($ctx,cm_json([$input,$coupon]));
+    $body=$input['body'];
+    if($coupon)$body.="\nПромокод ".$coupon['code'].' на '.cm_decimal($coupon['bp']).'% до '.date('d.m.Y',$coupon['expires']).'.';
+    if($input['bonus'])$body.="\nНачислено бонусов на ".cm_rub($input['bonus']).'.';
+    $ctx=hash_init('sha256');$policy=cm_mkt_policy();$duplicates=0;
+    $when=$input['starts']??time();
+    hash_update($ctx,cm_json([$input,$coupon,$policy['version']]));
     $offset=($page-1)*40;$rows=[];$count=0;
     foreach(cm_marketing_audience($input) as $row){
+        $row['duplicate']=cm_mkt_conflict($row['id'],$input['subject'],$body,$when);
+        if($row['duplicate'])$duplicates++;
         hash_update($ctx,cm_json($row));
         if($count>=$offset&&$count<$offset+40)$rows[]=$row;
         $count++;
     }
     cm_require(!$coupon||$coupon['quota']>=$count,'Лимита промокода не хватит для выбранной аудитории. Сузьте выборку или создайте новый код.');
-    $body=$input['body'];
-    if($coupon)$body.="\nПромокод ".$coupon['code'].' на '.cm_decimal($coupon['bp']).'% до '.date('d.m.Y',$coupon['expires']).'.';
-    if($input['bonus'])$body.="\nНачислено бонусов на ".cm_rub($input['bonus']).'.';
-    return compact('count','rows','body','coupon')+['digest'=>hash_final($ctx),'budget'=>$count*$input['bonus']];
+    return compact('count','rows','body','coupon','duplicates')+['digest'=>hash_final($ctx),'budget'=>$count*$input['bonus']];
 }
 function cm_marketing_preview(array $v,string $actor):array {
     $input=cm_marketing_input($v);
@@ -132,6 +137,8 @@ function cm_marketing_ready():bool {
 }
 function cm_marketing_launch(array $view,bool $legacy=false):int {
     $v=$view['input'];$coupon=$view['coupon'];$now=time();
+    $block=cm_mkt_block(cm_mkt_policy(),$view['count'],$view['budget'],$view['duplicates']);
+    cm_require($block==='',$block);
     cm_require($v['starts']===null||$v['starts']>$now,'Время запуска прошло. Повторите предпросмотр.');
     cm_require(!q_val('SELECT id FROM cm_mkt_campaign WHERE batch=?',[$view['batch']]),'Эта рассылка уже подтверждена.');
     $id=q_ins('cm_mkt_campaign',[
@@ -154,16 +161,19 @@ function cm_marketing_cancel(int $id,string $actor):void {
         $t=time();
         $c=q_one('SELECT * FROM cm_mkt_campaign WHERE id=? AND starts>? AND cancelled IS NULL',[$id,$t]);
         cm_require($c,'Рассылка уже началась или была отменена.');
-        q_upd('cm_mkt_campaign',['cancelled'=>$t,'cancelled_by'=>$actor],$id);
-        q("UPDATE cm_mkt_member SET state='cancelled',updated=? WHERE campaign=? AND state='queued'",[$t,$id]);
-        q("UPDATE cm_job SET state='skipped',updated=?,payload='{}' WHERE kind='email' AND uniq GLOB ? AND state IN ('pending','retry')",
-            [$t,'campaign:'.$c['batch'].':*']);
-        cm_log('Отложенная рассылка отменена',"№$id",$actor);
+        cm_mkt_stop($id,$actor);
     });
 }
 function cm_marketing_action(array $v,string $actor):array {
     cm_require(is_owner(),'Рассылки доступны владельцу магазина.');
     switch($v['task']){
+        case 'mkt_policy':
+            cm_mkt_change($v,$actor);
+            return ['redirect'=>cm_page('crm').'?marketing=settings','text'=>'Настройки рекламных писем сохранены.'];
+        case 'mkt_stop':
+            cm_require(($v['confirm']??'')==='1','Подтвердите остановку оставшихся писем.');
+            cm_mkt_stop(cm_int($v['id']??'',1,2147483647),$actor);
+            return ['text'=>'Отменены письма, отправка которых ещё не началась.'];
         case 'mkt_template':
             $text=cm_marketing_text($v);
             q('INSERT INTO cm_mkt_template(title,subject,body) VALUES(?,?,?) ON CONFLICT(title)
@@ -173,7 +183,7 @@ function cm_marketing_action(array $v,string $actor):array {
             return ['marketing'=>cm_marketing_preview($v,$actor)];
         case 'mkt_confirm':
             cm_require(($v['confirm']??'')==='1','Подтвердите получателей, текст письма и бюджет.');
-            cm_require(cm_marketing_ready(),'Включите почту и обмен в подключениях перед запуском.');
+            cm_require(cm_marketing_ready()&&cm_notice_ready(),'Включите почту и обмен в подключениях перед запуском.');
             $id=cm_tx(function()use($v,$actor){
                 $view=cm_marketing_checked($actor,cm_text($v['batch']??'',32));
                 cm_require($view['count']>0,'По заданным условиям нет получателей.');
@@ -198,9 +208,11 @@ function cm_marketing_send(int $campaign,int $customer):bool {
             WHERE m.campaign=? AND m.customer=? AND m.state='queued' AND c.cancelled IS NULL",[$campaign,$customer]);
         if(!$row)return null;
         cm_require($row['starts']<=time(),'Время запуска рассылки ещё не наступило.');
-        $reason='';
+        $reason=cm_mkt_block(cm_mkt_policy(),$row['audience'],$row['audience']*$row['bonus']);
         if(!$row['consent']||!$row['verified']||$row['consent_version']!==$row['version']){
             $reason='Изменились адрес или согласие.';
+        }elseif(cm_mkt_conflict($customer,$row['subject'],$row['body'],time(),$campaign)){
+            $reason='Совпало с предыдущим письмом за сутки.';
         }elseif($row['coupon']!==''&&!q_val('SELECT 1 FROM cm_coupon p WHERE code=? AND bp=? AND expires=? AND quota>0 AND expires>=?
               AND NOT EXISTS (SELECT 1 FROM cm_use WHERE code=p.code AND customer=?)',
               [$row['coupon'],$row['bp'],$row['expires'],time(),$customer])){
@@ -214,7 +226,7 @@ function cm_marketing_send(int $campaign,int $customer):bool {
             q("UPDATE cm_mkt_member SET state='skipped',note=?,updated=? WHERE campaign=? AND customer=?",[$reason,time(),$campaign,$customer]);
             return null;
         }
-        cm_require(cm_marketing_ready(),'Проверьте разрешения почты и обмена перед запуском.');
+        cm_require(cm_marketing_ready()&&cm_notice_ready(),'Проверьте разрешения почты и обмена перед запуском.');
         $url=cm_marketing_link(['id'=>$customer,'consent_version'=>$row['version']],$campaign);
         cm_require($url,'Проверьте согласие получателя.');
         q("UPDATE cm_mkt_member SET state='sending',updated=? WHERE campaign=? AND customer=?",[time(),$campaign,$customer]);

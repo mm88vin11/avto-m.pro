@@ -6,7 +6,7 @@ $driver=$shipment['driver']??cm_cfg('delivery',[])[$o['delivery']]['driver']??'b
 $job=q_one('SELECT state,error FROM cm_job WHERE uniq=?',["delivery:$id"]);
 $busy=cm_shipping_busy($id);
 ?>
-<section class="cm-sheet">
+<section class="cm-sheet" id="shipping">
 <div class="cm-top"><h2>Посылка</h2><span><?= h(cm_destination($o)) ?></span></div>
 <?php $quoted=json_decode($o['point_details']??'',true);
 if(!empty($quoted['package'])){
@@ -17,6 +17,14 @@ if(!empty($quoted['package'])){
 if($parcel): ?>
 <div class="cm-row"><span><?= h($parcel['recipient'].' · '.$parcel['phone']) ?></span>
 <b><?= $parcel['length'].' × '.$parcel['width'].' × '.$parcel['height'].' см · '.$parcel['weight'].' г' ?></b></div>
+<?php if(is_owner()&&!$shipment&&!$o['tracking']&&($changes=cm_shipping_contact_changes($o,$parcel))): ?>
+<div class="cm-warning"><strong>Контакты получателя изменены</strong>
+<p>Сверьте изменения с покупателем по телефону из заказа. Для проверки почты используйте подтверждённый адрес из профиля.</p>
+<?php foreach($changes as $field=>[$prior,$current]): ?>
+<div class="cm-row"><b><?= h($field) ?></b><span>Было · <?= h($prior?:'не указано') ?></span><strong>В посылке · <?= h($current) ?></strong></div>
+<?php endforeach ?>
+</div>
+<?php endif ?>
 <?php endif ?>
 <?php if($job&&$job['state']==='review'&&is_owner()): ?>
 <p class="cm-warning"><?= h($job['error']) ?> <a href="/admin/commerce/jobs?state=review">Открыть очередь</a></p>
@@ -70,8 +78,10 @@ elseif(in_array($o['state'],['new','packing','packed'],true)):
     elseif(is_owner()):
         try{
             $ctx=cm_shipping_context($id);
+            $consent=cm_shipping_contact_changes($o,$parcel)?cm_hidden('contact_ref',$ctx['digest']).
+                cm_check('confirm_recipient','Покупатель подтвердил изменённые контакты получателя',false,true):'';
             if(in_array($driver,CM_SHIPPING_RATES,true)){
-                echo cm_form('shipping_quote',compact('id'),'cm-actions').cm_end('Проверить тариф',false);
+                echo cm_form('shipping_quote',compact('id'),'cm-actions').$consent.cm_end('Проверить тариф',false);
                 $rate=q_one('SELECT * FROM cm_shipping_quote WHERE sale=?',[$id]);
                 if($rate&&$rate['digest']===$ctx['digest']){
                     echo '<div class="cm-row"><strong>Для магазина '.cm_rub($rate['price']).'</strong><span>'.h($rate['term']).'</span><small>'.cm_time($rate['created']).'</small></div>';
@@ -80,7 +90,7 @@ elseif(in_array($o['state'],['new','packing','packed'],true)):
             }
             $approval=cm_shipping_approval($ctx);
             cm_empty('Проверьте сохранённые размеры и получателя. Изменения формы вступают в силу после сохранения посылки.');
-            echo cm_form('delivery',compact('id','approval'),'cm-actions').cm_end('Создать заявку на доставку',true,'data-confirm="Отправить сохранённые данные в службу доставки?"');
+            echo cm_form('delivery',compact('id','approval'),'cm-actions').$consent.cm_end('Создать заявку на доставку',true,'data-confirm="Отправить сохранённые данные в службу доставки?"');
         }catch(DomainException $e){cm_empty($e->getMessage());}
     endif;
 endif; ?>

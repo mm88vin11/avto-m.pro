@@ -16,7 +16,7 @@ try{$view=cm_queue_query($_GET);}
 catch(DomainException $e){echo '<p class="cm-warning">'.h($e->getMessage()).'</p><a href="'.cm_page('jobs').'">Сбросить фильтры</a>';return;}
 $filter=['kind'=>$view['kind'],'state'=>$view['state'],'job'=>$view['id']?:''];
 $uri=static fn(array $change=[])=>h(cm_page('jobs').'?'.http_build_query(array_filter($change+$filter,static fn($v)=>$v!=='')));
-$readable=static fn($j)=>$j['state']==='review'&&in_array($j['kind'],CM_JOB_POLL,true);
+$readable=static fn($j)=>!$j['hold']&&$j['state']==='review'&&in_array($j['kind'],CM_JOB_POLL,true);
 $batch=array_filter($view['jobs'],$readable);
 ?>
 <section class="cm-sheet">
@@ -93,18 +93,20 @@ $batch=array_filter($view['jobs'],$readable);
 <strong><?= h(CM_JOB[$j['state']]??'Уточните статус') ?></strong>
 </div>
 <small><?= cm_time($j['created']) ?> · попыток <?= $j['attempts'] ?>
-<?php if(in_array($j['state'],['retry','pending'],true)&&$j['next']>time()): ?> · не раньше <?= cm_time($j['next']) ?><?php endif ?></small>
+<?php if($j['hold']||(in_array($j['state'],['retry','pending'],true)&&$j['next']>time())): ?> · не раньше <?= cm_time($j['next']) ?><?php endif ?></small>
 <?php if($j['error']): ?><p><?= h($j['error']) ?></p><?php endif ?>
 <?php if($tip!==''): ?><p><?= h($tip) ?></p><?php endif ?>
 <?php if($review||$poll||$j['state']==='retry'): ?>
 <div class="cm-actions">
 <a href="<?= h($target) ?>"><?= h($label) ?></a>
-<?php if($late): ?>
+<?php if($j['hold']): ?><span>Дождитесь разрешённого времени и обновите страницу.</span>
+<?php elseif($late): ?>
 <?= cm_form('package_late',['id'=>$j['id']],'cm-actions',cm_page('packages')).cm_end('Сверить состав заказа') ?>
 <?php elseif($poll): ?>
 <?= cm_form('queue_poll',['checks['.$j['id'].']'=>$j['updated']],'cm-actions').cm_end('Обновить статус',false) ?>
 <?php elseif($review&&$j['kind']==='email'&&q_val('SELECT 1 FROM cm_notice n JOIN cm_job j ON j.uniq=n.uniq WHERE j.id=?',[$j['id']])): ?>
 <a href="?notices=1">Проверить отправку письма</a>
+<?php elseif($review&&$j['kind']==='reply'): ?><a href="/admin/commerce/messages">Сверить ответ</a>
 <?php elseif($review&&!in_array($j['kind'],['phone_code','phone_notice'],true)): ?>
 <details><summary>Повторить операцию</summary>
 <?= cm_form('retry',['id'=>$j['id']],'cm-stack').cm_check('checked','Убедился, что операция не выполнена',false,true).cm_end('Поставить в очередь',false) ?>

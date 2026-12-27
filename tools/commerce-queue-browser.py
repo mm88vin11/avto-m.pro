@@ -75,7 +75,13 @@ with sync_playwright() as pw:
     assert states()[3]==('pending',now+720)
     goto('/admin/commerce/jobs?job='+str(ids[4]))
     assert not page.locator('#cm-poll-all').count()
-    assert 'Повторить операцию' in page.locator('.cm-job').inner_text()
+    assert 'Повторить операцию' not in page.locator('.cm-job').inner_text()
+    assert page.locator('.cm-job').get_by_text('Сверить ответ',exact=True).get_attribute('href')=='/admin/commerce/messages'
+    with db:
+        db.execute("UPDATE cm_job SET error='Сервис ограничил частоту запросов (429).' WHERE id=?", [ids[2]])
+    goto('/admin/commerce/jobs?job='+str(ids[2]))
+    assert 'не раньше' in page.locator('.cm-job').inner_text()
+    assert not page.locator('.cm-job button').count()
     assert not errors,errors
     browser.close()
 db.close()

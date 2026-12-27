@@ -137,7 +137,16 @@ function cm_retry_job(int $id,string $actor):void {
     cm_tx(function()use($id,$actor){
         $job=q_one("SELECT * FROM cm_job WHERE id=? AND state='review'",[$id]);
         cm_require($job,'Состояние задания изменилось. Обновите очередь.');
+        if(in_array($job['kind'],['payment','refund_status','shipping_status','delivery'],true))cm_billing_wait_guard($job['uniq']);
+        if($job['kind']==='delivery'){
+            $v=json_decode($job['payload'],true);
+            $sale=cm_int($v['id']??0,1,2147483647);
+            cm_require(!cm_shipment($sale),'Заявка могла быть принята. Откройте заказ и сверьте номер у перевозчика. Повторная отправка заблокирована.');
+            cm_require($job['uniq']==='delivery:'.$sale&&($v['approval']??null)===cm_shipping_approval(cm_shipping_context($sale)),
+                'Условия отправки изменились. Сверьте посылку и подтвердите заявку в заказе.');
+        }
         cm_require(!in_array($job['kind'],['phone_code','phone_notice'],true),'Повторная отправка кода или SMS отключена.');
+        if($job['kind']==='reply')cm_reply_retry($job);
         if($job['kind']==='email')cm_notice_retry($job);
         if($job['kind']==='accruals'){
             $v=json_decode($job['payload'],true,10,JSON_THROW_ON_ERROR);

@@ -254,6 +254,8 @@ try{
     };
     reject(fn()=>cm_verify_payment($p['id'],null,'candidate-after-limit'));
     check(cm_billing_retry_at($p['id'])>=time()+355&&cm_order($id)['payment']==='pending');
+    q("UPDATE cm_job SET state='review' WHERE uniq=?",['payment:'.$p['id']]);
+    reject(fn()=>cm_retry_job($queued['id'],'QA'));check(cm_billing_retry_at($p['id'])>=time()+355);
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$saved;$GLOBALS['CFG']['dev']=$dev;$GLOBALS['avtom_admin_user']=$staff;unset($GLOBALS['cm_conn_cache']);

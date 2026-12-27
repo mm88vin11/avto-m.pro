@@ -110,6 +110,7 @@ function cm_payback_start(int $sale,?int $claim,int $amount,string $revision,str
         };
         q("UPDATE cm_payback SET state='pending',external=?,updated=? WHERE id=? AND state='opening'",[$external,time(),$id]);
     }catch(Throwable $e){
+        if($e instanceof CmServiceWait)cm_billing_status_wait('refund_status',$id,$e);
         throw new DomainException('Ответ на запрос возврата не подтверждён. Повторная выплата заблокирована. Проверьте статус операции.');
     }
     return $id;
@@ -118,10 +119,12 @@ function cm_payback_poll(int $id):string {
     $a=q_one('SELECT * FROM cm_payback WHERE id=?',[$id]);
     cm_require($a,'Возврат не найден.');
     if(in_array($a['state'],['succeeded','cancelled'],true))return $a['state'];
+    cm_billing_wait_guard("refund_status:$id");
     $due=cm_payback_due($a['sale'],$a['claim']);$p=$due['p'];
     cm_require($p['id']===$a['payment']&&$due['amount']===$a['amount']&&$due['prior']===$a['prior'],'Расчёт возврата изменился. Проверьте заказ.');
     $g=cm_billing_config($p);
-    [$state,$external,$receipt_registration]=cm_payback_operation($a,$p,$g,false)+[2=>null];
+    try{[$state,$external,$receipt_registration]=cm_payback_operation($a,$p,$g,false)+[2=>null];}
+    catch(CmServiceWait $e){cm_billing_status_wait('refund_status',$id,$e);throw $e;}
     if($state==='pending')throw new CmTransient('Возврат ещё не подтверждён. Сверьте статус у оператора.');
     cm_payback_seen($a,$external);
     return cm_tx(function()use($a,$id,$state,$external,$receipt_registration){
@@ -144,12 +147,12 @@ function cm_payback_poll(int $id):string {
 function cm_payback_cycle():void {
     if(cm_cfg('network')!==true)return;
     foreach(q_all("SELECT a.id FROM cm_payback a LEFT JOIN cm_job j ON j.uniq='refund_status:'||a.id
-        WHERE a.state IN ('opening','pending') AND a.created>? AND (j.id IS NULL OR (j.state='review' AND j.updated<?))
-        ORDER BY j.updated LIMIT 20",[time()-30*86400,time()-3600]) as $a){
+        WHERE a.state IN ('opening','pending') AND a.created>? AND (j.id IS NULL OR (j.state='review' AND j.updated<? AND j.next<=?))
+        ORDER BY j.updated LIMIT 20",[time()-30*86400,time()-3600,time()]) as $a){
         $key='refund_status:'.$a['id'];
         cm_queue('refund_status',$key,$a);
-        q("UPDATE cm_job SET next=?,state='pending',updated=?,attempts=0 WHERE uniq=? AND state='review' AND updated<?",
-            [time(),time(),$key,time()-3600]);
+        q("UPDATE cm_job SET next=?,state='pending',updated=?,attempts=0 WHERE uniq=? AND state='review' AND updated<? AND next<=?",
+            [time(),time(),$key,time()-3600,time()]);
     }
 }
 function cm_payback_action(array $v,string $actor):array {

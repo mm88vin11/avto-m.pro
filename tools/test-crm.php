@@ -14,6 +14,7 @@ try{
         'http'=>static function(){throw new LogicException('Unexpected request');},
         'mailer'=>static function($to,$subject,$body)use(&$mail){$mail[]=compact('to','subject','body');return true;}];
     $GLOBALS['avtom_admin_user']=['role'=>'owner','name'=>'CRM','id'=>1];
+    cm_mkt_change(['active'=>'1','audience'=>'20','budget'=>'1000','gap'=>'0','version'=>cm_mkt_policy()['version'],'confirm'=>'1'],'CRM');
     $render=static function(array $params){
         $_GET=$params;$actor='CRM';$result=[];$id=(int)($params['id']??0);
         ob_start();

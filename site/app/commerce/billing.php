@@ -241,17 +241,28 @@ function cm_billing_hint_job(int $id,?string $candidate=null):void {
 }
 
 function cm_billing_retry_at(int $id):int {
+    return cm_billing_wait_until("payment:$id");
+}
+function cm_billing_wait_until(string $key):int {
     // Regular pending-payment retries can be accelerated by a notification.
     // The worker records service backoff separately from that normal delay.
     return (int)q_val("SELECT next FROM cm_job WHERE uniq=? AND state IN ('retry','review') AND next>? AND error IN (?,?)",
-        ["payment:$id",time(),(new CmServiceWait(60,429))->getMessage(),(new CmServiceWait(60,503))->getMessage()]);
+        [$key,time(),(new CmServiceWait(60,429))->getMessage(),(new CmServiceWait(60,503))->getMessage()]);
+}
+function cm_billing_wait_guard(string $key):void {
+    if($until=cm_billing_wait_until($key))throw new CmTransient('Сервис просит подождать до '.date('d.m.Y, H:i:s',$until).' по Москве. Затем повторите проверку.');
+}
+function cm_billing_status_wait(string $kind,int $id,CmServiceWait $e):void {
+    cm_require(in_array($kind,['payment','shipping_status','refund_status'],true),'Проверьте вид операции.');
+    $now=time();$key="$kind:$id";
+    cm_queue($kind,$key,compact('id'),$e->delay);
+    // Running checks are rescheduled by the worker itself. Only status checks may be reactivated.
+    $states=$kind==='payment'?"'pending','retry','review'":"'pending','retry','review','done','skipped'";
+    q("UPDATE cm_job SET state='retry',next=MAX(next,?),updated=?,error=? WHERE uniq=? AND state IN ($states)",
+        [$now+$e->delay,$now,$e->getMessage(),$key]);
 }
 function cm_billing_defer(int $id,CmServiceWait $e):void {
-    $now=time();$key="payment:$id";
-    cm_queue('payment',$key,compact('id'),$e->delay);
-    // Running checks are rescheduled by the worker itself.
-    q("UPDATE cm_job SET state='retry',next=MAX(next,?),updated=?,error=? WHERE uniq=? AND state IN ('pending','retry','review')",
-        [$now+$e->delay,$now,$e->getMessage(),$key]);
+    cm_billing_status_wait('payment',$id,$e);
 }
 function cm_buyer_payment_problem(int $sale,int $customer,Throwable $error):string {
     if(!$error instanceof DomainException)cm_safe($error);

@@ -189,7 +189,9 @@ function cm_queue_query(array $params):array {
     $order=$state===''?"(state='review') DESC,":'';
     $jobs=q_all('SELECT id,state,kind,created,updated,attempts,error,next,payload FROM cm_job WHERE '.implode(' AND ',$where).
         " ORDER BY ".$order."id DESC LIMIT 30 OFFSET ".(($page-1)*30),$args);
+    $throttle=[(new CmServiceWait(60,429))->getMessage(),(new CmServiceWait(60,503))->getMessage()];
     foreach($jobs as &$j){
+        $j['hold']=in_array($j['error'],$throttle,true)&&$j['next']>time()&&in_array($j['state'],['review','retry'],true);
         $j['context']=cm_queue_context($j);
         unset($j['payload']);
     }
@@ -202,17 +204,19 @@ function cm_queue_poll(array $v,string $actor):array {
     $ids=$v['checks']??[];
     cm_require(is_array($ids)&&count($ids)>=1&&count($ids)<=30,'Выберите от одной до 30 проверок статуса.');
     return cm_tx(static function()use($ids,$actor){
-        $moved=$old=0;
+        $moved=$old=$wait=0;
         foreach($ids as $id=>$ts){
             $id=cm_int($id,1,2147483647);
-            $row=q_one('SELECT kind,state,updated,next FROM cm_job WHERE id=?',[$id]);
+            $row=q_one('SELECT kind,state,updated,next,uniq FROM cm_job WHERE id=?',[$id]);
             cm_require(!$row||in_array($row['kind'],CM_JOB_POLL,true),'Разрешено запрашивать только статусы платежей, возвратов, доставки и импорта Ozon.');
             if(!$row||$row['state']!=='review'||$row['updated']!==cm_int($ts,1,4102444800)){$old++;continue;}
+            if(cm_billing_wait_until($row['uniq'])){$wait++;continue;}
             cm_retry_job($id,$actor);
             if($row['next']>time())q("UPDATE cm_job SET next=? WHERE id=? AND state='pending'",[$row['next'],$id]);
             ++$moved;
         }
         $text=$moved?'В очередь добавлено проверок статуса · '.$moved.'.':'Нет новых проверок.';
+        if($wait)$text.=' Сервис просит подождать · '.$wait.'. Проверьте время в заданиях.';
         if($old)$text.=' Состояние уже изменилось · '.$old.'.';
         return ['text'=>$text];
     });

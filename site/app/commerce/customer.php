@@ -101,14 +101,8 @@ function cm_campaign(string $batch,string $subject,string $body,string $code,int
 function cm_send_email(array $payload):bool {
     if(isset($payload['notice']))return cm_notice_send(cm_int($payload['notice'],1,2147483647));
     if(isset($payload['campaign_id']))return cm_marketing_send($payload['campaign_id'],$payload['customer']);
-    // Pre-campaign marketing jobs only. Service jobs from old installations are migrated.
-    if(empty($payload['marketing'])||empty($payload['customer']))return false;
-    $c=q_one('SELECT * FROM cm_customer WHERE id=?',[$payload['customer']]);
-    if(!$c||!$c['verified']||!$c['consent']||$c['consent_version']!==($payload['version']??0))return false;
-    $url=cm_marketing_link($c);
-    if(!$url)return false;
-    cm_deliver_email($c['email'],$payload['subject'],$payload['text'],$url,true);
-    return true;
+    // A legacy ad without a confirmed campaign and audience cannot be replayed safely.
+    return false;
 }
 function cm_deliver_email(string $email,string $subject,string $body,string $url,bool $marketing):void {
     $email=cm_email($email);

@@ -213,3 +213,21 @@
   window.addEventListener('pageshow', update);
   update();
 })();
+
+document.querySelectorAll('[data-cash-chart]').forEach(root=>{
+  const range=root.querySelector('[data-cash-marker]');
+  const rule=root.querySelector('[data-cash-rule]');
+  if(!range || !rule) return;
+  const days=JSON.parse(range.dataset.cashMarker);
+  function showDay(){
+    const day=days[Number(range.value)];
+    if(!day) return;
+    rule.setAttribute('x1',day.x);
+    rule.setAttribute('x2',day.x);
+    range.setAttribute('aria-valuetext',day.label);
+    for(const key of ['label','in','out','min','end'])root.querySelector('[data-cash-'+key+']').textContent=day[key];
+  }
+  range.addEventListener('input',showDay);
+  window.addEventListener('pageshow',showDay);
+  showDay();
+});

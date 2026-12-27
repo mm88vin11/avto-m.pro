@@ -6,6 +6,7 @@ require_once __DIR__.'/forms.php';
 require_once __DIR__.'/admin_actions.php';
 $tabs=['orders'=>'Заказы','requests'=>'Запросы поставки','fbo'=>'Склады площадок','stock'=>'Остатки','messages'=>'Вопросы, отзывы и чаты','returns'=>'Возвраты'];
 if(is_owner())$tabs=['overview'=>'Рабочий день','finance'=>'Финансы','cost'=>'Цены и маржа']+$tabs+['inventory'=>'Сверить остатки','packages'=>'Складские комплекты','suppliers'=>'Поставщики','purchase'=>'Закупки','cards'=>'Карточки','crm'=>'Клиенты и акции','jobs'=>'Очередь','connections'=>'Подключения'];
+if(is_owner())$tabs['settlement']='Сверка заказов';
 $tab=$a[1]??array_key_first($tabs);
 if(!isset($tabs[$tab])||count($a)>2)not_found();
 $actor=admin_user()['name'].' · №'.admin_user()['id'];
@@ -40,6 +41,8 @@ try{
     if(!empty($_GET['wh_export'])&&is_owner()&&!$isPost)cm_warehouse_download($tab);
     if($tab==='fbo'&&isset($_GET['fbo_export'])&&is_owner()&&!$isPost)cm_fbo_export($_GET);
     if(isset($_GET['watch_export'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_watch_csv(cm_int($_GET['report']??0,1,2147483647),$_GET);
+    if(isset($_GET['cash_sheet'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_cf_sheet($_GET);
+    if(isset($_GET['cash_csv'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_cf_csv($_GET);
     if(isset($_GET['charge_export'])&&$tab==='finance'&&is_owner()&&!$isPost)cm_charge_csv((int)($_GET['report']??0));
     if(isset($_GET['fin_export'])&&is_owner()&&!$isPost)cm_fin_export($tab,$_GET);
     if($tab==='cards'&&!$isPost&&isset($_GET['staged']))cm_media_preview($pid,(int)($_GET['draft']??0),(string)$_GET['staged']);

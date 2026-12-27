@@ -213,8 +213,9 @@ function cm_point_package(array $lines,array $g):array {
     foreach($lines as $line){
         $size=q_one('SELECT * FROM cm_parcel_size WHERE product=?',[$line['product']]);
         cm_require($size,'Для артикула '.$line['sku'].' нет размеров упаковки. Выберите другой способ получения или обратитесь в магазин.');
-        $length=max($length,$size['length']);$width=max($width,$size['width']);
-        $height+=$size['height']*$line['qty'];$weight+=$size['weight']*$line['qty'];
+        $qty=cm_int($line['qty'],1,99);
+        $length=max($length,cm_int($size['length'],1,500));$width=max($width,cm_int($size['width'],1,500));
+        $height+=cm_int($size['height'],1,500)*$qty;$weight+=cm_int($size['weight'],1,100000)*$qty;
         $weights[$line['product']]=$size['weight'];
     }
     $length+=$pad;$width+=$pad;$height+=$pad;
@@ -229,7 +230,7 @@ function cm_point_confirm_ozon(array $headers,array $post,string $code,string $e
     $method=$post['shipment_method_id'];unset($post['shipment_method_id']);
     $body=['delivery_point_ids'=>[$id],'shipment_method_id'=>$method,'postings'=>[$post]];
     $rows=cm_http('POST',CM_OZON_DELIVERY.'v1/delivery-point/check-availability',$headers,$body)['results']??[];
-    cm_require(count($rows)===1&&($rows[0]['request_id']??null)===$post['request_id']&&($rows[0]['delivery_point_id']??null)===$id
+    cm_require(is_array($rows)&&array_is_list($rows)&&count($rows)===1&&($rows[0]['request_id']??null)===$post['request_id']&&($rows[0]['delivery_point_id']??null)===$id
         &&empty($rows[0]['error']),'Ozon не подтвердил доступность выбранного ПВЗ для этой посылки.');
     return $destination;
 }

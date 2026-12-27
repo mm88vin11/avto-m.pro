@@ -87,6 +87,10 @@ function cm_shipping_context(int $id):array {
         'Нужен оплаченный, собранный заказ без отправления или незавершённой заявки.');
     $p=q_one('SELECT * FROM cm_parcel WHERE sale=?',[$id]);
     cm_require($p,'Сохраните получателя и размеры посылки.');
+    foreach(['length','width','height'] as $key)cm_int($p[$key],1,500);
+    cm_int($p['weight'],1,100000);
+    cm_require(cm_recipient($p['recipient'])===$p['recipient']&&cm_phone($p['phone'])===$p['phone'],
+        'Проверьте имя и телефон получателя. Сохраните посылку заново.');
     $lines=q_all('SELECT id,sku,title,qty,price FROM cm_line WHERE sale=? ORDER BY id',[$id]);
     cm_require($lines,'В заказе нет товаров.');
     $point=cm_shipping_point($api);$destination='';
@@ -199,7 +203,7 @@ function cm_ozon_plan(array $ctx,array $headers):array {
     ['id'=>$id,'o'=>$o,'api'=>$g,'p'=>$p,'point'=>$point,'ref'=>$ref]=$ctx;
     $recipient=['phone_number'=>$p['phone']];
     $client=cm_http('POST',CM_OZON_DELIVERY.'v2/delivery/check-client',$headers,$recipient);
-    cm_require(($client['available']??false)===true&&in_array('pick_point',$client['available_delivery_types']??[],true)
+    cm_require(($client['available']??false)===true&&is_array($client['available_delivery_types']??null)&&in_array('pick_point',$client['available_delivery_types'],true)
         &&is_bool($client['is_unregistered_recipient']??null)&&is_array($client['required_data']??null)&&!array_diff($client['required_data'],['email']),'Ozon не подтвердил доставку получателю в пункт выдачи.');
     if(in_array('email',$client['required_data'],true)||!empty($client['is_unregistered_recipient'])){
         cm_require(filter_var($p['email'],FILTER_VALIDATE_EMAIL),'Ozon запрашивает почту получателя. Уточните её и сохраните в посылке.');
@@ -212,7 +216,7 @@ function cm_ozon_plan(array $ctx,array $headers):array {
     $body=['postings'=>[$post],'delivery'=>['delivery_point'=>['delivery_point_id'=>(int)$point]]];
     $results=cm_http('POST',CM_OZON_DELIVERY.'v2/order/checkout',$headers,$body)['results']??[];
     $r=$results[0]??[];$q=$r['posting']??[];
-    cm_require(count($results)===1&&($r['request_id']??null)===$id&&empty($r['error'])&&empty($r['errors']),
+    cm_require(is_array($results)&&array_is_list($results)&&count($results)===1&&($r['request_id']??null)===$id&&empty($r['error'])&&empty($r['errors']),
         'Ozon не подтвердил доставку. Проверьте ПВЗ и габариты.');
     $price=0;
     foreach(['estimated_delivery_cost','estimated_insurance_cost'] as $k){
@@ -258,8 +262,25 @@ function cm_shipping_plan(array $ctx):array {
     return compact('headers','body')+['price'=>null,'term'=>'','destination'=>''];
 }
 
-function cm_shipping_quote(int $id):array {
+function cm_shipping_contact_changes(array $o,array $p):array {
+    $changes=[];
+    foreach(['recipient'=>'Имя','phone'=>'Телефон'] as $key=>$label)
+        if($o[$key]!==$p[$key])$changes[$label]=[$o[$key],$p[$key]];
+    if($p['email']!==''){
+        $email=q_val('SELECT email FROM cm_customer WHERE id=? AND verified=1',[$o['customer']])??'';
+        if(mb_strtolower($p['email'])!==mb_strtolower($email))$changes['Почта']=[$email,$p['email']];
+    }
+    return $changes;
+}
+function cm_shipping_confirm_contact(array $ctx,array $v):void {
+    if(!cm_shipping_contact_changes($ctx['o'],$ctx['p']))return;
+    cm_require(cm_conn_tick($v,'confirm_recipient')&&($v['contact_ref']??null)===$ctx['digest'],
+        'Получатель отличается от данных покупателя. Обновите заказ и подтвердите согласованные контакты.');
+}
+function cm_shipping_quote(int $id,?array $action=null):array {
+    cm_billing_wait_guard("delivery:$id");
     $ctx=cm_shipping_context($id);
+    if($action!==null)cm_shipping_confirm_contact($ctx,$action);
     cm_require(in_array($ctx['driver'],CM_SHIPPING_RATES,true)&&!cm_shipping_busy($id),'Проверьте способ доставки и очередь.');
     q('DELETE FROM cm_shipping_quote WHERE sale=?',[$id]);
     $plan=cm_shipping_plan($ctx);
@@ -307,7 +328,7 @@ function cm_shipping_create(array $ctx,array $plan):array {
         $uuid=substr($hash,0,8).'-'.substr($hash,8,4).'-4'.substr($hash,13,3).'-8'.substr($hash,17,3).'-'.substr($hash,20,12);
         $headers[]='Idempotency-Key: '.$uuid;
         $r=cm_http('POST',CM_OZON_DELIVERY.'v1/order/create',$headers,$body);$post=$r['postings'][0]??[];
-        cm_require(count($r['postings']??[])===1&&($post['request_id']??null)===$id&&($r['order_external_id']??$ref)===$ref
+        cm_require(is_array($r['postings']??null)&&array_is_list($r['postings'])&&count($r['postings'])===1&&($post['request_id']??null)===$id&&($r['order_external_id']??$ref)===$ref
             &&($post['posting_external_id']??$ref.'-1')===$ref.'-1','Ozon вернул другие реквизиты. Сверьте отправление в кабинете.');
         return [cm_shipping_identifier($r['order_number']??''),cm_shipping_identifier($post['posting_number']??'')];
     }
@@ -425,7 +446,7 @@ function cm_shipping_remote_status(array $s,array $headers,string $candidate):ar
         $tracking=cm_shipping_identifier($tracking??$candidate);
         $rows=cm_http('POST',CM_OZON_DELIVERY.'v1/posting/info',$headers,['posting_numbers'=>[$tracking]])['postings']??[];
         $r=$rows[0]??[];
-        cm_require(count($rows)===1&&($r['posting_number']??null)===$tracking
+        cm_require(is_array($rows)&&array_is_list($rows)&&count($rows)===1&&($r['posting_number']??null)===$tracking
             &&($remote===null||($r['order_number']??null)===$remote)
             &&($r['posting_external_id']??($s['tracking']?$ref.'-1':''))===$ref.'-1',$mismatch);
         $remote=cm_shipping_identifier($r['order_number']??'');
@@ -448,6 +469,16 @@ function cm_shipping_remote_status(array $s,array $headers,string $candidate):ar
     return compact('remote','tracking','status','title','at','terminal')+['history'=>$history??[]];
 }
 function cm_shipping_status(int $id,string $candidate=''):void {
+    cm_billing_wait_guard("delivery:$id");
+    cm_billing_wait_guard("shipping_status:$id");
+    try{cm_shipping_read_status($id,$candidate);}
+    catch(CmServiceWait $e){
+        // A lost registration must never be recovered by guessing a waybill.
+        if(!empty(cm_shipment($id)['remote']))cm_billing_status_wait('shipping_status',$id,$e);
+        throw $e;
+    }
+}
+function cm_shipping_read_status(int $id,string $candidate):void {
     $o=cm_order($id);$s=cm_shipment($id);
     $api=cm_shipping_route($o,$s['driver']??null);$driver=$api['driver'];
     // Older releases only recorded the Ozon order number or Yandex claim ID.
@@ -563,6 +594,8 @@ function cm_shipping_label(int $id):?string {
 }
 function cm_shipping_parcel(int $id,array $v):void {
     $o=cm_order($id);
+    cm_require(!array_intersect(['parcels','packages','postings'],array_keys($v))&&in_array($v['package_count']??1,[1,'1'],true),
+        'Для заказа можно оформить только одну посылку. Согласуйте разделение с покупателем до отправки.');
     cm_require($o['market']==='site'&&$o['delivery']!=='pickup'&&!$o['tracking']&&!cm_shipment($id)&&!cm_shipping_busy($id)
         &&in_array($o['state'],['new','packing','packed'],true),'Проверьте доставку и очередь перед изменением посылки.');
     $driver=cm_cfg('delivery',[])[$o['delivery']]['driver']??'bridge';
@@ -587,12 +620,15 @@ function cm_shipping_action(array $v,string $actor):array {
             cm_tx(fn()=>cm_shipping_parcel($id,$v));
             $text='Данные посылки сохранены.';break;
         case 'shipping_quote':
-            $rate=cm_shipping_quote($id);
+            $rate=cm_shipping_quote($id,$v);
             $text='Расчёт перевозчика · '.cm_rub($rate['price']).'. Сверьте данные перед созданием заявки.';break;
         case 'delivery':
             cm_tx(function()use($id,$v){
                 cm_conn_read(true);
-                $approval=cm_shipping_approval(cm_shipping_context($id));
+                cm_billing_wait_guard("delivery:$id");
+                $ctx=cm_shipping_context($id);
+                cm_shipping_confirm_contact($ctx,$v);
+                $approval=cm_shipping_approval($ctx);
                 cm_require(hash_equals($approval,(string)($v['approval']??'')),'Обновите заказ и подтвердите актуальные условия.');
                 cm_require(!cm_shipping_busy($id),'Создание заявки уже в очереди.');
                 $key="delivery:$id";$payload=compact('id','approval');

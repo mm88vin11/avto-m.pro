@@ -1,7 +1,7 @@
 <?php
 if (!defined('AVTOM')) { http_response_code(404); exit; }
 
-const DB_SCHEMA_VERSION = 51;
+const DB_SCHEMA_VERSION = 54;
 
 function db() {
   static $pdo = null;
@@ -554,6 +554,27 @@ SQL);
   }
   if ($from<51) {
     foreach (['phone_call'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<52) {
+    foreach (['cashflow'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<53) {
+    foreach (['stock_guard'] as $module) {
+      $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
+      if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
+      $pdo->exec($schema);
+    }
+  }
+  if ($from<54) {
+    foreach (['replies'] as $module) {
       $schema=file_get_contents(APP_DIR.'/commerce/'.$module.'.sql');
       if (!$schema) throw new RuntimeException('Не найдена миграция раздела продаж');
       $pdo->exec($schema);

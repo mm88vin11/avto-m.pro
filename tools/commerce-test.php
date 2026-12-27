@@ -17,7 +17,7 @@ function reject(callable $f){
     try{$f();}catch(DomainException $e){check(true);return;}
     throw new Exception('Did not reject line '.debug_backtrace()[0]['line']);
 }
-check(q_val('PRAGMA user_version')===51);
+check(q_val('PRAGMA user_version')===54);
 if(($argv[1]??'')==='upgrade')check(setting_global('upgrade_sentinel')==='keep');
 check(q_val('SELECT count(*) FROM products')>100);
 check(q_val('PRAGMA integrity_check')==='ok');
@@ -61,8 +61,12 @@ cm_confirm($reset,'reset','updated-test-pass');
 reject(fn()=>cm_confirm($reset,'reset','updated-test-pass'));
 reject(fn()=>cm_auth('other@example.invalid','fixture-pwd-2'));
 $batch=cm_id();
+reject(fn()=>cm_campaign($batch,'News','Test','',1000));
+check(cm_balance($user)['points']===0);
+q('UPDATE cm_mkt_policy SET active=1,audience=10,budget=1000');
 check(cm_campaign($batch,'News','Test','',1000)===1);
 cm_campaign($batch,'News','Test','',1000);
+q('UPDATE cm_mkt_policy SET active=0,audience=0,budget=0');
 check(cm_balance($user)['points']===1000&&cm_balance($user2)['points']===0);
 q('UPDATE cm_customer SET consent=0 WHERE id=?',[$user]);
 check(cm_send_email(['customer'=>$user,'marketing'=>true])===false);
@@ -73,8 +77,9 @@ check(q_val("SELECT COUNT(*) FROM cm_job WHERE state='review'")===0);
 $pid=(int)q_val("SELECT id FROM products WHERE published=1 ORDER BY id LIMIT 1");
 $sku=cm_item($pid)['sku'];
 cm_stock($pid,20,2,10000,'QA',0);
-cm_link($pid,'wb',0,'404','100',true);
 setting_save('mp_api',['wb_token'=>'test','ymarket_token'=>'test','ymarket_business_id'=>678,'ozon_client_id'=>'1','ozon_api_key'=>'test']);
+$cfg['channels']['wb.0']=['stock'=>true,'warehouse'=>100];
+cm_link($pid,'wb',0,'404','100',true);
 $cfg['channels']['ym.0']=['stock'=>true,'campaign'=>200,'reply'=>true];
 cm_inventory_upgrade();
 cm_link($pid,'ym',0,'s1','200',true);
@@ -132,13 +137,16 @@ check(qty()===16);
 cm_external_order('wb',0,['version'=>900,'state'=>'cancelled']+$event);check(qty()===19);
 cm_external_order('wb',0,['version'=>1000]+$event);check(qty()===19);
 reject(fn()=>cm_external_order('wb',456,$event));
-$cfg['channels']=['wb.0'=>['stock'=>true,'reply'=>true,'order'=>true,'since'=>time()-2000],
-    'ym.0'=>['stock'=>true,'campaign'=>200,'reply'=>true],'ozon.0'=>['stock'=>true,'reply'=>true]];
+$cfg['channels']=['wb.0'=>['warehouse'=>100,'stock'=>true,'reply'=>true,'order'=>true,'since'=>time()-2000],
+    'ym.0'=>['stock'=>true,'campaign'=>200,'reply'=>true],'ozon.0'=>['warehouse'=>300,'stock'=>true,'reply'=>true]];
 $sent=[];
 $cfg['http']=function($verb,$url,$headers,$body)use(&$sent){
     $sent[]=[$verb,$url,$body];
     if(str_contains($url,'orders/status'))return ['orders'=>[['id'=>451,'wbStatus'=>'waiting'],['id'=>453,'wbStatus'=>'waiting']]];
     if(str_contains($url,'orders?'))return ['next'=>0,'orders'=>array_map(fn($id)=>['id'=>$id,'chrtId'=>$id===451?1234:404,'warehouseId'=>100,'price'=>20100,'createdAt'=>gmdate('c')],[451,453])];
+    if(str_contains($url,'/question?id='))return ['data'=>['id'=>'1234','state'=>'suppliersPortalSynch','productDetails'=>['supplierArticle'=>'204'],'text'=>'?']];
+    if(str_contains($url,'/question/info'))return ['id'=>'1234','sku'=>204,'text'=>'?','status'=>'NEW','answers_count'=>0];
+    if(str_contains($url,'/goods-questions?'))return ['status'=>'OK','result'=>['questions'=>[['questionIdentifiers'=>['id'=>1234,'offerId'=>'204'],'text'=>'?']]]];
     if(str_contains($url,'answer/create'))return ['answer_id'=>'ref'];
     if(str_contains($url,'/info/list'))return ['items'=>[['id'=>22,'offer_id'=>'oz']]];
     if(str_contains($url,'/products/stocks'))return ['result'=>[['product_id'=>22,'warehouse_id'=>300,'updated'=>true]]];
@@ -151,6 +159,14 @@ check($writes[array_key_first($writes)][2]['stocks'][0]['amount']===17);
 check(cm_pull('wb',0,'order')===2&&qty()===18);
 check(cm_pull('wb',0,'order')===2&&qty()===18);
 check(q_val("SELECT count(*) FROM cm_job WHERE kind='order' AND state='review'")===1);
+cm_link($pid,'ozon',0,'oz','300',true);
+// The original disabled link was created without a configured channel. Verify it before sending.
+$priorOwner=$GLOBALS['avtom_admin_user']??null;
+$GLOBALS['avtom_admin_user']=['id'=>1,'name'=>'QA','role'=>'owner'];
+$bind=q_one("SELECT id,binding_rev FROM cm_link WHERE market='ozon' AND shop=0 AND product=?",[$pid]);
+$verify=cm_stock_guard_action(['task'=>'stock_guard_preview','type'=>'account','channel'=>'ozon.0','ids'=>[$bind['id']=>$bind['binding_rev']]],'QA');
+cm_stock_guard_action(['task'=>'stock_guard_apply','token'=>$verify['token'],'confirm'=>'1'],'QA');
+$GLOBALS['avtom_admin_user']=$priorOwner;
 cm_link($pid,'ozon',0,'oz','300',true);
 foreach(['ozon','ym','wb'] as $m){
     cm_message($m,0,'question',['id'=>1234,'sku'=>'204','body'=>'?']);
@@ -360,14 +376,14 @@ $cfg['channels']['wb.0']=$oldWB;
 require_once APP_DIR.'/commerce/preflight.php';
 $before=q_val('SELECT COUNT(*) FROM cm_job');
 $info=cm_preflight();
-check($info['schema']===51&&in_array('Внешние операции продаж отключены',$info['notes'],true));
+check($info['schema']===54&&in_array('Внешние операции продаж отключены',$info['notes'],true));
 check(!str_contains(cm_json($info),'fixture')&&!str_contains(cm_json($info),'Bearer '));
 check($before===q_val('SELECT COUNT(*) FROM cm_job'));
 $cfg['channels']['wb.0']['warehouse']=999;
 $link=q_val("SELECT id FROM cm_link WHERE market='wb' AND product=?",[$pid]);
 reject(fn()=>cm_stock_send(['link'=>$link,'revision'=>q_val('SELECT revision FROM cm_stock WHERE product=?',[$pid])]));
 reject(fn()=>cm_link($pid,'wb',0,'0','0',true));
-foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','tariffs','checkout-guard','phone-call','dispatch','packages-wb'] as $suite){
+foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','tariffs','checkout-guard','phone-call','dispatch','cashflow','stock-guard','settlement','packages-wb'] as $suite){
     $module=__DIR__.'/test-'.$suite.'.php';
     (static function($path){require $path;})($module);
 }

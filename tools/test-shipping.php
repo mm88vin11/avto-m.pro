@@ -53,18 +53,35 @@ try{
     };
     reject(fn()=>cm_quote($buyer,['delivery'=>'cdek-v2','shipping_postcode'=>'999']+$input));
     reject(fn()=>cm_quote($buyer,['delivery'=>'cdek-v2','method'=>'offline']+$input));
+    cm_entry($buyer,null,'Подарок',0,30000,'all-points-shipment');
+    $gift=['bonus'=>'204.06']+$input;
+    reject(fn()=>cm_quote($buyer,['delivery'=>'cdek-v2']+$gift));
+    reject(fn()=>cm_quote($buyer,['delivery'=>'cdek-msk10']+$gift));
+    check(cm_quote($buyer,['delivery'=>'pickup','method'=>'offline']+$gift)['total']===0);
     $id=$order('cdek-v2');
     q_upd('cm_order',['state'=>'packing'],$id);reject(fn()=>cm_shipping($id));
     q_upd('cm_order',['state'=>'packed','payment'=>'pending'],$id);reject(fn()=>cm_shipping($id));
     q_upd('cm_order',['payment'=>'paid'],$id);
     check(cm_order($id)['shipping_postcode']==='109570'&&cm_order($id)['freight']===24030);
     reject(fn()=>$act(['weight'=>399]+$parcel($id)));reject(fn()=>$act(['weight_g'=>[]]+$parcel($id)));
+    foreach([['weight'=>100001],['width'=>0],['height'=>501],['packages'=>[[],[]]],['package_count'=>2],['parcels'=>[]]] as $extra)
+        reject(fn()=>$act($extra+$parcel($id)));
+    $act(['weight'=>100000,'width'=>500,'length'=>500,'height'=>500]+$parcel($id));
+    check(cm_shipping_context($id)['p']['weight']===100000);
+    q('UPDATE cm_parcel SET height=501 WHERE sale=?',[$id]);reject(fn()=>cm_shipping_context($id));
     $GLOBALS['avtom_admin_user']=['role'=>'manager','name'=>'QA','id'=>102];$act($parcel($id));
     $quote=['task'=>'shipping_quote','id'=>$id];
     reject(fn()=>$act($quote));reject(fn()=>cm_shipping_label($id));
     check(!str_contains($render($id),'Проверить тариф'));
     $GLOBALS['avtom_admin_user']=['role'=>'owner','name'=>'QA','id'=>101];
     check(str_contains($render($id),'Проверить тариф'));
+    $act(['phone'=>'+79000000015']+$parcel($id));
+    $changed=cm_shipping_context($id)['digest'];
+    check(str_contains($render($id),'Контакты получателя изменены')&&str_contains($render($id),'confirm_recipient'));
+    reject(fn()=>$act($quote));reject(fn()=>$act(['confirm_recipient'=>1,'contact_ref'=>'old']+$quote));
+    $act(['phone'=>'+79000000012']+$parcel($id));
+    reject(fn()=>$act(['confirm_recipient'=>1,'contact_ref'=>$changed]+$quote));
+    $act($parcel($id));check(!str_contains($render($id),'confirm_recipient'));
     reject(fn()=>$act(['task'=>'delivery','id'=>$id]));
     $uuid='11111111-2222-4444-8888-999999999999';$print='22222222-4444-4444-8888-999999999999';
     $mode='';$created=0;$currency='RUB';$cost=376.80;$deliveryMode=3;
@@ -132,11 +149,18 @@ try{
     $job=q_one('SELECT * FROM cm_job WHERE uniq=?',["delivery:$id"]);
     $cost=377;reject(fn()=>cm_job($job));check(!cm_shipment($id)&&$created===0);$cost=376.80;
     check(cm_job($job)&&$created===1&&!cm_order($id)['tracking']&&cm_shipment($id)['remote']===$uuid);
+    q("UPDATE cm_job SET state='review' WHERE id=?",[$job['id']]);
+    reject(fn()=>cm_retry_job($job['id'],'QA'));
     reject(fn()=>cm_job($job));reject(fn()=>cm_state($id,'cancelled','QA'));reject(fn()=>cm_state($id,'shipped','QA'));
     q("UPDATE cm_job SET state='done' WHERE id=?",[$job['id']]);
     q('UPDATE cm_shipment SET next_check=0 WHERE sale=?',[$id]);cm_shipping_cycle();cm_shipping_cycle();
     $job=q_one('SELECT * FROM cm_job WHERE uniq=?',["shipping_status:$id"]);
     check($job['kind']==='shipping_status');
+    $savedHTTP=$cfg['http'];$throttles=0;
+    $cfg['http']=static function()use(&$throttles){$throttles++;throw new CmServiceWait(420,503);};
+    reject(fn()=>cm_shipping_status($id));reject(fn()=>cm_shipping_status($id));
+    check($throttles===1&&cm_billing_wait_until("shipping_status:$id")>=time()+410);
+    q("UPDATE cm_job SET next=0 WHERE id=?",[$job['id']]);$cfg['http']=$savedHTTP;
     foreach(['wrong','waiting','invalid-number','invalid-future','client-return'] as $mode){
         reject(fn()=>cm_job($job));check(!cm_order($id)['tracking']&&!cm_shipment($id)['status']);
     }
@@ -191,12 +215,14 @@ try{
             check(!isset($body['recipient'])&&$body['postings'][0]['dimensions']['width_mm']===230);
             $posting=['estimated_delivery_cost'=>['amount'=>'350.00','currency_code'=>'RUB'],
                 'estimated_insurance_cost'=>['amount'=>$mode==='limit'?'55':'8.50','currency_code'=>'RUB'],'estimated_delivery_days'=>3,'cutoff_at'=>'2026-07-16T12:00:00Z'];
-            return ['results'=>[['request_id'=>$id,'posting'=>$posting,'error'=>$mode==='error'?['message'=>'private']:null]]];
+            $row=['request_id'=>$id,'posting'=>$posting,'error'=>$mode==='error'?['message'=>'private']:null];
+            return ['results'=>match($mode){'split-quote'=>[$row,$row],'wrong-shape'=>'bad',default=>[$row]}];
         }
         if($url===CM_OZON_DELIVERY.'v1/order/create'){
             $createCount++;
             check($body['recipient']['email']==='customer@example.invalid'&&preg_match('/^Idempotency-Key: [a-f0-9-]{36}$/D',$h[1]));
-            return ['order_number'=>'ORDER-2','order_external_id'=>"avtom-$id",'postings'=>[['request_id'=>$id,'posting_number'=>'POST-2','posting_external_id'=>"avtom-$id-1"]]];
+            $row=['request_id'=>$id,'posting_number'=>'POST-2','posting_external_id'=>"avtom-$id-1"];
+            return ['order_number'=>'ORDER-2','order_external_id'=>"avtom-$id",'postings'=>$mode==='split-create'?[$row,['posting_number'=>'POST-3']]:[$row]];
         }
         if($url===CM_OZON_DELIVERY.'v1/posting/info'){
             check($body===['posting_numbers'=>['POST-2']]);
@@ -232,6 +258,11 @@ try{
     check(cm_shipment($id)['history_errors']===0&&q_val('SELECT count(*) FROM cm_shipping_event WHERE sale=?',[$id])===3);
     check(!q_val("SELECT 1 FROM cm_shipping_event WHERE sale=? AND status='delivered'",[$id]));
     check(str_contains($render($id),'Готово к отгрузке'));
+    $id=$order('ozon');$act(['email'=>'customer@example.invalid']+$parcel($id));
+    foreach(['split-quote','wrong-shape'] as $mode)reject(fn()=>cm_shipping_quote($id));
+    $mode='';cm_shipping_quote($id);$mode='split-create';
+    reject(fn()=>cm_shipping($id));reject(fn()=>cm_shipping($id));
+    check($createCount===2&&cm_shipment($id)&&!cm_shipment($id)['remote']&&!cm_order($id)['tracking']);
     $id=$order('express');$act($parcel($id));$mode='';$claim=str_repeat('a',32);
     $ticket='';
     $cfg['http']=static function($method,$url,$h,$body)use($claim,$id,&$mode,&$ticket){

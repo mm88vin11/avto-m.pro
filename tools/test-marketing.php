@@ -69,6 +69,12 @@ try{
     check(str_contains($html,'customer-a@example.invalid')&&!str_contains($html,'customer-b@example.invalid')&&!str_contains($html,'mkt_confirm'));
     reject(fn()=>$approve($view));
     $cfg['network']=true;$cfg['mail']=true;
+    check(!cm_mkt_policy()['active']);
+    reject(fn()=>$approve($view));
+    $update=static fn(array $extra=[])=>$act(['task'=>'mkt_policy','version'=>cm_mkt_policy()['version']]+$extra+
+        ['active'=>'1','audience'=>'100','budget'=>'5000','gap'=>'0','confirm'=>'1']);
+    $update();
+    $view=$preview($select);
     check(str_contains($render(['marketing'=>'preview']),'mkt_confirm'));
     reject(fn()=>$act(['task'=>'mkt_confirm','batch'=>$view['batch']]));
     reject(fn()=>$act(['task'=>'mkt_confirm','batch'=>cm_id(),'confirm'=>'1']));
@@ -105,7 +111,8 @@ try{
     check(cm_balance($a)['points']===3042&&$status($id,$a)==='sent');
     check(preg_match('~/account/unsubscribe#([a-f0-9]{64})~',$letters[0]['body'],$match)===1);
     check(!str_contains($letters[0]['body'],'customer-a@')&&!str_contains(cm_json(q_all('SELECT * FROM cm_mkt_leave')),$match[1]));
-    $view=$preview($base);$approve($view);$id=$run($view);
+    $view=$preview($base);check($view['duplicates']===1);reject(fn()=>$approve($view));
+    $view=$preview(['subject'=>'Другая акция']+$base);$approve($view);$id=$run($view);
     check(!cm_marketing_leave('bad')&&cm_marketing_leave($match[1])&&!cm_marketing_leave($match[1]));
     check(!cm_marketing_send($id,$a)&&cm_balance($a)['points']===3042&&count($letters)===1);
     q_upd('cm_customer',['consent'=>1],$a);
@@ -116,7 +123,7 @@ try{
     check(str_contains($render(['marketing'=>'history']),'Новости')&&str_contains($render(['marketing'=>'history','run'=>$id]),'Требуется проверка'));
     check(str_contains($render(['id'=>$a]),'Рассылки покупателю'));
     $ok=true;
-    $view=$preview($base);$approve($view);$id=$run($view);
+    $view=$preview(['subject'=>'Третья акция']+$base);$approve($view);$id=$run($view);
     q_upd('cm_customer',['email'=>'changed@example.invalid'],$a);
     check(!cm_marketing_send($id,$a)&&$status($id,$a)==='skipped');
     $job=q_one('SELECT * FROM cm_job WHERE uniq=?',["campaign:{$view['batch']}:$b"]);

@@ -3,6 +3,7 @@ if(!defined('AVTOM'))exit;
 
 $channels=cm_channels_list();
 $base=cm_page('finance');
+if(isset($_GET['cash'])){require __DIR__.'/admin_cashflow.php';return;}
 if(isset($_GET['mix'])){require __DIR__.'/admin_mix.php';return;}
 if(isset($_GET['compare'])){require __DIR__.'/admin_performance.php';return;}
 if(isset($_GET['report'])){require __DIR__.'/admin_accruals.php';return;}
@@ -70,7 +71,7 @@ $todo=count($orders)-$s['n']-count(array_filter($orders,fn($o)=>$o['state']==='c
 <?= cm_field('from','Дата начала',$filter['from'],'date').cm_field('to','Дата окончания',$filter['to'],'date').cm_select('channel','Магазин',[''=>'Все магазины']+$channels,$channel).cm_button('Сформировать отчёт') ?>
 </form>
 <section class="cm-sheet biz-summary">
-<h2>Результат продаж</h2><div class="cm-actions"><a href="<?= $href(['mix'=>1]) ?>">Прибыль по товарам</a><a href="<?= $href(['compare'=>1]) ?>">Сравнить периоды</a><a href="<?= $href(['fin_export'=>1]) ?>">Скачать CSV</a><a class="cm-button" href="#expenses" data-expand="expenses">Добавить расход</a></div>
+<h2>Результат продаж</h2><div class="cm-actions"><a href="?cash=plan">Платёжный календарь</a><a href="<?= $href(['mix'=>1]) ?>">Прибыль по товарам</a><a href="<?= $href(['compare'=>1]) ?>">Сравнить периоды</a><a href="<?= $href(['fin_export'=>1]) ?>">Скачать CSV</a><a class="cm-button" href="#expenses" data-expand="expenses">Добавить расход</a></div>
 <div class="biz-report">
 <div><small>Выручка</small><strong><?= cm_rub($s['revenue']) ?></strong><small>Получено заказов · <?= $s['n'] ?></small></div>
 <div><small>Возвраты</small><strong><?= cm_rub($s['returns']) ?></strong><small>Уже вычтены из выручки</small></div>

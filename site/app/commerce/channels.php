@@ -38,9 +38,11 @@ function cm_api(string $m,int $shop,string $method,string $path,?array $data=nul
     return $r;
 }
 function cm_stock_send(array $job):bool {
-    $l=q_one('SELECT l.*,s.qty,s.buffer,s.revision,p.sku FROM cm_link l JOIN cm_sale_stock s ON s.product=l.product JOIN products p ON p.id=l.product WHERE l.id=?',[$job['link']]);
+    $l=cm_stock_guard_link($job['link']);
     if(!$l||!$l['enabled']||$l['revision']!==$job['revision'])return false;
     if(isset($job['inventory'])&&!cm_inventory_guard($job,$l))return false;
+    $scope=cm_stock_guard_check($job,$l);
+    if(!$scope)return false;
     $qty=max(0,$l['qty']-$l['buffer']);$wh=(int)$l['warehouse'];$remote=$l['remote'];$m=$l['market'];$shop=$l['shop'];
     $cfg=cm_feed($m,$shop);
     cm_require(!empty($cfg['stock']),'Передача остатков отключена для этого магазина.');
@@ -54,13 +56,14 @@ function cm_stock_send(array $job):bool {
         cm_require(count($items)===1,'Проверьте привязку товара Ozon.');
         $pid=(int)reset($items)['id'];
         if(isset($job['inventory']))cm_require($pid===($job['target']['product_id']??null),'У товара Ozon изменился идентификатор. Повторите сверку.');
+        if(!cm_stock_guard_check($job,$l,$scope))return false;
         $r=cm_api($m,$shop,'POST','/v2/products/stocks',['stocks'=>[['product_id'=>$pid,'offer_id'=>$remote,'stock'=>$qty,'warehouse_id'=>$wh]]]);
         $record=$r['result'][0]??[];
         cm_require(!empty($record['updated'])&&empty($record['errors'])&&(int)($record['product_id']??0)===$pid&&(int)($record['warehouse_id']??0)===$wh,'Ozon не подтвердил остаток. Проверьте склад и товар.');
     }elseif($m==='ym'){
         cm_require($wh===(int)($cfg['campaign']??0)&&$wh>0,'Кампания Маркета не совпадает с магазином.');
-        if(isset($job['inventory']))return cm_inventory_send_ym($job,$l);
-        return cm_inventory_regular_ym($job,$l);
+        $ok=isset($job['inventory'])?cm_inventory_send_ym($job,$l):cm_inventory_regular_ym($job,$l,$scope);
+        if(!$ok)return false;
     }else{
         cm_require(cm_cfg('network')===true,'Внешние подключения отключены.');
         $prev=$GLOBALS['integration_shop']??[];
@@ -74,13 +77,14 @@ function cm_stock_send(array $job):bool {
             $active=avito_api('GET','/core/v1/accounts/'.$uid.'/items/'.(int)$remote.'/', ['timeout'=>8]);
             $ad=q_val('SELECT ad_id FROM avito_items WHERE product_id=? AND avito_id=?',[$l['product'],$remote]);
             cm_require(($active['status']??'')==='active'&&(empty($active['autoload_item_id'])||$active['autoload_item_id']===$ad),'Авито не подтвердил активное объявление. Проверьте статус.');
+            if(!cm_stock_guard_check($job,$l,$scope))return false;
             $r=avito_api('PUT','/stock-management/1/stocks',['json'=>['stocks'=>[['item_id'=>(int)$remote,'quantity'=>$qty]]]]);
             cm_require(($r['stocks'][0]['success']??false)&&($r['stocks'][0]['item_id']??null)===(int)$remote,'Авито не подтвердил изменение.');
             $read=avito_stock_read($bound,'avito_api');
             cm_require(isset($read[$remote])&&$read[$remote]['quantity']===$qty,'Проверьте остаток в кабинете Авито.');
         }finally{$GLOBALS['integration_shop']=$prev;avito_catalog_reset();}
     }
-    return true;
+    return cm_stock_guard_receipt($l,$scope,$qty);
 }
 function cm_message(string $m,int $shop,string $kind,array $r):void {
     cm_scope($m,$shop);
@@ -90,41 +94,37 @@ function cm_message(string $m,int $shop,string $kind,array $r):void {
 function cm_reply(int $id,string $answer,string $actor='Сотрудник'):void {
     cm_tx(function()use($id,$answer,$actor){
         $t=q_one("SELECT * FROM cm_thread WHERE id=? AND head=1 AND state='open'",[$id]);
-        cm_require($t,'Ответ уже обработан или диалог обновился. Проверьте переписку.');
-        cm_scope($t['market'],$t['shop']);
+        cm_require($t&&!cm_reply_work($id),'Обращение уже обработано или есть сохранённый ответ.');
         cm_inbox_require_reply($t);
-        $answer=cm_text($answer,$t['kind']==='chat'?1000:1500);
-        cm_require(!q_val('SELECT id FROM cm_job WHERE uniq=?',["reply:$id"]),'По обращению уже есть задание. Проверьте очередь.');
-        q("UPDATE cm_thread SET answer=?,state='pending' WHERE id=?",[$answer,$id]);
-        cm_queue('reply',"reply:$id",compact('id'));
-        cm_log('Ответ в очереди',"Обращение №$id",$actor);
+        cm_reply_approve($t,cm_reply_draft($t,$answer,$actor),$actor);
     });
 }
 function cm_send_answer(int $id):void {
-    $t=q_one("SELECT * FROM cm_thread WHERE id=? AND state='pending'",[$id]);
-    cm_require($t,'Ответ уже обработан.');
-    $m=$t['market'];$s=$t['shop'];$remote=$t['remote'];$text=$t['answer'];$question=$t['kind']==='question';
-    cm_inbox_require_reply($t);
-    if($t['kind']==='chat')cm_inbox_send_chat($t);
-    elseif($m==='wb'){
-        if($question){
-            $r=cm_api($m,$s,'PATCH','/api/v1/questions',['id'=>$remote,'answer'=>['text'=>$text],'state'=>'wbRu']);
-            cm_require(($r['error']??null)===false||($r['status']??'')==='OK','WB не подтвердил ответ на вопрос. Проверьте кабинет.');
-        }
-        else cm_api($m,$s,'POST','/api/v1/feedbacks/answer',['id'=>$remote,'text'=>$text]);
-    }elseif($m==='ozon'){
-        $r=$question?cm_api($m,$s,'POST','/v1/question/answer/create',['question_id'=>$remote,'sku'=>(int)$t['sku'],'text'=>$text]):
-            cm_api($m,$s,'POST','/v1/review/comment/create',['review_id'=>$remote,'text'=>$text,'mark_review_as_processed'=>true]);
-        cm_require(!empty($r[$question?'answer_id':'comment_id']),'Нет номера ответа от Ozon. Проверьте кабинет.');
-    }elseif($m==='ym'){
-        $r=$question?cm_api($m,$s,'POST','/v1/businesses/{business}/goods-questions/update',['operationType'=>'CREATE','parentEntityId'=>['id'=>(int)$remote,'type'=>'QUESTION'],'text'=>$text]):
-            cm_api($m,$s,'POST','/v2/businesses/{business}/goods-feedback/comments/update',['feedbackId'=>(int)$remote,'comment'=>['text'=>$text]]);
-        cm_require(($r['status']??'')==='OK','Маркет не подтвердил ответ.');
-    }elseif($m==='avito'&&!$question){
-        $r=cm_api($m,$s,'POST','/ratings/v1/answers',['reviewId'=>(int)$remote,'message'=>$text]);
-        cm_require(!empty($r['id']),'Авито не подтвердил ответ.');
-    }else throw new DomainException('Для этого канала используйте кабинет продавца.');
-    q("UPDATE cm_thread SET state='sent' WHERE id=? AND state='pending'",[$id]);
+    cm_reply_send($id,static function(array $t){
+        $m=$t['market'];$s=$t['shop'];$remote=$t['remote'];$text=$t['answer'];$question=$t['kind']==='question';
+        if($t['kind']==='chat')cm_inbox_send_chat($t);
+        elseif($m==='wb'){
+            if($question){
+                $r=cm_api($m,$s,'PATCH','/api/v1/questions',['id'=>$remote,'answer'=>['text'=>$text],'state'=>'wbRu']);
+                cm_require(($r['error']??null)===false||($r['status']??'')==='OK','WB не подтвердил ответ на вопрос. Проверьте кабинет.');
+            }
+            else{
+                $r=cm_api($m,$s,'POST','/api/v1/feedbacks/answer',['id'=>$remote,'text'=>$text]);
+                cm_require($r===[]||($r['error']??null)===false,'WB не подтвердил ответ на отзыв.');
+            }
+        }elseif($m==='ozon'){
+            $r=$question?cm_api($m,$s,'POST','/v1/question/answer/create',['question_id'=>$remote,'sku'=>(int)$t['sku'],'text'=>$text]):
+                cm_api($m,$s,'POST','/v1/review/comment/create',['review_id'=>$remote,'text'=>$text,'mark_review_as_processed'=>true]);
+            cm_require(!empty($r[$question?'answer_id':'comment_id']),'Нет номера ответа от Ozon. Проверьте кабинет.');
+        }elseif($m==='ym'){
+            $r=$question?cm_api($m,$s,'POST','/v1/businesses/{business}/goods-questions/update',['operationType'=>'CREATE','parentEntityId'=>['id'=>(int)$remote,'type'=>'QUESTION'],'text'=>$text]):
+                cm_api($m,$s,'POST','/v2/businesses/{business}/goods-feedback/comments/update',['feedbackId'=>(int)$remote,'comment'=>['text'=>$text]]);
+            cm_require(($r['status']??'')==='OK','Маркет не подтвердил ответ.');
+        }elseif($m==='avito'&&!$question){
+            $r=cm_api($m,$s,'POST','/ratings/v1/answers',['reviewId'=>(int)$remote,'message'=>$text]);
+            cm_require(!empty($r['id']),'Авито не подтвердил ответ.');
+        }else throw new DomainException('Для этого канала используйте кабинет продавца.');
+    });
 }
 function cm_wb_label(int $shop,string $remote):string {
     $id=cm_inventory_id($remote);

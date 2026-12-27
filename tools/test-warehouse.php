@@ -20,7 +20,7 @@ try {
     $b=cm_product_draft($second);
     cm_stock($a,3,1,34000,'QA');
     cm_link($a,'wb',0,'55511',(string)(cm_cfg('channels',[])['wb.0']['warehouse']??100),false);
-    cm_link($a,'ozon',0,'wh-a','200',true);
+    cm_link($a,'ozon',0,'wh-a',(string)(cm_cfg('channels',[])['ozon.0']['warehouse']??200),true);
     $base=['task'=>'wh_stock','all'=>1,'q'=>'tst-wh/','qty'=>4,'buffer'=>2];
     $before=$act($base);
     check($before['wh_plan']['changed']===2);

@@ -249,6 +249,33 @@ $event['state']='cancelled';$event['version']++;
 cm_external_order('wb',0,$event);'''
             subprocess.run(php+['-r',cancel],cwd=here,check=True)
             assert available()==4
+            # No remote calls, even while the local configuration contains a synthetic binding.
+            change=init+'''
+$patch=cm_conn_read()['patch'];
+$patch['channels']['wb.0']['stock']=true;
+cm_conn_write($patch);
+setting_save('mp_api',['wb_token'=>'local-test-only']);'''
+            subprocess.run(php+['-r',change],cwd=here,check=True)
+            go('/admin/commerce/inventory?channel=wb.0')
+            follow(page.get_by_text('Сверить кабинет',exact=True))
+            verify('guard-account')
+            control(page.locator('input[name^="ids["]')).check()
+            follow(page.get_by_text('Проверить выбранные',exact=True))
+            verify('guard-confirm')
+            control(page.locator('.cm [name=confirm]')).check()
+            follow(page.get_by_text('Подтвердить привязки',exact=True))
+            assert 'Подтверждено' in page.locator('.cm').inner_text()
+            follow(page.get_by_text('Все риски',exact=True))
+            verify('guard-summary')
+            follow(page.get_by_text('00-PICK/78',exact=True))
+            verify('guard-item')
+            page.locator('.cm [name=minutes]').select_option('15')
+            follow(page.get_by_text('Проверить изменение',exact=True))
+            verify('guard-preview')
+            control(page.locator('.cm [name=confirm]')).check()
+            follow(page.get_by_text('Сохранить настройку',exact=True))
+            assert db.execute('SELECT minutes FROM cm_stock_guard WHERE product=?',(data['product'],)).fetchone()==(15,)
+            assert available()==4 and not db.execute('SELECT 1 FROM cm_stock_receipt').fetchone()
         finally:
             if previous:
                 db.execute("UPDATE settings SET value=? WHERE key='commerce.connections.v1'",previous)

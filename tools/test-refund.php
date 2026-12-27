@@ -190,7 +190,11 @@ try{
             else reject(fn()=>cm_cancel_refund($sale,'outside','QA'));
             $fault='';reject(fn()=>cm_job($job));
             check($a['state']===cm_payback_busy($sale)['state']);
+            cm_billing_status_wait('refund_status',$id,new CmServiceWait(300,429));
             q("UPDATE cm_job SET state='review',updated=0 WHERE id=?",[$job['id']]);cm_payback_cycle();
+            check($checkJob($id)['state']==='review'&&cm_billing_wait_until('refund_status:'.$id)>=time()+295);
+            reject(fn()=>cm_payback_poll($id));reject(fn()=>cm_retry_job($job['id'],'QA'));
+            q("UPDATE cm_job SET next=0 WHERE id=?",[$job['id']]);cm_payback_cycle();
             check($checkJob($id)['state']==='pending');
             $requests[$attempts]['state']='succeeded';$fault='wrong-amount';
             reject(fn()=>cm_payback_poll($id));check(cm_payback_busy($sale)!==null);

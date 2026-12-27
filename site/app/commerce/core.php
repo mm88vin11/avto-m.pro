@@ -20,6 +20,7 @@ require_once __DIR__.'/connections.php';
 require_once __DIR__.'/warehouse.php';
 require_once __DIR__.'/fulfill.php';
 require_once __DIR__.'/finance.php';
+require_once __DIR__.'/cashflow.php';
 require_once __DIR__.'/media.php';
 require_once __DIR__.'/media_sets.php';
 require_once __DIR__.'/insights.php';
@@ -29,6 +30,7 @@ require_once __DIR__.'/ozon_delivery.php';
 require_once __DIR__.'/fbo.php';
 require_once __DIR__.'/inbox.php';
 require_once __DIR__.'/inventory.php';
+require_once __DIR__.'/stock_guard.php';
 require_once __DIR__.'/operations.php';
 require_once __DIR__.'/listing.php';
 require_once __DIR__.'/supplier_rest.php';
@@ -61,6 +63,7 @@ function cm_int($n,int $min=0,int $max=1000000):int {
     return (int)$n;
 }
 function cm_cents($s,int $max=1000000000):int {
+    cm_require(is_int($s)||is_string($s)||is_float($s),'Введите число без дополнительных символов.');
     $s=str_replace(',','.',trim((string)$s));
     cm_require(preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D',$s),'Введите неотрицательное число, до двух знаков после запятой.');
     [$rub,$kopeck]=array_pad(explode('.',$s),2,'');

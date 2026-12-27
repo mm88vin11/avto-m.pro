@@ -182,15 +182,19 @@ function cm_page_messages(string $m,int $s,string $kind,string $cursor,bool $his
 // One page per stream per run. Never move the cursor past a failed network response.
 function cm_pull(string $market,int $shop,string $kind):int {
     if($kind!=='order')return cm_inbox_pull($market,$shop,$kind);
+    cm_conn_read(true);
     $c=cm_feed($market,$shop);
     cm_require(in_array($kind,['order','question','review'],true)&&!empty($c[$kind]),'Импорт выключен.');
     $name="$market.$shop.$kind";
     $old=q_one('SELECT * FROM cm_sync WHERE name=?',[$name]);
+    $scope=cm_stock_stream_scope("$market.$shop");
     $cur=json_decode($old['cursor']??'[]',true);
+    if(($cur['scope']??'')!==$scope)$cur=[];
     $cursor=$cur['next']??'';$to=$cur['to']??time();
     $cutover=(int)($c['since']??0);
     if($kind==='order')cm_require($cutover>0&&$cutover<=time(),'Задайте дату начала учёта продаж для этого магазина.');
     [$rows,$next]=$kind==='order'?cm_page_orders($market,$shop,$c,$cursor,max($to-28*86400,$cutover),$to):cm_page_messages($market,$shop,$kind,$cursor);
+    cm_require($scope===cm_stock_stream_scope("$market.$shop"),'Пока загружалась страница, настройки магазина изменились. Повторите проверку заказов.');
     cm_require($next===''||$next!==$cursor,'Площадка повторила страницу. Обратитесь к специалисту.');
     $n=0;
     foreach($rows as $e){
@@ -210,6 +214,8 @@ function cm_pull(string $market,int $shop,string $kind):int {
         $n++;
     }
     q("INSERT INTO cm_sync(name,cursor,updated,error) VALUES(?,?,?,'') ON CONFLICT(name) DO UPDATE SET cursor=excluded.cursor,updated=excluded.updated,error=''",
-        [$name,$next?cm_json(compact('next','to')):'',time()]);
+        [$name,$next?cm_json(compact('next','to','scope')):'',time()]);
+    if($next===''&&$scope!=='')q('INSERT INTO cm_stock_stream(name,scope,checked) VALUES(?,?,?)
+        ON CONFLICT(name) DO UPDATE SET scope=excluded.scope,checked=excluded.checked',[$name,$scope,$to]);
     return $n;
 }
