@@ -36,7 +36,11 @@ if(!$client){
     unset($_SESSION['client'],$_SESSION['generation']);
 }
 $note=$_SESSION['cm_note']??'';unset($_SESSION['cm_note']);
-$clear=$_SESSION['completed']??[];unset($_SESSION['completed']);
+$clear=[];
+if($method==='GET'&&$section==='orders'){
+    $clear=$_SESSION['completed']??[];
+    unset($_SESSION['completed']);
+}
 $error='';$quote=null;
 $buy=isset($_GET['buy'])?(int)$_GET['buy']:null;
 $selection=$section==='checkout'?($_GET['items']??''):'';
@@ -60,10 +64,11 @@ function cm_back(string $path,string $note=''):never {$_SESSION['cm_note']=$note
 if(!$client&&!in_array($section,['register','login','forgot','verify','reset'],true)){
     $_SESSION['destination']=match($section){
         'checkout'=>$checkoutPath,
-        'orders'=>'/account/orders'.(is_string($_GET['check']??null)&&preg_match('/^[1-9]\d{0,9}$/D',$_GET['check'])?'?check='.$_GET['check']:''),
+        'orders'=>'/account/orders'.(is_string($_GET['check']??null)&&preg_match('/^[1-9]\d{0,9}$/D',$_GET['check'])
+            ?'?check='.$_GET['check']:(is_string($_GET['id']??null)&&preg_match('/^[1-9]\d{0,9}$/D',$_GET['id'])?'?id='.$_GET['id']:'')),
+        'returns'=>'/account/returns'.(is_string($_GET['sale']??null)&&preg_match('/^[1-9]\d{0,9}$/D',$_GET['sale'])?'?sale='.$_GET['sale']:''),
         'garage'=>'/account/garage'.(($ref=cm_garage_reference($_GET))?'?'.http_build_query($ref).'#edit-car':''),
         'request'=>'/account/request?offer='.(int)($_GET['offer']??0),
-        'orders'=>'/account/orders'.(isset($_GET['id'])?'?id='.(int)$_GET['id']:''),
         'requests'=>'/account/requests'.(isset($_GET['id'])?'?id='.(int)$_GET['id']:''),
         default=>'/account/'.$section
     };
@@ -88,7 +93,10 @@ try{
             $path=$bind?'/account/profile#sms':'/account/login?phone=1';
             $pass=is_string($in['password']??null)?$in['password']:'';
             if($task==='phone_request'){
-                cm_phone_request(is_string($in['mobile']??null)?$in['mobile']:'',$purpose,$pass,($in['agree']??'')==='1');
+                $voice=$in['voice']??'';
+                cm_require(in_array($voice,['','1'],true),'Выберите способ получения кода.');
+                cm_phone_request(is_string($in['mobile']??null)?$in['mobile']:'',$purpose,$pass,($in['agree']??'')==='1',
+                    $voice==='1',is_string($in['call_scope']??null)?$in['call_scope']:'');
                 cm_back($path);
             }
             if($task==='phone_cancel'||$task==='phone_confirm'){
@@ -105,11 +113,11 @@ try{
                     cm_back($dest);
                 }
                 $generation=$r['generation'];
-                $message='Вход по SMS подключён. В других браузерах нужно войти заново.';
+                $message='Вход по коду на телефон подключён. В других браузерах нужно войти заново.';
             }elseif($task==='phone_remove'&&$bind){
-                cm_require(($in['remove']??'')==='1','Подтвердите отключение входа по SMS.');
+                cm_require(($in['remove']??'')==='1','Подтвердите отключение входа по коду на телефон.');
                 $generation=cm_phone_remove($pass);
-                $message='Вход по SMS и уведомления отключены. В других браузерах нужно войти заново.';
+                $message='Вход по коду на телефон и уведомления отключены. В других браузерах нужно войти заново.';
             }else{
                 cm_require($bind,'Войдите в кабинет.');
                 cm_phone_opt(($in['notices']??'')==='1');
@@ -164,7 +172,9 @@ try{
             case 'removeCar':
                 cm_back('/account/garage',cm_garage_action($cid,$task,$in));
             case 'return':
-                cm_return($cid,cm_int($in['line']??'',1,2147483647),cm_int($in['qty']??'',1,99),$in['reason']??'');cm_back('/account/returns','Заявка отправлена.');
+                $claim=cm_return($cid,cm_int($in['line']??'',1,2147483647),cm_int($in['qty']??'',1,99),
+                    cm_text($in['reason']??'',1200),cm_text($in['token']??'',32));
+                cm_back('/account/returns#claim-'.$claim,'Заявка №'.$claim.' зарегистрирована.');
             case 'cancel':
                 cm_tx(function()use($id,$cid){
                     $o=cm_order($id,$cid);
@@ -216,13 +226,16 @@ try{
                 $_SESSION['checkout']=['nonce'=>$nonce,'path'=>$checkoutPath,'direct'=>$buy!==null||$repeat!==null,'input'=>array_intersect_key($in,array_flip(['items','supply','qty','recipient','phone','delivery','method','address','shipping_postcode','coupon','bonus','point_query','point_choice','ozon_check'])),'check'=>hash('sha256',cm_json($quote))];
                 break;
             case 'buy':
+                cm_require(cm_conn_tick($in,'agreement'),'Подтвердите условия покупки.');
+                if($sale=cm_checkout_existing($cid,$in['nonce']??null))
+                    cm_back('/account/orders?id='.$sale,'Заказ №'.$sale.' уже оформлен.');
                 $draft=$_SESSION['checkout']??[];
-                cm_require(($draft['path']??null)===$checkoutPath&&!empty($draft['input']['phone'])&&!empty($in['agreement'])&&hash_equals($draft['nonce']??'',(string)($in['nonce']??'-')),'Проверьте заказ и подтвердите условия покупки.');
+                cm_require(($draft['path']??null)===$checkoutPath&&!empty($draft['input']['phone'])&&hash_equals($draft['nonce']??'',$in['nonce']),'Проверьте заказ и подтвердите условия покупки.');
                 if(!empty($draft['input']['point_choice']))cm_require(rate_hit('cm-point-rate:'.$cid,12,60),'Повторите проверку тарифа через минуту.');
                 $sale=cm_checkout($cid,$draft['input'],$draft['nonce'],$draft['check']);
                 if(empty($draft['direct']))$_SESSION['completed']=$draft['input']['items'];
                 unset($_SESSION['checkout']);
-                cm_back('/account/orders','Заказ №'.$sale.' оформлен.');
+                cm_back('/account/orders?id='.$sale,'Заказ №'.$sale.' оформлен.');
             default:throw new DomainException('Проверьте действие.');
         }
     }

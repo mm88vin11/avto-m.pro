@@ -5,7 +5,7 @@ require_once __DIR__.'/profit.php';
 require_once __DIR__.'/repricing.php';
 const CM_RATE_FIELDS=['commission'=>'Комиссия','acquiring'=>'Эквайринг','tax'=>'Налоги','ads'=>'Реклама','other'=>'Прочие расходы'];
 const CM_FIXED_FIELDS=['logistics'=>'Логистика','packing'=>'Упаковка','storage'=>'Хранение','surcharge'=>'Прочие затраты'];
-const CM_FIN_STATUSES=['missing'=>'Нет расчёта','loss'=>'Убыток','below'=>'Ниже цели','good'=>'В пределах цели','stale'=>'Обновить данные'];
+const CM_FIN_STATUSES=['missing'=>'Нет расчёта','unlisted'=>'Нет цены продажи','loss'=>'Убыток','below'=>'Ниже цели','good'=>'В пределах цели','stale'=>'Обновить данные'];
 const CM_BILLS=['rent'=>'Аренда','salary'=>'Оплата труда','promotion'=>'Реклама','software'=>'Сервисы','delivery'=>'Перевозки','other'=>'Прочие расходы'];
 const CM_REAL=['purchase'=>'Закупка','commission'=>'Комиссия','shipping'=>'Доставка и возвраты','acquiring'=>'Эквайринг','tax'=>'Налоги','ads'=>'Реклама','other'=>'Упаковка и прочее'];
 
@@ -123,7 +123,9 @@ function cm_fin_catalog(array $products,string $channel='site.0'):array {
             try{
                 $calc=cm_margin($cost,$current,$fees,$median);
                 if($current)$status=$calc['profit']<0?'loss':($calc['goalMet']?'good':'below');
-                if($stale||(!empty($fees['tariff_at'])&&$fees['tariff_at']<time()-86400*2))$status='stale';
+                else $status='unlisted';
+                $basis=$fees['tariff_detail']['basis']??0;
+                if($stale||(!empty($fees['tariff_at'])&&$fees['tariff_at']<time()-86400*2)||($basis&&$current&&$basis!==$current))$status='stale';
             }catch(DomainException $e){$reason=$e->getMessage();}
         }
         if($historic)$status='stale';
@@ -164,20 +166,37 @@ function cm_fin_estimate(array $v,string $actor):array {
     [$m,$shop]=explode('.',$channel);
     $r=cm_fin_one($id,$channel);
     $auto=isset($v['auto_rate']);
+    $before=q_val('SELECT fees FROM cm_price WHERE product=? AND channel=?',[$id,$channel]);
+    $revision=hash('sha256',$before??'');
+    if(isset($v['calc_rev']))cm_require(is_string($v['calc_rev'])&&hash_equals($revision,$v['calc_rev']),'Расчёт уже изменился. Откройте его снова и проверьте новые данные.');
+    $stamp=null;$scope='';
+    cm_require(!isset($v['manual_rates'])||(!$auto&&($v['task']??'')!=='tariff'),'Выберите один вариант. Для ручных условий выключите автоматический запрос тарифа.');
     if(($v['task']??'')==='tariff'||$auto){
         cm_require(in_array($m,['wb','ozon','ym'],true),'Для этой площадки расходы вводятся вручную.');
-        $v=array_replace($v,cm_tariff($m,(int)$shop,$v));
+        $stamp=cm_tariff_stamp($m,(int)$shop);
+        $scope=cm_rate_scopes($channel,[$id])[$id]['digest'];
+        $quote=cm_tariff($m,(int)$shop,$v);
+        $v=array_replace($v,$quote);
         $at=time();
     }
     $fees=cm_fin_params($v)+['market'=>$m,'shop'=>(int)$shop,'cost'=>$r['parts']?'':cm_decimal(cm_cents(($v['cost']??'')===''?0:$v['cost'])),
         'price'=>($v['price']??'')===''?'':cm_decimal(cm_cents($v['price']))];
     foreach(['offer','category','weight','length','width','height'] as $k)$fees[$k]=cm_text($v[$k]??'',120,true);
-    if(isset($at))$fees['tariff_at']=$at;
-    elseif(isset($r['fees']['tariff_at'])&&!isset($v['manual_rates']))$fees['tariff_at']=$r['fees']['tariff_at'];
+    if($m==='ym')$fees['payout']=cm_tariff_cycle_key($m,$v);
+    if(isset($at)){
+        $fees['tariff_at']=$at;
+        $fees['tariff_detail']=$quote['tariff_detail'];
+    }elseif(isset($r['fees']['tariff_at'])&&!isset($v['manual_rates'])){
+        cm_require(cm_tariff_same($m,$r['fees'],$fees),'Изменились условия тарифа. Загрузите тарифы ещё раз либо отметьте, что проверили их вручную.');
+        $fees+=array_intersect_key($r['fees'],array_flip(['tariff_at','tariff_detail']));
+    }
     $values=cm_fin_simulate($r,$fees);
-    cm_tx(function()use($id,$channel,$fees,$actor,$auto){
+    cm_tx(function()use($id,$channel,$fees,$actor,$auto,$m,$shop,$stamp,$before,$scope){
+        cm_require(q_val('SELECT fees FROM cm_price WHERE product=? AND channel=?',[$id,$channel])===$before,'Расчёт изменился во время запроса. Откройте свежие условия и проверьте их.');
+        if($stamp!==null)cm_require(cm_rate_scopes($channel,[$id])[$id]['digest']===$scope&&hash_equals($stamp,cm_tariff_stamp($m,(int)$shop)),'Изменились реквизиты магазина. Сверьте подключение и обновите тарифы.');
         cm_fin_store($id,$channel,$fees,$actor,'Расчёт');
-        if($auto)q("INSERT OR REPLACE INTO cm_rateload(product,channel,updated) VALUES(?,?,?)",[$id,$channel,time()]);
+        if($auto)q('INSERT OR REPLACE INTO cm_rateload(product,channel,updated,next_try,stamp,cycle,scope) VALUES(?,?,?,?,?,?,?)',
+            [$id,$channel,time(),time()+86400,$stamp,$fees['payout']??'',$scope]);
         else q('DELETE FROM cm_rateload WHERE product=? AND channel=?',[$id,$channel]);
         cm_price_day_write(cm_fin_one($id,$channel),$channel);
     });

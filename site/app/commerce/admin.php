@@ -15,10 +15,9 @@ $why='';$result=[];$pid=0;
 try{
     if($sku!==''&&in_array($tab,['stock','cost','cards'],true))$pid=cm_product($sku);
     if($isPost&&a_require_post()){
-        if($tab==='orders'&&($_POST['task']??'')==='shipping_label'){
+        if($tab==='orders'&&in_array($_POST['task']??'',['shipping_label','dispatch_label'],true)){
             cm_require($id===cm_int($_POST['id']??'',1,2147483647),'Обновите заказ перед печатью.');
-            $pdf=cm_shipping_label($id);
-            cm_log('Запрос этикетки доставки',"Заказ №$id",$actor);
+            $pdf=cm_dispatch_pdf($_POST,$actor);
             if($pdf===null){
                 flash('СДЭК готовит этикетку. Через несколько секунд нажмите «Скачать этикетку» в посылке.');
                 redirect(cm_page('orders').'?id='.$id,303);
@@ -49,13 +48,9 @@ try{
     if($tab==='orders'&&isset($_GET['pick_print'])&&!$isPost){
         cm_pick_print(cm_int($_GET['pick_print'],1,2147483647));exit;
     }
-    if(isset($_GET['print'])&&$tab==='orders'){
+    if(isset($_GET['print'])&&$tab==='orders'&&!$isPost){
         $sale=cm_order($id);$format=$_GET['print'];
-        if($format==='label'){
-            $pdf=cm_label($sale);
-            private_headers();header('Content-Type: application/pdf');header('Content-Disposition: inline; filename="label-'.$id.'.pdf"');
-            echo $pdf;exit;
-        }
+        if($format==='label')redirect(cm_dispatch_url($id).'#prints',303);
         cm_require(in_array($format,['pick','item'],true),'Выберите лист подбора или наклейки.');
         require __DIR__.'/print.php';exit;
     }

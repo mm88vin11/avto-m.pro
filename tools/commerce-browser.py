@@ -73,8 +73,11 @@ with sync_playwright() as pw:
   if p.locator('input[name=task][value=pick]').count() and p.locator('input[name^=picked]').count():
    p.locator('input[name^=picked]').first.check(force=True)
    send('pick')
+  goto('/admin/commerce/orders?id=1&print=pick')
+  p.locator('input[name=confirm]').check()
   send('print')
-  assert 'Менеджер ·' in p.locator('.cm').inner_text()
+  p.locator('#prints details summary').filter(has_text='История печати').click()
+  assert 'Менеджер ·' in p.locator('#prints').inner_text()
   send('state')
   assert p.get_by_role('button',name='Готов к выдаче').count()==1
   send('state')

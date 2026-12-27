@@ -1,16 +1,19 @@
 <?php
 if(!defined('AVTOM'))exit;
 $heading=$tabs[$section]??(['checkout'=>'Оформление заказа','request'=>'Запрос поставки','login'=>'Личный кабинет','register'=>'Регистрация','forgot'=>'Восстановление пароля','verify'=>'Подтверждение почты','reset'=>'Новый пароль'][$section]);
-$smsAvailable=in_array($section,['login','profile'],true)&&cm_phone_enabled();
+$smsAvailable=in_array($section,['login','profile'],true)&&cm_phone_available();
+$voiceAvailable=$smsAvailable&&cm_phone_call_enabled();
 $smsLogin=$smsAvailable&&$section==='login'&&($_GET['phone']??'')==='1';
-if($smsLogin)$heading='Вход по SMS';
+if($smsLogin)$heading=$voiceAvailable?'Вход по телефону':'Вход по SMS';
 $smsFields=static function(?array $pending,bool $profile=false,bool $change=false):string {
     if($pending){
         $token=['challenge'=>$pending['id']];
-        $hint=$profile?'Если номер свободен, на него придёт SMS.':'Если вы привязали этот номер, на него придёт SMS.';
+        $call=($pending['method']??'sms')==='call';
+        $hint=($profile?'Если номер свободен, ':'Если вы привязали этот номер, ').
+            ($call?'на него поступит звонок. Ответьте и прослушайте шесть цифр.':'на него придёт SMS.');
         return '<p>'.h($hint).' Номер '.h($pending['mask']).'. Код действует 5 минут с момента запроса.</p>'.
             cm_form('phone_confirm',$token,'cm-stack').
-            cm_field('code','Код из SMS','','text',true,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр"').
+            cm_field('code',$call?'Код из звонка':'Код из SMS','','text',true,'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр"').
             cm_end($profile?'Подтвердить номер':'Войти').
             '<small>Не пришёл код? Через минуту можно ввести номер повторно.</small>'.
             cm_form('phone_cancel',$token,'cm-stack').cm_end('Вернуться к вводу номера',false);
@@ -18,8 +21,8 @@ $smsFields=static function(?array $pending,bool $profile=false,bool $change=fals
     $form=cm_form('phone_request',[],'cm-stack').
         cm_field('mobile',$change?'Новый мобильный номер':'Мобильный номер','','tel',true,'autocomplete="tel" maxlength="40" placeholder="+7 900 000-00-00"');
     if($profile)$form.=cm_field('password','Текущий пароль кабинета','','password',true,'autocomplete="current-password"').
-        cm_check('agree',$change?'Заменить номер после проверки кода и отключить SMS о заказах':'Подключить вход по SMS на мой номер',false,true);
-    return $form.cm_end('Получить код');
+        cm_check('agree',$change?'Заменить номер после проверки кода и отключить SMS о заказах':'Подключить вход по коду на мой номер',false,true);
+    return $form.cm_phone_call_fields().cm_end('Получить код');
 };
 meta('title',$heading.' | AVTO-M');meta('robots','noindex, nofollow');meta('commerce',true);
 ?>
@@ -56,7 +59,7 @@ if($section==='register'){
 }
 echo cm_end(['login'=>'Войти','register'=>'Создать аккаунт','forgot'=>'Отправить ссылку','verify'=>'Подтвердить адрес','reset'=>'Сохранить пароль'][$section]);
 ?>
-<?php if($section==='login'&&$smsAvailable): ?><a class="cm-button" href="/account/login?phone=1">Войти по SMS</a><?php endif ?>
+<?php if($section==='login'&&$smsAvailable): ?><a class="cm-button" href="/account/login?phone=1"><?= $voiceAvailable?'Войти по телефону':'Войти по SMS' ?></a><?php endif ?>
 <div class="cm-row"><?php if($section==='login'): ?><a href="/account/register">Создать аккаунт</a><a href="/account/forgot">Забыли пароль?</a><?php else: ?><a href="/account/login">Вернуться ко входу</a><?php endif ?></div>
 <?php endif ?>
 </section>
@@ -78,17 +81,17 @@ echo cm_end(['login'=>'Войти','register'=>'Создать аккаунт','
 <?php $smsLink=$client['verified']?cm_phone_link($cid):null; ?>
 <?php if($client['verified']&&($smsAvailable||$smsLink)): ?>
 <section id="sms" class="cm-sheet">
-<h2>Вход по SMS</h2>
+<h2><?= $voiceAvailable?'Вход по телефону':'Вход по SMS' ?></h2>
 <?php if($smsLink): ?>
 <p>Номер для входа <strong><?= h($smsLink['mask']) ?></strong>. Телефон в заказах можно менять отдельно.</p>
-<?php if(!$smsAvailable): ?><p class="cm-warning">Отправка SMS приостановлена. Используйте почту и пароль.</p><?php endif ?>
+<?php if(!$smsAvailable): ?><p class="cm-warning">Вход по коду приостановлен. Используйте почту и пароль.</p><?php endif ?>
 <?php if(cm_phone_enabled(true)||$smsLink['opted']): ?>
 <?= cm_form('phone_notices',[],'cm-row').cm_check('notices','Получать SMS о выдаче, отправке и отмене заказов',$smsLink['opted']).cm_end('Сохранить настройки SMS',false) ?>
 <?php endif ?>
 <?php else: ?>
-<p>Вместо пароля можно вводить код из SMS. Привяжите личный номер. Он хранится отдельно от контактов для доставки.</p>
+<p>Вместо пароля можно вводить одноразовый код. Привяжите личный номер. Он хранится отдельно от контактов для доставки.</p>
 <?php endif ?>
-<small>Вход по почте останется доступен. Сброс пароля по почте также отключит вход по SMS.</small>
+<small>Вход по почте останется доступен. Сброс пароля по почте также отключит вход по телефону.</small>
 <?php if($smsAvailable): ?>
 <?php if($pending=cm_phone_pending('bind')): ?>
 <?= $smsFields($pending,true) ?>
@@ -99,7 +102,7 @@ echo cm_end(['login'=>'Войти','register'=>'Создать аккаунт','
 <?php endif ?>
 <?php endif ?>
 <?php if($smsLink): ?>
-<details<?= $error&&($_POST['task']??'')==='phone_remove'?' open':'' ?>><summary>Отключить вход по SMS</summary>
+<details<?= $error&&($_POST['task']??'')==='phone_remove'?' open':'' ?>><summary>Отключить вход по телефону</summary>
 <?= cm_form('phone_remove',[],'cm-stack').cm_field('password','Текущий пароль кабинета','','password',true,'autocomplete="current-password"').
     cm_check('remove','Отвязать номер и отключить SMS о заказах',false,true).cm_end('Отвязать номер',false) ?>
 </details>
@@ -107,20 +110,7 @@ echo cm_end(['login'=>'Войти','register'=>'Создать аккаунт','
 </section>
 <?php endif ?>
 <?php elseif($section==='balance'): require APP_DIR.'/commerce/client_wallet.php'; ?>
-<?php elseif($section==='returns'): ?>
-<section class="cm-sheet">
-<?php $returns=q_all('SELECT r.*,l.title,f.ref,f.created payout FROM cm_return r JOIN cm_order o ON r.sale=o.id JOIN cm_line l ON r.line=l.id LEFT JOIN cm_refund f ON f.claim=r.id WHERE o.customer=? ORDER BY r.id DESC',[$cid]);
-if(!$returns)cm_empty('Заявок пока нет. Чтобы оформить возврат, найдите товар в полученном заказе.');
-foreach($returns as $r): ?>
-<div class="cm-row"><div><strong>Заявка №<?= $r['id'] ?> · <a href="/account/orders?id=<?= $r['sale'] ?>">заказ №<?= $r['sale'] ?></a></strong>
-<small><?= h($r['title']).' · '.$r['qty'].' шт. · '.cm_time($r['created']) ?></small>
-<p><?= nl2br(h($r['reason'])) ?></p>
-<?php if($r['amount']!==null): ?>
-<p><?= $r['ref']!==null?'Магазин записал выплату':'К выплате' ?> <?= cm_rub($r['amount']) ?> · Возвращено бонусов на <?= cm_rub($r['bonus']) ?></p>
-<?php if($r['ref']!==null): ?><small>Документ <?= h($r['ref']) ?> · <?= cm_time($r['payout']) ?></small><?php endif ?>
-<?php endif ?></div><b><?= CM_RET[$r['state']] ?></b></div>
-<?php endforeach ?>
-<a href="/account/orders">К заказам</a></section>
+<?php elseif($section==='returns'): require APP_DIR.'/commerce/client_returns.php'; ?>
 <?php elseif($section==='request'): ?>
 <section class="cm-sheet"><?php try{
     $o=cm_request_offer((int)($_GET['offer']??0));

@@ -2,6 +2,8 @@
 """Offline migration of synthetic storefront orders. Only run trusted AVTO-M code."""
 
 import argparse
+import hashlib
+import json
 import re
 import shutil
 import sqlite3
@@ -139,7 +141,38 @@ def snapshot(database, expected):
         if db.execute("PRAGMA user_version").fetchone()[0] != expected:
             raise RuntimeError("The application did not migrate the database to the expected version")
         db.row_factory = sqlite3.Row
-        return {table: [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in TABLES}
+        tables = TABLES + (("cm_notice",) if expected >= 43 else ())
+        return {table: [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
+
+
+def check_notice_migration(before, after):
+    """Schema 43 replaces legacy e-mail text and links with references to private notices."""
+    notices = {n["uniq"]: n for n in after["cm_notice"]}
+    for old in before["cm_job"]:
+        if old["kind"] != "email":
+            continue
+        source = json.loads(old["payload"])
+        key = old["uniq"]
+        access = source["url"].startswith("/account/verify?token=")
+        if access:
+            topic, target = "verify", None
+        else:
+            prefix, sale, event = key.split(":", 2)
+            if prefix != "order" or source["url"] != "/account/orders":
+                raise RuntimeError("Unexpected legacy notification")
+            target = int(sale)
+            topic = "payment" if "оплат" in event.lower() else "order"
+            key = f"order:{target}:" + hashlib.sha256(event.encode()).hexdigest()
+        notice = notices.pop(key, None)
+        required = dict(customer=source["customer"], channel="email", topic=topic, target=target,
+                        state="queued", reason="", attempts=old["attempts"], created=old["created"], updated=old["updated"])
+        if not notice or any(notice[k] != v for k, v in required.items()) or notice["expires"] <= old["created"]:
+            raise RuntimeError("Legacy notification did not retain its delivery context")
+        # Only these two columns change for a fresh, pending e-mail job.
+        old["uniq"] = key
+        old["payload"] = json.dumps(dict(notice=notice["id"], access=access), separators=(",", ":"))
+    if notices or not after["cm_notice"]:
+        raise RuntimeError("Missing or duplicate notifications after upgrade")
 
 
 def compare(before, after):
@@ -174,10 +207,13 @@ def main():
         original = snapshot(database, previous)
         install(new, root / "after")
         run(root / "after", CHECK)
-        compare(original, snapshot(database, current))
+        migrated = snapshot(database, current)
+        if previous < 43 <= current:
+            check_notice_migration(original, migrated)
+        compare(original, migrated)
         # Reopening the same database must also leave the queue and tracking untouched.
         run(root / "after", CHECK)
-        compare(original, snapshot(database, current))
+        compare(migrated, snapshot(database, current))
     print(f"PASS {previous} -> {current}: invoices, receipt profile, stock, ledger, parcels, tracking and jobs preserved. Offline.")
 
 

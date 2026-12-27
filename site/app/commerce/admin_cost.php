@@ -25,6 +25,8 @@ $sources=static function(array $fees,array $quotes=[]){
     }
     echo '</fieldset>';
 };
+if(isset($result['rates'])){require __DIR__.'/admin_tariff_review.php';return;}
+$apiRates=preg_match('/^(wb|ozon|ym)\./D',$channel);
 if(isset($result['batch'])){
     $b=$result['batch'];
     echo '<section class="cm-sheet"><div class="cm-row"><h2>Изменения на сайте · '.count($b['actions']).'</h2><a href="'.$costUrl([]).'">К списку цен</a></div>';
@@ -45,11 +47,12 @@ if(!$pid){
     foreach($rows as $r)if($r['stock']&&$r['cost']&&!$r['stale']&&$local){
         $n=max(0,$r['stock']['qty']-$r['stock']['buffer']);$units+=$n;$sums+=$n*$r['cost'];
     }
-    $filters=array_intersect_key($_GET,array_flip(['q','category','brand','channel','status','all']));
+    $filters=array_intersect_key($_GET,array_flip(['q','category','brand','channel','status','all','rate_state']));
     echo '<form method="get" class="biz-fields biz-filters">'.cm_select('channel','Канал продаж',$ch,$channel).cm_field('q','Артикул или название',$_GET['q']??'','text',false);
     foreach(['category'=>['categories','Категория','Все категории'],'brand'=>['brands','Бренд','Все бренды']] as $key=>[$table,$label,$empty]){
         echo cm_select($key,$label,[0=>$empty]+array_column(q_all("SELECT id,name FROM $table ORDER BY name"),'name','id'),$_GET[$key]??0);
     }
+    if($apiRates)echo cm_select('rate_state','Тарифы площадки',CM_RATE_FILTER,$_GET['rate_state']??'all');
     echo cm_select('status','Результат',[''=>'Все товары']+CM_FIN_STATUSES,$_GET['status']??'').'<div class="cm-actions cm-wide">'.cm_check('all','Включая скрытые',isset($_GET['all'])).cm_button('Применить фильтры').'<a href="'.$base.'">Сбросить</a></div></form>';
     echo '<section class="cm-sheet"><div class="cm-row"><h2>Цены · '.count($rows).'</h2><a href="'.$costUrl(['fin_export'=>1]+$filters).'">Скачать CSV</a></div>';
     if($rows){
@@ -62,16 +65,26 @@ if(!$pid){
     cm_empty('Подставляются при открытии нового расчёта в этом магазине. Для выбранных позиций со свежей закупкой поставщика их можно применить сразу.');
     echo cm_form('fin_plan',['channel'=>$channel],'cm-stack');$fields($plan);$sources($plan);echo cm_end('Сохранить условия',false).'</details>';
     if(!$rows){cm_empty('Нет подходящих товаров. Проверьте фильтры.');echo '</section>';return;}
+    $onPage=array_slice($rows,($page-1)*$size,$size,true);
+    $autoRules=$apiRates?cm_rate_names(array_keys($onPage),$channel):[];
     echo cm_form('fin_preview',['channel'=>$channel,'plan'=>hash('sha256',cm_json($plan))],'cm-stack biz-price-list');
     echo '<div class="cm-actions"><label class="cm-check"><input type="checkbox" data-price-all>Вся страница</label>';
     if($plan)echo cm_button('Задать условия выбранным',false,'name="task" value="fin_group"');
+    if($apiRates)echo cm_check('entire','Все по фильтру · '.count($rows)).cm_select('rate_mode','Тарифы выбранных',CM_RATE_MODE,'once')
+        .cm_button('Проверить выбор',true,'name="task" value="rates_review" data-rate-review');
     if($local)echo cm_button('Проверить новые цены',true,'data-preview').cm_check('entire','Все по фильтру · '.count($rows));
     echo '</div><table><thead><tr><th>Товар</th><th>Закупка</th><th>Цена</th><th>Медиана</th><th>Маржа</th><th>Рекомендация</th></tr></thead><tbody>';
-    foreach(array_slice($rows,($page-1)*$size,$size,true) as $id=>$r){
+    foreach($onPage as $id=>$r){
         $m=$r['calc'];$st=$r['status'];
-        echo '<tr><td data-title="Товар"><div class="cm-actions"><label class="cm-check"><input data-price-row type="checkbox" name="ids['.$id.']" value="1" aria-label="'.h($r['sku']).'"></label><div><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.h($r['sku']).'</a><small>'.h($r['title']).'</small></div></div></td>';
+        echo '<tr><td data-title="Товар"><div class="cm-actions"><label class="cm-check"><input data-price-row type="checkbox" name="ids['.$id.']" value="1" aria-label="'.h($r['sku']).'"></label><div><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.h($r['sku']).'</a><small>'.h($r['title']).'</small>';
+        if(isset($autoRules[$id])){
+            $rule=$autoRules[$id];
+            $hint=$rule['paused']?'Проверить подключение':($rule['once_only']?'Разовый запрос':'Ежедневная проверка');
+            echo '<small>'.h($hint.($rule['note']?' · '.$rule['note']:($rule['updated']?' · '.cm_time($rule['updated']):' · В очереди'))).'</small>';
+        }
+        echo '</div></div></td>';
         foreach(['Закупка'=>'cost','Цена'=>'current','Медиана'=>'median'] as $title=>$k)echo '<td data-title="'.$title.'">'.cm_rub($r[$k]?:null).'</td>';
-        echo '<td data-title="Маржа" class="'.(in_array($st,['below','loss'])?'cm-negative':'').'">'.($m&&$r['current']?str_replace('.',',',$m['margin']).'%':'—').'<small>'.CM_FIN_STATUSES[$st].'</small></td><td data-title="Рекомендация"><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.($m?cm_rub($m['recommended']):'Рассчитать').'</a></td></tr>';
+        echo '<td data-title="Маржа" class="'.(in_array($st,['below','loss'])?'cm-negative':'').'"><span>'.($m&&$r['current']?str_replace('.',',',$m['margin']).'%':'—').'<small>'.CM_FIN_STATUSES[$st].'</small></span></td><td data-title="Рекомендация"><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.($m?cm_rub($m['recommended']):'Рассчитать').'</a></td></tr>';
     }
     echo '</tbody></table></form><div class="cm-actions">';
     foreach([-1=>'Назад',1=>'Далее'] as $i=>$text)if($page+$i>0&&($page+$i-1)*$size<count($rows))echo '<a href="'.$costUrl(['page'=>$page+$i]+$filters).'">'.$text.'</a>';
@@ -80,6 +93,23 @@ if(!$pid){
 $r=cm_fin_one($pid,$channel);$parts=cm_cost($pid);
 $fees=$result['fees']??($r['fees']?:($plan?:['sources'=>array_keys(array_filter($r['quotes'],fn($q)=>$q['used']))]));
 $load=q_one('SELECT * FROM cm_rateload WHERE product=? AND channel=?',[$pid,$channel]);
+if($apiRates&&!$why){
+    $src=cm_rate_scopes($channel,[$pid])[$pid];
+    if(str_starts_with($channel,'ozon.')&&empty($fees['offer'])&&!empty($src['remote']))$fees['offer']=$src['remote'];
+    if(!str_starts_with($channel,'ozon.')&&empty($fees['category'])&&$src['mapped'])$fees['category']=$src['mapped'];
+    if(str_starts_with($channel,'ym.')){
+        $listing=cm_listing_profile($pid,$channel);
+        try{
+            if($listing&&cm_listing_map($pid,$channel)['mapStamp']===$listing['map_stamp']&&($listing['data']['source']??null)===cm_listing_source($pid)){
+                foreach(['length','height','width','weight'] as $k){
+                    if(!empty($fees[$k])||empty($listing['data'][$k]))continue;
+                    $size=cm_int($listing['data'][$k],1);
+                    $fees[$k]=$k==='weight'?$size:$size/10;
+                }
+            }
+        }catch(DomainException){}
+    }
+}
 if($why&&in_array($_POST['task']??'',['estimate','tariff'],true))$fees=$_POST+['sources'=>[]]+$fees;
 echo '<div class="cm-row"><a href="'.$costUrl([]).'">← Все цены</a><form method="get" class="cm-actions">'.cm_hidden('sku',$sku).cm_select('channel','Канал продаж',$ch,$channel).cm_button('Открыть расчёт',false).'</form></div>';
 echo '<section class="cm-sheet"><details'.(!empty($_GET['find'])?' open':'').'><summary>Состав и закупка'.($parts['rows']?' · '.cm_rub($parts['cost']).' · доступно '.$parts['capacity'].' компл.':' у поставщиков').'</summary>';
@@ -98,7 +128,7 @@ if(!$initial&&$r['fees'])try{$initial=cm_fin_simulate($r,$r['fees']);}catch(Doma
 ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Экономика одной продажи</h2><a class="cm-button" href="<?= $costUrl(['sku'=>$sku,'plan'=>1]) ?>">Сравнить магазины и скидки</a><strong>Цена сейчас · <?= cm_rub($r['current']?:null) ?></strong></div>
-<?= cm_form('estimate',['id'=>$pid,'channel'=>$channel],'cm-stack biz-calc') ?>
+<?= cm_form('estimate',['id'=>$pid,'channel'=>$channel,'calc_rev'=>hash('sha256',q_val('SELECT fees FROM cm_price WHERE product=? AND channel=?',[$pid,$channel])??'')],'cm-stack biz-calc') ?>
 <div class="biz-report">
 <?php foreach(['recommended'=>'Рекомендуемая цена','profit'=>'Прибыль с продажи','margin'=>'Маржа','roi'=>'Прибыль к закупке'] as $k=>$label)
     echo '<div><small>'.$label.'</small><strong data-sum="'.$k.'">'.($initial?(in_array($k,['margin','roi'])?str_replace('.',',',$initial[$k]).'%':cm_rub($initial[$k])):'—').'</strong></div>'; ?>
@@ -110,12 +140,7 @@ else echo cm_field('cost','Закупка, ₽',$fees['cost']??'','money'); ?>
 <?= cm_field('price','Пробная цена, ₽',$fees['price']??($r['current']?cm_decimal($r['current']):''),'money',false,'data-current="'.$r['current'].'"') ?>
 </div>
 <?php $fields($fees);$sources($fees,$r['quotes']); ?>
-<?php if(in_array(explode('.',$channel)[0],['ozon','wb','ym'])): ?>
-<details><summary>Тарифы по API <?= isset($fees['tariff_at'])?'· '.cm_time($fees['tariff_at']):'' ?></summary>
-<p class="cm-quiet">WB отдаёт комиссию по ID предмета, Ozon — комиссию и верхнюю оценку логистики FBS. Маркет считает общую сумму по габаритам и пробной цене с учётом эквайринга и комиссии. Повторно их не добавляйте.</p>
-<div class="cm-grid"><?php foreach(['offer'=>'Offer ID Ozon','category'=>'ID категории','length'=>'Длина, см','width'=>'Ширина, см','height'=>'Высота, см','weight'=>'Масса, г'] as $k=>$label)echo cm_field($k,$label,$fees[$k]??($k==='offer'?$sku:''),'text',false); ?>
-<?= cm_button('Загрузить тарифы',false,'name="task" value="tariff"') ?></div><?= cm_check('auto_rate','Запрашивать тариф по очереди с интервалом от суток',(bool)$load) ?><?php if(isset($fees['tariff_at']))echo cm_check('manual_rates','Тариф проверен вручную, больше не учитывать срок API'); ?></details>
-<?php endif ?>
+<?php require __DIR__.'/admin_tariffs.php'; ?>
 <div class="biz-output" aria-live="polite">
 <?php foreach(['price'=>'Цена для расчёта','expenses'=>'Расходы сверх закупки','reserve'=>'Из них резерв на возвраты','breakEven'=>'Цена без убытка','minPrice'=>'Минимум по целевой марже','discount'=>'Запас для скидки до цели','markupPrice'=>'Цена с наценкой','median'=>'Медиана выбранных площадок'] as $k=>$label)
     echo '<div class="cm-row"><span>'.$label.'</span><b data-sum="'.$k.'">'.cm_rub($initial[$k]??null).'</b></div>'; ?>

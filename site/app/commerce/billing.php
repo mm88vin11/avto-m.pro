@@ -274,9 +274,10 @@ function cm_buyer_payment_check(int $customer,$reference):array {
     catch(Throwable $e){return [$path,cm_buyer_payment_problem($sale,$customer,$e)];}
     $o=cm_order($sale,$customer);
     $text=match($o['payment']){
-        'refund_due'=>'Заказ отменён. Магазину нужно вернуть деньги.',
+        'refund_due'=>cm_payback_busy($sale)?'Заказ отменён. Магазин проверяет возврат денег.':'Заказ отменён. Магазину нужно вернуть деньги.',
         'refunded'=>'Возврат зарегистрирован. Срок зачисления уточните в банке.',
         'paid'=>'Платёж подтверждён.',
+        'void'=>$state==='cancelled'?'Заказ и счёт отменены.':'Заказ отменён. Магазин проверяет платёж. Не платите повторно.',
         default=>$state==='cancelled'?'Банк отменил этот счёт.':'Банк обрабатывает платёж. Дождитесь подтверждения.'
     };
     return [$path,"Заказ №$sale. ".$text];

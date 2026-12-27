@@ -6,8 +6,10 @@ function cm_admin_action(array $v,string $actor):array {
     $id=(int)($v['id']??0);
     $shop=(int)($v['shop']??0);$m=(string)($v['market']??'');
     if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
+    if(str_starts_with($op,'dispatch_'))return cm_dispatch_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
     if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','stock','return','parcel'],true),'Это действие доступно владельцу.');
+    if(str_starts_with($op,'rates_'))return cm_rate_action($v,$actor);
     if(str_starts_with($op,'watch_'))return cm_watch_change($v,$actor);
     if($op==='queue_poll')return cm_queue_poll($v,$actor);
     if(str_starts_with($op,'ozon_delivery_'))return cm_ozon_delivery_action($v,$actor);
@@ -77,10 +79,7 @@ function cm_admin_action(array $v,string $actor):array {
                     cm_require(!cm_pick_active($id),'Заказ уже в группе подбора. Откройте её для продолжения.');
                 cm_state($id,$v['state'],$actor);
             });break;
-        case 'print':
-            cm_order($id);
-            cm_require(in_array($v['kind'],['Товарная','Транспортная','Лист подбора'],true),'Выберите документ.');
-            q_ins('cm_print',['sale'=>$id,'kind'=>$v['kind'],'actor'=>$actor,'created'=>time()]);break;
+        case 'print':return cm_dispatch_confirm($v,$actor);
         case 'payment_check':
             return ['text'=>cm_reconcile_payment($id,cm_int($v['payment_id']??'',1,2147483647),$v['external']??'',$actor)];
         case 'cash':

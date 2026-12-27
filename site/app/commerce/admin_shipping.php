@@ -47,7 +47,7 @@ if($parcel): ?>
             echo '<div class="cm-actions">'.cm_form('shipping_status',compact('id'),'').cm_end('Обновить статус доставки',false);
             $cdek=$driver==='cdek-v2'&&!empty($shipment['tracking'])&&!in_array($shipment['status'],['INVALID','REMOVED','CANCELED'],true);
             if($o['state']!=='cancelled'&&($cdek||($driver==='ozon-delivery'&&in_array($shipment['status']??'',CM_OZON_PRINTABLE,true))))
-                echo cm_form('shipping_label',compact('id'),'').cm_end($cdek&&!$shipment['print_uuid']?'Запросить этикетку СДЭК':'Скачать этикетку');
+                cm_dispatch_pdf_controls($o,admin_user()['name'].' · №'.admin_user()['id'],'shipping',$cdek&&!$shipment['print_uuid']?'Запросить этикетку СДЭК':'Скачать этикетку');
             echo '</div>';
         endif;
     elseif($driver==='bridge'):cm_empty('Сверьте отправление в кабинете службы доставки.');endif;

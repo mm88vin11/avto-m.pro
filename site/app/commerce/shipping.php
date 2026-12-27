@@ -40,6 +40,17 @@ function cm_shipping_point(array $api):string {
 function cm_shipment(int $sale):?array {
     return q_one('SELECT * FROM cm_shipment WHERE sale=?',[$sale]);
 }
+// Fixed routes also bind the contract and dispatch location at checkout.
+// A change of the merchant's spending limit alone does not redirect a parcel.
+function cm_shipping_route_ref(array $api):string {
+    $settings=match($api['driver']??'bridge'){
+        'cdek-v2'=>[(int)($api['from_code']??0),$api['address']??'',(int)($api['tariff']??0)],
+        'ozon-delivery'=>[(int)($api['shipment_method_id']??0)],
+        'yandex-express'=>[$api['sender']['address']??[],$api['class']??'courier'],
+        default=>[$api['token']??'']
+    };
+    return hash('sha256',cm_json([cm_carrier_account($api),cm_shipping_point($api),$settings]));
+}
 function cm_shipping_busy(int $id):bool {
     return (bool)q_val("SELECT 1 FROM cm_job WHERE uniq=? AND state IN ('running','pending','retry')",["delivery:$id"]);
 }
@@ -64,6 +75,8 @@ function cm_shipping_route(array $o,?string $driver=null):array {
     cm_require($o['market']==='site'&&$o['delivery']!=='pickup'&&cm_cfg('network')===true&&!empty($api['enabled'])
         &&isset(CM_CONN_DRIVERS[$api['driver']])&&($driver===null||$api['driver']===$driver),'Проверьте подключение службы доставки в заказе.');
     $s=cm_shipment($o['id']);
+    if(!$s&&isset($o['route_ref']))cm_require(empty($api['dynamic_points'])&&hash_equals($o['route_ref'],cm_shipping_route_ref($api)),
+        'Изменился договор, склад или способ отгрузки. Перед отправкой восстановите исходные настройки доставки.');
     if(isset($s['account_ref']))cm_require($s['account_ref']===cm_carrier_account($api),
         'Изменился аккаунт службы доставки. Для сверки восстановите исходное подключение.');
     return $api;

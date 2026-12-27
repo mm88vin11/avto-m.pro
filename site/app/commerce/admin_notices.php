@@ -1,7 +1,7 @@
 <?php
 if(!defined('AVTOM'))exit;
 cm_require(is_owner(),'Журнал служебных уведомлений доступен владельцу.');
-$channels=['email'=>'Почта','sms'=>'SMS'];
+$channels=['email'=>'Почта','sms'=>'SMS','call'=>'Звонок'];
 $filters=[];$where=[];$args=[];
 foreach(['channel'=>$channels,'topic'=>CM_NOTICE_TOPIC,'result'=>CM_NOTICE_STATES] as $key=>$choices){
     $value=$_GET[$key]??'';
@@ -17,7 +17,7 @@ if(($_GET['customer']??'')!==''){
 $number=cm_int($_GET['page']??1,1,1000000);
 $offset=($number-1)*40;
 $ready=cm_notice_ready();
-$items=q_all("SELECT n.id,n.customer,n.channel,n.topic,n.target,n.state,n.reason,n.attempts,n.created,n.updated,n.expires,
+$items=q_all("SELECT n.id,n.customer,n.channel,n.topic,n.target,n.state,n.reason,n.attempts,n.created,n.updated,n.expires,n.terms,
     j.id job,j.state queue,j.next FROM cm_notice n LEFT JOIN cm_job j ON j.uniq=n.uniq ".
     ($where?'WHERE '.implode(' AND ',$where):'')." ORDER BY n.id DESC LIMIT 41 OFFSET $offset",$args);
 $today=q_one("SELECT COUNT(*) total,COALESCE(SUM(state='accepted'),0) accepted,
@@ -32,7 +32,7 @@ $today=q_one("SELECT COUNT(*) total,COALESCE(SUM(state='accepted'),0) accepted,
 <div>Остановлено<strong><?= $today['blocked'] ?></strong></div>
 <div>Требует сверки<strong><?= $today['uncertain'] ?></strong></div></div>
 <p>Подтверждение сервиса означает приём сообщения. Доставку на устройство и прочтение проверить здесь нельзя.</p>
-<small>Повторное письмо доступно, если передача ещё не состоялась. При неопределённом результате сверьтесь с провайдером. Новый код SMS покупатель запрашивает сам.</small>
+<small>Повторное письмо доступно, если передача ещё не состоялась. При неопределённом результате сверьтесь с провайдером. Покупатель сам запрашивает новое SMS или звонок.</small>
 <div class="cm-actions"><a href="?notices=1&amp;result=blocked">Остановленные</a>
 <a href="?notices=1&amp;result=review">Требуют сверки</a>
 <a href="/admin/commerce/crm?marketing=history">Рекламные письма</a>
@@ -58,6 +58,7 @@ foreach(array_slice($items,0,40) as $item):
 <div><b><?= h(CM_NOTICE_TOPIC[$item['topic']]) ?></b>
 <small><?= $channels[$item['channel']] ?> · №<?= $item['id'] ?> · <?= cm_time($item['created']) ?></small>
 <a href="/admin/commerce/crm?id=<?= $item['customer'] ?>">Клиент №<?= $item['customer'] ?></a>
+<?php if($item['channel']==='call'&&$item['terms']!==''): ?><small>Разрешён один звонок · условия <?= h($item['terms']) ?></small><?php endif ?>
 <?php if($item['target']&&$item['topic']!=='supply'): ?>
 <a href="/admin/commerce/orders?id=<?= $item['target'] ?>">Заказ №<?= $item['target'] ?></a>
 <?php elseif($item['target']): ?><span>Запрос №<?= $item['target'] ?></span><?php endif ?>

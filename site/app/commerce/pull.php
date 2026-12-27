@@ -14,15 +14,21 @@ function cm_external_order(string $m,int $s,array $event,?string $accepted=null)
             $id=$old['id'];
             cm_report_identify($id,$m,$s,$event);
             if($old['version']>$version||in_array($old['state'],['cancelled','done'],true))return $id;
-            if($state==='cancelled'){
-                cm_require($old['state']!=='shipped','Заказ отменён после отгрузки. Проверьте фактический возврат.');
-                cm_cancel($old,CM_MARKETS[$m]);
-            }else{
+            $route=cm_dispatch_route($old);
+            cm_require(!$route['row']||$route['same'],'Кабинет, склад или привязки изменились. Подтвердите исходный склад в заказе №'.$id.'.');
+            // Some cancellation notices contain only an order number. When lines are supplied,
+            // they must still identify exactly the original seller stock and quantities.
+            if($state!=='cancelled'||!empty($event['items'])){
                 $before=q_all('SELECT product,SUM(qty) qty FROM cm_line WHERE sale=? GROUP BY product ORDER BY product',[$id]);
                 $after=[];
                 foreach(cm_external_lines($m,$s,$event) as $l)$after[$l['product']]=($after[$l['product']]??0)+$l['qty'];
                 ksort($after);
                 cm_require($after===array_column($before,'qty','product'),'Состав заказа изменился. Сверьте резерв и новую комплектацию.');
+            }
+            if($state==='cancelled'){
+                cm_require($old['state']!=='shipped','Заказ отменён после отгрузки. Проверьте фактический возврат.');
+                cm_cancel($old,CM_MARKETS[$m]);
+            }else{
                 $rank=array_flip(array_keys(CM_STATE));
                 if($rank[$state]>$rank[$old['state']])q_upd('cm_order',['state'=>$state,'updated'=>time()],$id);
             }
@@ -39,14 +45,18 @@ function cm_external_order(string $m,int $s,array $event,?string $accepted=null)
             $row=q_ins('cm_line',$line+['sale'=>$id]);
             if($state!=='cancelled')cm_package_reserve($row,$line,$id,CM_MARKETS[$m],true);
         }
+        cm_dispatch_capture($id,$event);
         return $id;
     });
 }
 function cm_external_lines(string $m,int $s,array $event):array {
-    $lines=[];
+    $lines=[];$warehouse=null;
     foreach($event['items']??[] as $item){
         $link=q_one('SELECT * FROM cm_link WHERE market=? AND shop=? AND remote=?',[$m,$s,cm_text($item['remote']??'')]);
         cm_require($link&&(!isset($item['warehouse'])||(string)$item['warehouse']===$link['warehouse']),'Заказ '.$event['id'].' — проверьте склад и привязку '.$item['remote'].' в разделе «Остатки».');
+        $warehouse??=$link['warehouse'];
+        cm_require($warehouse===$link['warehouse'],'В заказе несколько складов. Сверьте состав отправлений по каждому складу.');
+        cm_link_location($m,$s,$warehouse,false);
         $p=cm_item($link['product']);
         $lines[]=['product'=>$p['id'],'sku'=>$p['sku'],'title'=>$p['name'],'qty'=>cm_int($item['qty'],1,1000000),'price'=>cm_int($item['price'],0,1000000000)];
     }

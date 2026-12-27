@@ -23,7 +23,7 @@ function cm_client_list(int $cid,array $q):array {
             'pay'=>"o.payment='pending' AND o.method<>'offline' AND o.state NOT IN ('done','cancelled')",
             'done'=>"o.state='done'",
             'cancelled'=>"o.state='cancelled'",
-            'returns'=>"EXISTS (SELECT 1 FROM cm_return r WHERE r.sale=o.id)",
+            'returns'=>"(o.payment IN ('refund_due','refunded') OR EXISTS (SELECT 1 FROM cm_return r WHERE r.sale=o.id))",
             default=>'1'
         };
         if($needle!==''){

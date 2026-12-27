@@ -75,6 +75,18 @@ function cm_package_reserve(int $line,array $row,int $sale,string $actor,bool $e
         cm_move($component,-$part['units']*$row['qty'],"Заказ №$sale · ".$row['sku'],$actor,$external);
     }
 }
+// Accept a renamed part only if the original and current seller codes still resolve
+// to the same active WB card in the original shop, without another owner of the old SKU.
+function cm_package_same_part(int $id,string $original):bool {
+    $current=q_val('SELECT sku FROM products WHERE id=?',[$id]);
+    if($current===$original)return true;
+    if(!$current||mp_wb_previous_sku_owner($original)!==$id||
+        q_val('SELECT 1 FROM products WHERE sku=? COLLATE NOCASE AND id<>?',[$original,$id]))return false;
+    $history=json_decode((string)q_val('SELECT value FROM settings WHERE key=?',[mp_wb_sku_history_key($original)]),true);
+    [$shop,$nm]=$history[$id]??[null,null];
+    return (bool)q_val("SELECT 1 FROM mp_product_ids WHERE market='wb' AND shop_id=? AND external_id=? AND product_id=?
+        AND retired=0 AND offer_code COLLATE BINARY=?",[$shop,$nm,$id,$current]);
+}
 function cm_package_restore(array $line,int $qty,string $reason,string $actor):void {
     $parts=q_all('SELECT * FROM cm_package_snapshot WHERE line=? ORDER BY component',[$line['id']]);
     if(!$parts){
@@ -82,8 +94,10 @@ function cm_package_restore(array $line,int $qty,string $reason,string $actor):v
         return;
     }
     foreach($parts as $part){
-        cm_require($part['sku']===q_val('SELECT sku FROM products WHERE id=?',[$part['component']]),
+        cm_require(cm_package_same_part($part['component'],$part['sku']),
             'Артикул детали заказа изменился. Сверьте поступление '.$part['sku'].' со складом.');
+    }
+    foreach($parts as $part){
         cm_move($part['component'],$qty*$part['units'],$reason.' · '.$line['sku'],$actor);
     }
 }

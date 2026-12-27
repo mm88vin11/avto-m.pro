@@ -1,6 +1,11 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+require_once __DIR__.'/dispatch_admin.php';
+if(isset($_GET['dispatch'])){
+    cm_dispatch_board($_GET);
+    return;
+}
 if(isset($_GET['batch'])){
     require __DIR__.'/fulfill_pick_admin.php';
     return;
@@ -27,7 +32,7 @@ if($search!==''){
 }
 $orders=q_all("SELECT o.*,c.name,(SELECT batch FROM cm_pick_member WHERE sale=o.id AND active=1) batch, (SELECT SUM(qty) FROM cm_line WHERE sale=o.id) units FROM cm_order o LEFT JOIN cm_customer c ON o.customer=c.id WHERE ".implode(' AND ',$where)." ORDER BY o.id DESC LIMIT 41 OFFSET $offset",$params);
 ?>
-<div class="cm-actions"><a href="?batch=0">Группы подбора · <?= q_val("SELECT COUNT(*) FROM cm_pick_batch WHERE state='open'") ?> в работе</a><a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a></div>
+<div class="cm-actions"><a href="?dispatch=1">Контроль отгрузки</a><a href="?batch=0">Группы подбора · <?= q_val("SELECT COUNT(*) FROM cm_pick_batch WHERE state='open'") ?> в работе</a><a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a></div>
 <section class="cm-sheet">
 <form class="cm-grid" method="get">
 <?= cm_field('q','Заказ, артикул или контакт',$search,'text',false).cm_select('market','Площадка',[''=>'Все площадки']+CM_MARKETS,$market).cm_select('state','Статус',[''=>'Все статусы','live'=>'Без отменённых']+CM_STATE,$state).cm_field('day','Оформлены за день',$date,'date',false).cm_select('pay','Оплата',[''=>'Все оплаты']+CM_PAY,$pay).cm_button('Найти заказы') ?>
@@ -70,7 +75,7 @@ $lines=q_all('SELECT * FROM cm_line WHERE sale=?',[$id]);
 $siteOrder=$o['market']==='site';
 $batch=cm_pick_active($id);
 $partial=cm_pick_partial($id);
-$work=!$batch&&!$partial&&in_array($o['state'],['new','packing'],true);
+$work=!$batch&&!$partial&&cm_pick_eligible($o);
 ?>
 <div class="cm-top"><a href="/admin/commerce/orders">Все заказы</a><span><?= cm_time($o['created']) ?></span></div>
 <section class="cm-sheet">
@@ -145,16 +150,11 @@ if($configured):
 <div class="cm-actions">
 <?php
 $next=['packing'=>'packed','packed'=>($o['delivery']==='pickup'?'ready':'shipped'),'ready'=>'done','shipped'=>'done'][$o['state']]??'';
-if(!$batch&&$next&&($siteOrder||$next==='packed'))echo cm_form('state',compact('id')+['state'=>$next],'').cm_end(['packed'=>'Завершить сборку','ready'=>'Готов к выдаче','shipped'=>'Передано в доставку','done'=>'Покупатель получил заказ'][$next]);
-if($siteOrder&&in_array($o['state'],['new','packing','packed','ready'],true))echo cm_form('state',compact('id')+['state'=>'cancelled'],'').cm_end('Отменить заказ',false,'data-confirm="Подтвердить отмену и вернуть остатки?"');
+if(!$batch&&$next&&($siteOrder||$next==='packed')&&($next!=='packed'||cm_pick_eligible($o)))echo cm_form('state',compact('id')+['state'=>$next],'').cm_end(['packed'=>'Завершить сборку','ready'=>'Готов к выдаче','shipped'=>'Передано в доставку','done'=>'Покупатель получил заказ'][$next]);
+if($siteOrder&&!cm_dispatch_active($id)&&in_array($o['state'],['new','packing','packed','ready'],true))echo cm_form('state',compact('id')+['state'=>'cancelled'],'').cm_end('Отменить заказ',false,'data-confirm="Подтвердить отмену и вернуть остатки?"');
 ?>
 </div></section>
-<section class="cm-sheet"><h2>Печать</h2>
-<?php $kinds=['pick'=>'Лист подбора','item'=>'Товарная'];if(in_array($o['market'],['ym','wb','ozon','avito']))$kinds['label']='Транспортная';
-foreach($kinds as $key=>$v): ?><a href="?id=<?= $id ?>&amp;print=<?= $key ?>" target="_blank"><?= h($v.($key==='pick'?'':' наклейка')) ?></a><?php endforeach ?>
-<p class="cm-quiet">Убедитесь, что принтер выдал документ. Затем отметьте печать.</p>
-<?= cm_form('print',compact('id')).cm_select('kind','Документ',array_combine($kinds,$kinds)).cm_end('Печать подтверждена',false) ?>
-<?php foreach(q_all('SELECT * FROM cm_print WHERE sale=? ORDER BY id DESC',[$id]) as $r)cm_empty($r['kind'].' · '.$r['actor'].' · '.cm_time($r['created'])); ?>
-</section></div>
+<?php cm_dispatch_documents($o,admin_user()['name'].' · №'.admin_user()['id']); ?>
+</div>
 <?php if($siteOrder&&$o['delivery']!=='pickup')require __DIR__.'/admin_shipping.php'; ?>
 <section class="cm-sheet"><h2>Работа с заказом</h2><?php cm_comments($id); ?></section>

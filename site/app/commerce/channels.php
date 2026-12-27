@@ -126,10 +126,20 @@ function cm_send_answer(int $id):void {
     }else throw new DomainException('Для этого канала используйте кабинет продавца.');
     q("UPDATE cm_thread SET state='sent' WHERE id=? AND state='pending'",[$id]);
 }
+function cm_wb_label(int $shop,string $remote):string {
+    $id=cm_inventory_id($remote);
+    $response=cm_api('wb',$shop,'POST','/api/v3/orders/stickers?type=pdf&width=58&height=40',['orders'=>[$id]]);
+    $stickers=$response['stickers']??null;
+    cm_require(is_array($stickers)&&count($stickers)===1&&(string)($stickers[0]['orderId']??'')===$remote&&is_string($stickers[0]['file']??null),
+        'WB не подтвердил этикетку для выбранного заказа.');
+    return base64_decode($stickers[0]['file'],true)?:'';
+}
 function cm_label(array $order):string {
+    cm_require($order['state']!=='cancelled'&&$order['market']!=='site'&&cm_dispatch_route($order)['verified'],
+        'Проверьте состояние заказа и подтверждение склада перед получением этикетки.');
     $m=$order['market'];$s=$order['shop'];$id=$order['remote'];
     $file=match($m){
-        'wb'=>base64_decode(cm_api('wb',$s,'POST','/api/v3/orders/stickers?type=pdf&width=58&height=40',['orders'=>[(int)$id]])['stickers'][0]['file']??'',true),
+        'wb'=>cm_wb_label($s,$id),
         'ozon'=>cm_api('ozon',$s,'POST','/v2/posting/fbs/package-label',['posting_number'=>[$id]],true),
         'ym'=>cm_api('ym',$s,'GET','/v2/campaigns/{campaign}/orders/'.rawurlencode($id).'/delivery/labels',null,true),
         'avito'=>cm_avito_label($order),
@@ -138,39 +148,27 @@ function cm_label(array $order):string {
     cm_require(is_string($file)&&str_starts_with($file,'%PDF-')&&strlen($file)<12000000,'Площадка ещё не отдала PDF. Проверьте статус сборки и доступ к этикеткам.');
     return $file;
 }
-function cm_tariff(string $m,int $shop,array $in):array {
-    if($m==='ozon'){
-        $offer=cm_text($in['offer']);
-        $r=cm_api($m,$shop,'POST','/v5/product/info/prices',['filter'=>['offer_id'=>[$offer]],'limit'=>1]);
-        $i=$r['items'][0]??[]; $c=$i['commissions']??[];
-        cm_require(($i['offer_id']??null)===$offer&&isset($c['sales_percent_fbs'],$c['fbs_direct_flow_trans_max_amount'],$c['fbs_deliv_to_customer_amount']),'Ozon не вернул тариф FBS по этому артикулу.');
-        return ['commission'=>$c['sales_percent_fbs'],'logistics'=>cm_decimal(cm_cents($c['fbs_direct_flow_trans_max_amount'])+cm_cents($c['fbs_deliv_to_customer_amount'])+cm_cents($c['fbs_first_mile_max_amount']??0))];
-    }
-    if($m==='wb'){
-        $r=cm_api($m,$shop,'GET','/api/v1/tariffs/commission?locale=ru');
-        foreach($r['report']??[] as $row) if((int)$row['subjectID']===(int)$in['category']&&isset($row['kgvpMarketplace'])) return ['commission'=>$row['kgvpMarketplace']];
-        throw new DomainException('Проверьте ID предмета Wildberries. Комиссия FBS не найдена.');
-    }
-    cm_require($m==='ym','Выберите Wildberries, Ozon или Маркет.');
-    $f=cm_feed($m,$shop);
-    $offer=['categoryId'=>cm_int($in['category'],1,2147483647),'price'=>cm_cents($in['price'])/100];
-    foreach(['length','width','height','weight'] as $k) $offer[$k]=cm_int($in[$k],1)/($k==='weight'?1000:1);
-    cm_require($offer['price']>0,'Укажите цену продажи.');
-    $r=cm_api('ym',$shop,'POST','/v2/tariffs/calculate',['parameters'=>['campaignId'=>(int)$f['campaign']],'offers'=>[$offer]]);
-    $rows=$r['result']['offers'][0]['tariffs']??[];
-    cm_require($rows,'Маркет не вернул тарифы. Проверьте габариты и категорию.');
-    $total=0;
-    foreach($rows as $row){cm_require(($row['currency']??'RUB')==='RUB','Поддерживаются тарифы в рублях.');$total+=cm_cents($row['amount']);}
-    return ['commission'=>0,'logistics'=>cm_decimal($total),'acquiring'=>0];
-}
-
+require_once __DIR__.'/tariffs.php';
 
 function cm_avito_label(array $order):string {
-    $task=q_val('SELECT task FROM cm_label WHERE sale=?',[$order['id']]);
+    $sale=$order['id'];$scope=cm_dispatch_route($order)['stamp'];
+    $task=cm_tx(function()use($sale,$scope){
+        $row=q_one('SELECT * FROM cm_dispatch_label WHERE sale=?',[$sale]);
+        $task=q_val('SELECT task FROM cm_label WHERE sale=?',[$sale]);
+        if($task&&$row&&$row['scope']===$scope)return $task;
+        cm_require(!$row||$row['started']<time()-120,'Запрос этикетки уже выполняется. Проверьте результат через две минуты.');
+        q('DELETE FROM cm_label WHERE sale=?',[$sale]);
+        q('INSERT OR REPLACE INTO cm_dispatch_label(sale,scope,started) VALUES(?,?,?)',[$sale,$scope,time()]);
+        return null;
+    });
     if(!$task){
         $r=cm_api('avito',$order['shop'],'POST','/order-management/1/orders/labels',['orderIDs'=>[$order['remote']]]);
         $task=cm_text($r['taskID']??'');
-        q('INSERT OR IGNORE INTO cm_label(sale,task) VALUES(?,?)',[$order['id'],$task]);
+        cm_tx(function()use($sale,$scope,$task){
+            cm_require(q_val('SELECT scope FROM cm_dispatch_label WHERE sale=?',[$sale])===$scope&&
+                q('INSERT OR IGNORE INTO cm_label(sale,task) VALUES(?,?)',[$sale,$task])->rowCount()===1,
+                'Параметры заказа изменились. Обновите страницу.');
+        });
     }
     return cm_api('avito',$order['shop'],'GET','/order-management/1/orders/labels/'.rawurlencode($task).'/download',null,true);
 }

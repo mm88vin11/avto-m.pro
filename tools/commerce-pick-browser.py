@@ -284,8 +284,75 @@ cm_external_order('wb',0,$event);'''
         control(page.locator('.cm [name=confirm]')).check()
         follow(page.get_by_text('Перейти на отдельный учёт',exact=True))
         assert available()==0
+        single=str(data['single'])
+        order='/admin/commerce/orders?id='+single
+        ready=init+'''$id=(int)$argv[1];cm_paid($id,cm_order($id)['total'],'Касса');cm_state($id,'ready','QA');'''
+        subprocess.run(php+['-r',ready,single],cwd=here,check=True)
+        go(order+'&print=item')
+        verify('item')
+        def printed():
+            return db.execute("SELECT count(*) FROM cm_dispatch_print WHERE sale=?",(single,)).fetchone()[0]
+        label=page.locator('.cm-tag')
+        assert label.count()==2
+        code=label.first.locator('svg').get_attribute('aria-label').split()[-1]
+        assert code.startswith('D'+single+'-') and not printed()
+        page.emulate_media(media='print')
+        assert page.locator('[data-print]').is_hidden() and page.locator('[name=confirm]').is_hidden()
+        assert len(page.pdf(path=scr/'labels.pdf',prefer_css_page_size=True))>5000
+        page.emulate_media(media='screen')
+        control(page.locator('[name=confirm]')).check()
+        follow(page.get_by_text('Подтвердить печать',exact=True))
+        assert printed()==1
+        go(order+'&print=item')
+        page.locator('[name=reason]').fill('Повреждение наклейки')
+        control(page.locator('[name=confirm]')).check()
+        follow(page.get_by_text('Отметить повторную печать',exact=True))
+        assert printed()==2
+        follow(page.get_by_text('Контроль отгрузки',exact=True))
+        verify('dispatch')
+        page.locator('input[name=scan]').fill(code)
+        follow(page.get_by_text('Проверить посылку',exact=True))
+        verify('handoff')
+        control(page.locator('.cm [name=confirm]')).check()
+        follow(page.get_by_text('Отметить передачу',exact=True))
+        assert db.execute('SELECT active FROM cm_dispatch_handoff WHERE sale=?',(single,)).fetchone()==(1,)
+        assert db.execute('SELECT state FROM cm_order WHERE id=?',(single,)).fetchone()==('ready',)
+        page.locator('input[name=scan]').fill(code)
+        follow(page.get_by_text('Проверить посылку',exact=True))
+        assert not page.get_by_text('Отметить передачу',exact=True).count()
+        control(page.get_by_text('Исправить отметку',exact=True)).click()
+        page.locator('.cm [name=reason]').fill('Товар вернулся к кладовщику')
+        control(page.locator('.cm [name=confirm]')).check()
+        verify('handoff-return')
+        follow(page.get_by_text('Снять отметку',exact=True))
+        assert db.execute('SELECT active FROM cm_dispatch_handoff WHERE sale=?',(single,)).fetchone()==(0,)
+        # Two employees receive an identical preview, then confirm through separate DB connections.
+        transfer=init+'''
+$GLOBALS['avtom_admin_user']=['id'=>(int)$argv[2],'role'=>'manager','permissions'=>'["commerce"]'];
+$id=(int)$argv[1];
+$stamp=cm_dispatch_status(cm_order($id))['stamp'];
+$command=['task'=>'dispatch_handoff','id'=>$id,'confirm'=>'1','code'=>cm_dispatch_code($id),'stamp'=>$stamp];
+echo "ready",PHP_EOL;fflush(STDOUT);
+if(trim(fgets(STDIN))!=="go")exit(2);
+try{cm_dispatch_action($command,"Проверил №".$argv[2]);echo 1;}
+catch(DomainException $e){echo 0;}'''
+        contenders=[subprocess.Popen(php+['-r',transfer,single,str(n)],cwd=here,stdin=subprocess.PIPE,stdout=subprocess.PIPE) for n in (5,6)]
+        try:
+            assert all(p.stdout.readline()==b'ready\n' for p in contenders)
+            for p in contenders:
+                p.stdin.write(b'go\n')
+                p.stdin.flush()
+            assert sorted(int(p.communicate(timeout=20)[0]) for p in contenders)==[0,1]
+            assert all(p.returncode==0 for p in contenders)
+            assert db.execute('SELECT active,revision FROM cm_dispatch_handoff WHERE sale=?',(single,)).fetchone()==(1,3)
+            assert db.execute('SELECT count(*) FROM cm_dispatch_event WHERE sale=?',(single,)).fetchone()==(3,)
+        finally:
+            for p in contenders:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
         assert not errors,errors
-        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, late order review, local purchasing, permissions and {layouts} layout checks')
+        print(f'PASS regular order, SKU, GTIN, corrections, PDF, confirmed print, kit setup, concurrent reservations, late order review, local purchasing, print receipts, dispatch, permissions and {layouts} layout checks')
     finally:
         browser.close()
         db.close()

@@ -18,7 +18,7 @@ function cm_fin_filtered(array $d,?array $ids=null):array {
     $items=q_all('SELECT id,sku,name,price_from,wb_url,ozon_url,avito_url,published FROM products WHERE '.implode(' AND ',$where).' ORDER BY sku,id',$args);
     $rs=cm_fin_catalog(array_column($items,null,'id'),cm_fin_channel($d));
     if($ids===null&&!empty($d['status']))$rs=array_filter($rs,fn($x)=>$x['status']===$d['status']);
-    return $rs;
+    return $ids===null&&!empty($d['rate_state'])&&preg_match('/^(ym|wb|ozon)\./D',cm_fin_channel($d))?cm_rate_filtered($rs,$d):$rs;
 }
 function cm_fin_reason(array $r):string {
     if(!$r['published'])return 'Карточка скрыта';
@@ -127,21 +127,7 @@ function cm_fin_action(array $v,string $actor):array {
     }
 }
 function cm_fin_cycle():void {
-    $due=q_one('SELECT t.*,p.fees FROM cm_rateload t JOIN cm_price p USING(product,channel) WHERE t.updated<? ORDER BY t.updated LIMIT 1',[time()-86400]);
-    if($due){
-        $note='';$keys=[$due['product'],$due['channel']];
-        try{
-            [$market,$shop]=explode('.',$due['channel']);
-            $fees=json_decode($due['fees'],true);
-            $fees=array_replace($fees,cm_tariff($market,(int)$shop,$fees));$fees['tariff_at']=time();
-            cm_fin_rate($fees);
-            cm_tx(function()use($keys,$fees,$due){
-                if(q_val('SELECT p.fees FROM cm_price p JOIN cm_rateload t USING(product,channel) WHERE product=? AND channel=?',$keys)===$due['fees'])
-                    cm_fin_store($keys[0],$keys[1],$fees,'Планировщик','Тариф API');
-            });
-        }catch(Throwable $e){$note=cm_safe($e);}
-        q('UPDATE cm_rateload SET updated=?,note=? WHERE product=? AND channel=? AND updated=?',[time(),$note,...$keys,$due['updated']]);
-    }
+    cm_tariff_cycle();
     $ids=array_column(q_all('SELECT product FROM cm_price_watch WHERE running=1 AND checked<? ORDER BY checked LIMIT 40',[time()-3600]),'product');
     if(!$ids)return;
     cm_tx(function()use($ids){

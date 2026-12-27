@@ -86,6 +86,7 @@ try{
             if($mode==='race')$cfg['delivery'][$key]['client']='other';
             if($mode==='invalid')return ['history'=>[]];
             $first=['return_status'=>$mode==='conflict'?'looking_for':'moving','changed_at'=>'2026-01-02T09:31:00Z'];
+            if($mode==='terminal')$first['return_status']='received';
             $last=['return_status'=>'at_pickup_point','changed_at'=>'2026-01-03T09:40:00.15Z'];
             if($mode==='newer')$last['changed_at']='2026-01-03T09:40:00.151Z';
             if($mode==='ambiguous')$last['return_status']='moving';
@@ -138,7 +139,7 @@ try{
         ['cm_order','cm_shipment','cm_stock','cm_movement','cm_return','cm_payback','cm_ledger','cm_payment','cm_job']);
     $previous=$state();
     foreach(['posted-order','posted-number','posted-external','posted-method','posted-amount','none','duplicate','number','external',
-        'missing','amount','currency','method','unknown','future','timeout','invalid','newer','ambiguous','race'] as $mode)reject(fn()=>$act($incoming));
+        'missing','amount','currency','method','unknown','future','timeout','invalid','newer','ambiguous','terminal','race'] as $mode)reject(fn()=>$act($incoming));
     $cfg['delivery'][$key]['client']='merchant-test';
     $saved=static fn()=>q_one('SELECT * FROM cm_ozon_return WHERE sale=?',[$id]);
     check(!$saved());$mode='';$act($incoming);$act($incoming);

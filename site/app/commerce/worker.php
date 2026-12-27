@@ -137,7 +137,7 @@ function cm_retry_job(int $id,string $actor):void {
     cm_tx(function()use($id,$actor){
         $job=q_one("SELECT * FROM cm_job WHERE id=? AND state='review'",[$id]);
         cm_require($job,'Состояние задания изменилось. Обновите очередь.');
-        cm_require(!in_array($job['kind'],['phone_code','phone_notice'],true),'Повторное SMS отключено.');
+        cm_require(!in_array($job['kind'],['phone_code','phone_notice'],true),'Повторная отправка кода или SMS отключена.');
         if($job['kind']==='email')cm_notice_retry($job);
         if($job['kind']==='accruals'){
             $v=json_decode($job['payload'],true,10,JSON_THROW_ON_ERROR);

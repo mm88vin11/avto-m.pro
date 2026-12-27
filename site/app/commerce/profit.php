@@ -77,7 +77,7 @@ function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before
                     $bp+=cm_cents($fees[$k]??0);$part=cm_charge($lineBase,$bp);
                     $est[$k]+=$part-$used;$used=$part;
                 }
-                $est['shipping']+=$qty*cm_cents($fees['logistics']??0);
+                foreach(cm_tariff_buckets($fees,$qty,$lineBase) as $k=>$charge)$est[$k]+=$charge;
                 $est['other']+=$qty*($rates['fixed']-$rates['reserve']-cm_cents($fees['logistics']??0));
                 foreach($est as $key=>$value)$planned[$i][$key]=$value-$before[$key];
                 if(array_key_exists('target',$fees))$targets[$i]=$rates['target'];

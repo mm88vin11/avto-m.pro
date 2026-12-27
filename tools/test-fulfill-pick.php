@@ -96,6 +96,12 @@ try{
     $post($batch,'printed',['proof'=>$proof]+['confirm'=>1]);
     reject(fn()=>$post($batch,'printed',['proof'=>$proof]+['confirm'=>1]));
     check($prints()===$oldCount+2);
+    ob_start();cm_pick_print($batch);$repeat=ob_get_clean();
+    check(str_contains($repeat,'Причина повторной печати')&&str_contains($repeat,cm_dispatch_code($first)));
+    $again=['proof'=>$_SESSION['cm_pick_print'][$batch]['token'],'confirm'=>1];
+    reject(fn()=>$post($batch,'printed',$again));
+    $post($batch,'printed',$again+['reason'=>'Не хватило бумаги']);
+    check($prints()===$oldCount+4&&str_contains(q_val('SELECT kind FROM cm_print WHERE sale=? ORDER BY id DESC LIMIT 1',[$first]),'Не хватило'));
     $post($batch,'done',['confirm'=>1]);
     reject(fn()=>$post($batch,'done',['confirm'=>1]));
     check(cm_order($first)['state']==='packed'&&cm_order($next)['state']==='packed'&&$before===$stock());

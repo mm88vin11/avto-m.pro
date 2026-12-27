@@ -115,7 +115,7 @@ try{
     check(str_contains($html,'ФД 741')&&str_contains($html,'регистрация отменена')&&!str_contains($html.cm_json($_SESSION),'private-'));
     check(cm_order($sale)===$order&&q_val('SELECT receipt_registration FROM cm_payment WHERE id=?',[$payment])==='pending'
         &&!q_val('SELECT 1 FROM cm_receipt_review WHERE sale=?',[$sale]));
-    $_SESSION['cm_yoo_report']['checked']=time()-301;check(!str_contains($render(),'ФД 741'));
+    $_SESSION['cm_yoo_report']['checked']=time()-301;check(!str_contains($render(),'ФД 741')&&!isset($_SESSION['cm_yoo_report']));
     $mode='sbp';q_upd('cm_order',['method'=>'sbp'],$sale);
     q_upd('cm_payment',['gateway'=>'sbp','account_ref'=>cm_billing_account('sbp',$g)],$payment);
     $action($form());check($_SESSION['cm_yoo_report']['list'][0]['same']);

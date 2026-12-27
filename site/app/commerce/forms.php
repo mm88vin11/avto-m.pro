@@ -43,12 +43,22 @@ function cm_customer_order(array $o):void {
     foreach(q_all("SELECT l.*,qty-COALESCE((SELECT SUM(qty) FROM cm_return r WHERE r.line=l.id AND r.state<>'rejected'),0) available FROM cm_line l WHERE sale=?",[$id]) as $l){
         echo '<div class="cm-row"><div>'.h($l['title']).'<small>'.h($l['sku']).'</small></div><span>'.$l['qty'].' шт.</span><b>'.cm_rub($l['qty']*$l['price']).'</b></div>';
         if($o['state']==='done'&&$o['payment']==='paid'&&$l['available']>0){
-            echo '<details><summary>Оформить возврат</summary>'.cm_form('return',['line'=>$l['id']]).cm_field('qty','Количество',1,'number',true,'min="1" max="'.$l['available'].'"').cm_field('reason','Причина','','textarea').cm_end('Отправить заявку').'</details>';
+            echo '<details><summary>Оформить возврат</summary>'.cm_form('return',['line'=>$l['id'],'token'=>cm_id()],'cm-stack')
+                .cm_field('qty','Количество, до '.$l['available'].' шт.',1,'number',true,'min="1" max="'.$l['available'].'"')
+                .cm_field('reason','Причина возврата','','textarea',true,'maxlength="1200"').cm_end('Отправить заявку').'</details>';
         }
     }
-    echo '<div class="cm-row"><strong>Итого '.cm_rub($o['total']).'</strong><span>'.CM_PAY[$o['payment']].'</span><span>'.h(cm_method_name($o['method'])).'</span></div>';
+    echo '<div class="cm-row"><strong>Итого '.cm_rub($o['total']).'</strong><span>'.h(cm_buyer_payment_caption($o)).'</span>';
+    if($o['total']&&($o['method']!=='offline'||$o['payment']!=='pending'))echo '<span>'.h(cm_method_name($o['method'])).'</span>';
+    echo '</div>';
     if($o['discount']||$o['bonus']||$o['freight'])cm_empty('Скидка '.cm_rub($o['discount']).' · Бонусы '.cm_rub($o['bonus']).' · Доставка '.cm_rub($o['freight']));
     cm_refund_list($id);
+    if(in_array($o['payment'],['refund_due','refunded'],true)||q_val('SELECT 1 FROM cm_return WHERE sale=?',[$id]))
+        echo '<a href="/account/returns?sale='.$id.'">Возвраты по заказу</a>';
+    if($o['payment']==='void'&&q_val("SELECT 1 FROM cm_payment WHERE sale=? AND state IN ('opening','pending')",[$id])){
+        cm_empty('Если деньги уже списаны, сообщите магазину номер заказа. Не оплачивайте отменённый заказ.');
+        echo '<a href="/contacts">Связаться с магазином</a>';
+    }
     cm_timeline($id);
     if($o['market']==='site'&&$o['delivery']!=='pickup')cm_shipping_summary($o);
     if($o['payment']==='pending'&&$o['method']!=='offline'){
@@ -60,6 +70,26 @@ function cm_customer_order(array $o):void {
     if($o['market']==='site'&&in_array($o['state'],['done','cancelled'],true))
         echo '<a class="cm-button" href="/checkout?repeat='.$id.'">Повторить заказ</a>';
     echo '</div></article>';
+}
+function cm_buyer_payment_caption(array $o):string {
+    $id=$o['id'];
+    if($o['payment']==='pending'){
+        if($o['method']==='offline')return 'Оплата при получении';
+        if(q_val("SELECT 1 FROM cm_payment WHERE sale=? AND state IN ('opening','pending')",[$id]))return 'Оплата пока не подтверждена';
+    }
+    if($o['payment']==='void'){
+        if(q_val("SELECT 1 FROM cm_payment WHERE sale=? AND state IN ('opening','pending')",[$id]))return 'Магазин проверяет оплату';
+        return 'Оплата не требуется';
+    }
+    if($o['payment']==='refund_due')
+        return cm_payback_busy($id)?'Проверяем возврат денег':'Магазину нужно вернуть '.cm_rub($o['total']);
+    if($o['payment']==='refunded')return $o['total']?'Магазин оформил возврат':'Возврат без денежной выплаты';
+    if($o['payment']==='paid'){
+        if(!$o['total'])return $o['bonus']?'Оплачено бонусами':'Оплата не требуется';
+        if($a=cm_payback_busy($id))return 'Проверяем возврат '.cm_rub($a['amount']);
+        if(q_val('SELECT 1 FROM cm_refund WHERE sale=?',[$id]))return 'Часть товаров возвращена';
+    }
+    return CM_PAY[$o['payment']];
 }
 function cm_buyer_invoice_actions(array $o):void {
     $id=$o['id'];
@@ -79,6 +109,7 @@ function cm_buyer_invoice_actions(array $o):void {
     $link=$p['state']==='pending'&&cm_invoice_url($p['gateway'],$g,$p['url']);
     $check=$p['external']||in_array($p['gateway'],['yandex','ozon-checkout'],true);
     if(!$link)cm_empty('Магазин сверяет счёт с платёжной системой. Если деньги списаны, не платите повторно.');
+    elseif($check)cm_empty('Если деньги списаны, нажмите «Проверить оплату». Не платите повторно.');
     echo '<div class="cm-actions">';
     if($check)echo cm_form('check',['id'=>$p['id']],'').cm_end('Проверить оплату',false);
     if($link)echo cm_form('pay',['id'=>$id],'').cm_end('Продолжить оплату · '.cm_rub($o['total']));
@@ -113,6 +144,7 @@ function cm_comments(int $id,bool $profile=false):void {
 }
 function cm_refund_list(int $sale):void {
     foreach(q_all('SELECT * FROM cm_refund WHERE sale=? ORDER BY id DESC',[$sale]) as $f){
-        echo '<div class="cm-row"><b>Возврат '.cm_rub($f['amount']).'</b><span>'.($f['claim']?'Заявка №'.$f['claim']:'Отмена заказа').'</span><small>Документ '.h($f['ref']).' · '.cm_time($f['created']).'</small></div>';
+        $caption=$f['amount']?'Возврат '.cm_rub($f['amount']):'Возврат без выплаты';
+        echo '<div class="cm-row"><b>'.$caption.'</b><span>'.($f['claim']?'Заявка №'.$f['claim']:'Отмена заказа').'</span><small>Документ '.h($f['ref']).' · '.cm_time($f['created']).'</small></div>';
     }
 }

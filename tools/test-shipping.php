@@ -10,7 +10,7 @@ $savedSession=$_SESSION??[];
 db()->beginTransaction();
 try{
     $_SESSION['csrf']='test-only';
-    $GLOBALS['avtom_admin_user']=['role'=>'owner'];
+    $GLOBALS['avtom_admin_user']=['role'=>'owner','name'=>'QA','id'=>101];
     $cfg=&$GLOBALS['CFG']['commerce'];
     $cfg=['network'=>true,'test'=>true,'payments'=>['yoo'=>['enabled'=>true,'shop'=>'test','secret'=>'fixture']],
         'delivery'=>['ozon'=>['driver'=>'ozon-delivery','label'=>'ПВЗ','price'=>300,'limit'=>400,'client'=>'oz','secret'=>'test','point_id'=>123,'shipment_method_id'=>34,'enabled'=>true],
@@ -59,11 +59,11 @@ try{
     q_upd('cm_order',['payment'=>'paid'],$id);
     check(cm_order($id)['shipping_postcode']==='109570'&&cm_order($id)['freight']===24030);
     reject(fn()=>$act(['weight'=>399]+$parcel($id)));reject(fn()=>$act(['weight_g'=>[]]+$parcel($id)));
-    $GLOBALS['avtom_admin_user']=['role'=>'manager'];$act($parcel($id));
+    $GLOBALS['avtom_admin_user']=['role'=>'manager','name'=>'QA','id'=>102];$act($parcel($id));
     $quote=['task'=>'shipping_quote','id'=>$id];
     reject(fn()=>$act($quote));reject(fn()=>cm_shipping_label($id));
     check(!str_contains($render($id),'Проверить тариф'));
-    $GLOBALS['avtom_admin_user']=['role'=>'owner'];
+    $GLOBALS['avtom_admin_user']=['role'=>'owner','name'=>'QA','id'=>101];
     check(str_contains($render($id),'Проверить тариф'));
     reject(fn()=>$act(['task'=>'delivery','id'=>$id]));
     $uuid='11111111-2222-4444-8888-999999999999';$print='22222222-4444-4444-8888-999999999999';

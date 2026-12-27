@@ -14,7 +14,7 @@ const CM_NOTICE_STATES=['queued'=>'В очереди','sending'=>'Отправл
 const CM_NOTICE_REASON=[
     'changed'=>'Изменились данные или настройки','expired'=>'Истёк срок отправки','connect'=>'Нет связи с почтовым сервером',
     'off'=>'Проверьте подключение почты','refused'=>'Проверьте адрес и настройки почты','unknown'=>'Сервис не подтвердил результат',
-    'skip_sms'=>'SMS недоступно, истекло или отменено','replaced'=>'Запрошена новая ссылка','verified'=>'Адрес уже подтверждён','limit'=>'Исчерпаны попытки отправки',
+    'skip_sms'=>'SMS недоступно, истекло или отменено','skip_call'=>'Звонок отменён, просрочен или недоступен','replaced'=>'Запрошена новая ссылка','verified'=>'Адрес уже подтверждён','limit'=>'Исчерпаны попытки отправки',
 ];
 
 function cm_access_field(string $section):string {
@@ -110,6 +110,7 @@ function cm_notice_mark(int $id,string $state,string $reason=''):void {
         [$state,$reason,time(),$id]);
 }
 function cm_notice_sms(string $uniq,callable $send):bool {
+    $voice=q_val('SELECT channel FROM cm_notice WHERE uniq=?',[$uniq])==='call';
     $id=cm_tx(function()use($uniq){
         $row=q_one('SELECT id,state FROM cm_notice WHERE uniq=?',[$uniq]);
         if(!$row)return 0; // Already queued before this migration.
@@ -121,9 +122,9 @@ function cm_notice_sms(string $uniq,callable $send):bool {
     try{$ok=$send();}
     catch(Throwable $e){
         if($id)cm_notice_mark($id,'review','unknown');
-        throw new DomainException('SMS не подтверждено провайдером. Проверьте результат в кабинете оператора.');
+        throw new DomainException($voice?'Оператор не подтвердил звонок. Сверьте результат.':'SMS не подтверждено провайдером. Проверьте результат в кабинете оператора.');
     }
-    if($id)cm_notice_mark($id,$ok?'accepted':'skipped',$ok?'':'skip_sms');
+    if($id)cm_notice_mark($id,$ok?'accepted':'skipped',$ok?'':($voice?'skip_call':'skip_sms'));
     return $ok;
 }
 function cm_notice_message(array $row):?array {
@@ -137,7 +138,7 @@ function cm_notice_message(array $row):?array {
             "\n\nСсылка действует до ".date('d.m.Y H:i',$row['expires'])." по Москве. Никому не пересылайте письмо. Если вы не запрашивали ссылку, проигнорируйте его.";
         $path='/account/'.$kind.'#'.$token;
     }elseif(in_array($kind,['bind','unbind'],true)){
-        $text=($kind==='bind'?'Подключён вход по SMS.':'Вход по SMS отключён.').' Если вы этого не делали, сразу сбросьте пароль по почте.';
+        $text=($kind==='bind'?'Подключён вход по коду на телефон.':'Вход по коду на телефон отключён.').' Если вы этого не делали, сразу сбросьте пароль по почте.';
         $path='/account/forgot';
     }elseif($kind==='supply'){
         if(!q_val('SELECT id FROM cm_request WHERE id=? AND customer=?',[$target,$customer]))return null;

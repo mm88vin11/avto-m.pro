@@ -6,7 +6,11 @@ catch(DomainException){
     return;
 }
 $report=$_SESSION['cm_yoo_report']??null;
-if($report&&($report['checked']<time()-300||$report['revision']!==$ctx['revision']))$report=null;
+if($report&&$report['checked']<time()-300){
+    unset($_SESSION['cm_yoo_report']);
+    $report=null;
+}
+if($report&&$report['revision']!==$ctx['revision'])$report=null;
 $invoice=$ctx['p'];
 ?>
 <section id="yoo-receipts" class="cm-stack">

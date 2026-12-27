@@ -127,7 +127,8 @@ function cm_media_visible(int $pid):bool {
 }
 function cm_media_scope(int $pid):string {
     $item=cm_item($pid);
-    return hash('sha256',cm_json([cm_media_source($pid),$item['category_id'],$item['published'],cm_media_visible($pid)]));
+    $category=q_val('SELECT published FROM categories WHERE id=?',[$item['category_id']]);
+    return hash('sha256',cm_json([cm_media_source($pid),$item['category_id'],$item['published'],$category]));
 }
 function cm_media_recheck(int $pid,array $input):void {
     if(isset($input['media_scope']))cm_require(hash_equals($input['media_scope'],cm_media_scope($pid)),
@@ -153,7 +154,7 @@ function cm_media_selection(int $pid,array $v,bool $stage=false):array {
         $ticket=$v['bundle_ticket']??null;
         cm_require(is_string($ticket)&&$ticket!=='','Обновите набор слайдов.');
         $bundle=cm_media_bundle_guard($pid,$ticket);
-        cm_media_checked($bundle);
+        $files=array_column(cm_media_checked($bundle),'filename','position');
         $draft=$bundle['draft'];$input['bundle_ticket']=$ticket;
         $indices=cm_media_indices($v['pick_bundle']??[]);
         cm_require(!array_diff($indices,$bundle['positions']),'Сверьте выбранные слайды с набором.');
@@ -164,8 +165,8 @@ function cm_media_selection(int $pid,array $v,bool $stage=false):array {
     $body=cm_card_version($pid,$draft);
     foreach($indices as $i)cm_require(isset($body['slides'][$i]),'Проверьте номера слайдов.');
     $input['slides_version']=$draft;
-    $input['media_source']=cm_media_source($pid);
     if(!$stage)$input['include_slide']=array_fill_keys($indices,1);
+    elseif($bundle)$input['assets']=array_map(fn($i)=>$files[$i],$indices);
     else $input['assets']=cm_media_stage($pid,$draft,$indices);
     return $input;
 }

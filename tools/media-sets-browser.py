@@ -40,7 +40,13 @@ def send(button):
 def capture(name,section,width):
     page.set_viewport_size({'width':width,'height':950})
     page.locator(section).evaluate("(node)=>window.scrollBy({top:node.getBoundingClientRect().top-115,behavior:'instant'})")
-    page.wait_for_timeout(400)
+    page.locator(section+' img:visible').evaluate_all('''async images => {
+        await Promise.all(images.map(img => {
+            img.loading = 'eager';
+            return img.decode();
+        }));
+    }''')
+    page.wait_for_timeout(150)
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
     page.screenshot(path=str(scr/('set-'+name+'.png')))
     assert not errors,errors
@@ -107,6 +113,8 @@ try:
             result=page.locator('#listing-preview')
             assert result.is_visible() and not result.locator('form').count()
             assert result.locator('[src*="staged="]').count()==(2 if album!='gallery' else 0)
+            if album!='gallery':
+                assert 'Слайд №1' in result.inner_text() and 'Слайд №5' in result.inner_text()
             capture('preview-'+market,'#listing-preview',1300)
         assert not db.execute('SELECT 1 FROM cm_media_asset WHERE draft=? AND visible IS NOT NULL',(version,)).fetchone()
         assert db.execute('SELECT * FROM product_photos WHERE product_id=? ORDER BY sort',(product,)).fetchall()==old_photos

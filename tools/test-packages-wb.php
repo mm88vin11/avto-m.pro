@@ -52,6 +52,17 @@ try{
     };
     $screen=$stockScreen($child);
     check(str_contains($screen,'WB-XF-8754')&&str_contains($screen,'активных комплектов'));
+    $customer=q_ins('cm_customer',['email'=>'wb-return@example.invalid','name'=>'Проверка','password'=>'-','created'=>time(),'verified'=>1]);
+    q_upd('products',['published'=>1],$kit);
+    $in=['items'=>[['id'=>$kit,'qty'=>1]]];
+    $sale=cm_checkout($customer,$in,cm_id(),hash('sha256',cm_json(cm_quote($customer,$in))));
+    $line=q_val('SELECT id FROM cm_line WHERE sale=?',[$sale]);
+    cm_paid($sale,cm_order($sale)['total'],'Касса');
+    cm_state($sale,'packing',$owner);
+    q('UPDATE cm_line SET picked=qty WHERE sale=?',[$sale]);
+    foreach(['packed','ready','done'] as $state)cm_state($sale,$state,$owner);
+    $qty=fn()=>q_val('SELECT qty FROM cm_stock WHERE product=?',[$child]);
+    check($qty()===14);
     $set('separate');
     $guard=$refresh();
     $saved=cm_item($child);
@@ -59,6 +70,15 @@ try{
     check(($guard->wbRenames[0]['id']??0)===$child);
     check(!product_package_active($child)&&product_package_active($child,true));
     check(!str_contains($stockScreen($child),'новый артикул продавца'));
+    $claim=cm_return($customer,$line,1,'Исправный комплект');
+    foreach(['approved','received'] as $state)cm_return_update($claim,$state,$owner);
+    q_upd('products',['sku'=>'WRONG-ARTICLE'],$child);
+    reject(fn()=>cm_inspect_return($claim,1,'',$owner));
+    check($qty()===14);
+    q_upd('products',['sku'=>$saved['sku']],$child);
+    cm_inspect_return($claim,1,'',$owner);
+    reject(fn()=>cm_inspect_return($claim,1,'',$owner));
+    check($qty()===16&&q_val('SELECT qty FROM cm_stock WHERE product=?',[$kit])===0);
     reject(fn()=>list_delete_product($child));
 }finally{
     $GLOBALS['avtom_admin_user']=$old;$_SESSION=$session;

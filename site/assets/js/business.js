@@ -30,10 +30,12 @@
     const list = [...document.querySelectorAll('[data-price-row]')];
     const full = all.form.elements.entire;
     const label = all.form.querySelector('[data-preview]');
+    const tariff = all.form.querySelector('[data-rate-review]');
     function update() {
       const n = list.filter(el => el.checked).length;
       all.indeterminate = !!n && n < list.length;
       all.checked = !!n && n === list.length;
+      if(tariff) tariff.textContent='Проверить выбор'+(full.checked?' по фильтру':n?' · '+n:'');
       if (label) label.textContent = 'Проверить новые цены' + (full.checked ? ' по фильтру' : n ? ' · ' + n : '');
     }
     all.onchange = () => {list.forEach(el => el.checked = all.checked);if (full) full.checked=false;update();};
@@ -98,7 +100,11 @@
       }
     }
     const expenses=fixed+charge(p,rate), profit=p-cost-expenses, discount=profit>=charge(p,target)?Math.max(0,p-safeFloor):0;
+    const quoted = form.querySelector('[data-tariff-basis]');
+    const ym = quoted && !(form.elements.manual_rates && form.elements.manual_rates.checked);
     show({price:p,cost,expenses,reserve,profit,margin:100*profit/p,roi:100*profit/cost,median,recommended,markupPrice,minPrice,breakEven,discount},
+      ym && +quoted.dataset.tariffBasis!==p ? 'Изменилась цена. Запросите услуги Маркета ещё раз. Пока расчёт предварительный.' :
+      ym ? (profit<charge(p,target)?'Цена ниже цели. ':'')+'Перед скидкой проверьте тариф Маркета для новой цены.' :
       profit<charge(p,target) ? 'Цена ниже целевой маржи. Проверьте рекомендацию и округление.' :
       'Целевая маржа достигнута. Скидка до '+fmt(discount)+' сохранит её.');
   }

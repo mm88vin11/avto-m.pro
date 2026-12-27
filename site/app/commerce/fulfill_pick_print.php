@@ -27,6 +27,8 @@ if(!defined('AVTOM'))exit;
 <?php endforeach ?></div>
 <?php foreach($data['orders'] as $sale=>$o): ?>
 <section><h2>Заказ №<?= $sale ?> · <?= CM_MARKETS[$o['market']] ?><?= $o['market']==='site'?'':' · '.h($o['remote']) ?></h2>
+<?php if(isset($o['origin'])): ?><p><?= h($o['origin']) ?></p><?php endif ?>
+<?= cm_dispatch_barcode($sale) ?>
 <?php foreach($data['groups'] as $g): if($g['sale']!==$sale)continue; ?>
 <div class="cm-row"><div><strong><?= h($g['sku']) ?></strong><small><?= h($g['title']) ?></small><?= cm_package_note($g['lines'][0]['id'],$g['qty']) ?></div>
 <b><?= $g['picked']===$g['qty']?'Собрано':'Проверено' ?> <?= $g['picked'] ?> из <?= $g['qty'] ?> шт.</b><span>Сверил __________</span></div>
@@ -36,5 +38,6 @@ if(!defined('AVTOM'))exit;
 <p>Сотрудник ____________________ Дата __________</p>
 <div class="no-print">
 <?= cm_form('fulfill_pick_printed',compact('id','proof')+['stamp'=>$data['stamp']],'cm-stack',cm_pick_url($id))
+    .(q_val("SELECT 1 FROM cm_pick_action WHERE batch=? AND kind='print' LIMIT 1",[$id])?cm_field('reason','Причина повторной печати','','text',true,'minlength="4" maxlength="200"'):'')
     .cm_check('confirm','Проверил бумажный лист для всех заказов группы',false,true).cm_end('Подтвердить печать',false) ?>
 </div></main></body></html>

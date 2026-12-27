@@ -163,10 +163,19 @@ endif ?>
 <p class="cm-warning">В подборку вошли первые 10 изображений. Пропущено фото в конце галереи · <?= $omitted ?>.</p>
 <?php endif ?>
 <div class="cm-media-strip">
-<?php foreach($result['images'] as $j=>$imageHref):
-$slideNo=array_search(basename($imageHref),$result['input']['assets']??[],true);
-if($slideNo!==false)$imageHref='?'.http_build_query(['sku'=>$sku,'draft'=>$result['input']['slides_version'],'staged'=>$result['input']['assets'][$slideNo]]);
-?><a href="<?= h($imageHref) ?>" target="_blank" rel="noopener"><img loading="lazy" alt="Снимок <?= $j+1 ?>" src="<?= h($imageHref) ?>"><small><?= ($j+1).($slideNo!==false?' · Слайд':' · Фото') ?></small></a><?php endforeach ?>
+<?php
+$galleryLinks=cm_pictures($pid);
+$slideMap=array_column(cm_media_set($pid,$result['input']),'position','filename');
+if($slideMap)$approvedSlides=cm_card_version($pid,$result['input']['slides_version'])['slides'];
+foreach($result['images'] as $j=>$imageHref):
+    $approvedFile=basename($imageHref);
+    $caption=($j+1).' · ';
+    if(isset($slideMap[$approvedFile])){
+        $slideNo=$slideMap[$approvedFile];
+        $imageHref='?'.http_build_query(['sku'=>$sku,'draft'=>$result['input']['slides_version'],'staged'=>$approvedFile]);
+        $caption.='Слайд №'.($slideNo+1).' · фото №'.(($approvedSlides[$slideNo]['photo']??$slideNo%min(7,count($galleryLinks)))+1);
+    }else $caption.='Фото №'.(array_search($imageHref,$galleryLinks,true)+1);
+?><a href="<?= h($imageHref) ?>" target="_blank" rel="noopener"><img loading="lazy" alt="<?= h($caption) ?>" src="<?= h($imageHref) ?>"><small><?= h($caption) ?></small></a><?php endforeach ?>
 </div>
 <?php if($result['m']==='wb')cm_empty('WB создаёт карточку и принимает фотографии отдельно. Если на WB уже есть снимки, они сохранятся. Цена округлится вверх до рубля.'); ?>
 <?php

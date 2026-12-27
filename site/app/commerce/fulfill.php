@@ -1,6 +1,7 @@
 <?php
 if (!defined('AVTOM')) exit;
 require_once __DIR__.'/fulfill_pick.php';
+require_once __DIR__.'/dispatch.php';
 
 function cm_phone($phone):string {
     $v=preg_replace('/[\s()\-]/u','',cm_text($phone,40,true));

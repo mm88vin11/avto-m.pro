@@ -25,7 +25,10 @@ function cm_pick_partial(int $id):bool {
     return (bool)q_val('SELECT 1 FROM cm_line WHERE sale=? AND picked>0 AND picked<qty LIMIT 1',[$id]);
 }
 function cm_pick_single_guard(int $id,array $v):void {
+    cm_require(cm_pick_eligible(cm_order($id)),'Сначала проверьте оплату и статус заказа.');
     cm_require(!cm_pick_active($id),'Заказ уже в группе подбора. Откройте её для продолжения.');
+    cm_require(q_val('SELECT count(*) FROM cm_line WHERE sale=?',[$id])&&!q_val('SELECT 1 FROM cm_line l LEFT JOIN products p ON p.id=l.product
+        WHERE l.sale=? AND (p.id IS NULL OR p.sku COLLATE BINARY<>l.sku) LIMIT 1',[$id]),'Сверьте состав и артикулы заказа.');
     cm_require(!cm_pick_partial($id),'Заказ собран частично. Продолжите проверку по коду.');
     cm_require(cm_pick_stamp(cm_order($id))===($v['stamp']??null),'Заказ изменился. Обновите лист подбора.');
 }
@@ -100,6 +103,12 @@ function cm_pick_data(int $id):array {
         $qty+=$g['qty'];$picked+=$g['picked'];
     }
     uasort($totals,fn($a,$b)=>strnatcasecmp($a['sku'],$b['sku']));
+    foreach($orders as &$o)if($o['market']!=='site'){
+        $route=cm_dispatch_route($o);
+        $o['origin']=cm_dispatch_origin($o,$route).($route['verified']?'':' · проверьте склад');
+        $o['route_stamp']=$route['stamp'];
+    }
+    unset($o);
     $stamp=hash('sha256',cm_json([$batch['id'],$batch['revision'],$orders,$lines,$codes]));
     return compact('batch','orders','blocked','groups','totals','picked','qty','stamp');
 }
@@ -192,7 +201,12 @@ function cm_pick_action(array $v,string $actor):array {
                 $proof=$_SESSION['cm_pick_print'][$id]??null;
                 cm_require($confirmed&&$proof&&$proof['stamp']===$data['stamp']&&$proof['until']>time()&&$proof['actor']===$actor
                     &&($v['proof']??null)===$proof['token'],'Откройте текущий лист группы и подтвердите успешную печать.');
-                foreach($orders as $o)q_ins('cm_print',['sale'=>$o['id'],'kind'=>'Лист подбора · группа №'.$id,'actor'=>$actor,'created'=>time()]);
+                if(q_val("SELECT 1 FROM cm_pick_action WHERE batch=? AND kind='print' LIMIT 1",[$id])){
+                    $code=cm_text($v['reason']??'',200);
+                    cm_require(mb_strlen($code)>=4,'Укажите причину повторной печати листа.');
+                    cm_log('Повторная печать листа',"Группа №$id · ".$code,$actor);
+                }
+                foreach($orders as $o)q_ins('cm_print',['sale'=>$o['id'],'kind'=>'Лист подбора · группа №'.$id.($code?' · '.$code:''),'actor'=>$actor,'created'=>time()]);
                 unset($_SESSION['cm_pick_print'][$id]);
                 $text='Печать листа отмечена в заказах группы.';
                 break;

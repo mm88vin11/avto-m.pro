@@ -132,7 +132,7 @@ html[data-theme="dark"] .cm-primary:hover {background:#2060dd}
 
 .cm-public .cm-button:not(.cm-primary) {background:transparent;color:var(--cm-accent)}
 .cm-public .cm-button:not(.cm-primary):hover {background:var(--cm-soft)}
-.cm-public #edit-car {scroll-margin-top:160px}
+.cm-public #edit-car,.cm-public [id^="claim-"],.cm-public [id^="cancel-"] {scroll-margin-top:160px}
 .cm-public .cm-repeat-item .cm-check {align-items:flex-start}
 .cm-public .cm-repeat-item .cm-check input {margin-top:2px}
 .cm-public .cm-repeat-item small {margin-left:30px}

@@ -149,6 +149,7 @@ function cm_quote(int $customer,array $in,?array $verified=null):array {
     cm_require($bonus<=min($subtotal-$discount,cm_balance($customer)['points']),'Проверьте сумму списания бонусов.');
     $total=$subtotal-$discount-$bonus+$freight;
     $quote=compact('lines','subtotal','discount','bonus','coupon','delivery','delivery_label','recipient','phone','address','shipping_postcode','freight','method','total');
+    if($delivery!=='pickup'&&!$chosen)$quote['route_ref']=cm_shipping_route_ref($route);
     if($packages)$quote['packages']=$packages;
     if($chosen)$quote=cm_point_rate($customer,$quote,$in,$route,$chosen,$verified);
     if($method!=='offline'&&$quote['total']>0)cm_billing_basket($quote+compact('customer'),cm_payment_config($method));
@@ -160,17 +161,20 @@ function cm_notify(int $id,string $event):void {
     cm_phone_notify($o,$event);
     cm_notice_order($o,$event);
 }
+function cm_checkout_existing(int $customer,$nonce):?int {
+    cm_require($customer>0&&is_string($nonce)&&preg_match('/^[a-f0-9]{32}$/D',$nonce),'Откройте корзину заново.');
+    return q_val("SELECT id FROM cm_order WHERE customer=? AND market='site' AND shop=0 AND remote=?",[$customer,$customer.'-'.$nonce]);
+}
 function cm_checkout(int $customer,array $input,string $nonce,string $check):int {
-    cm_require(preg_match('/^[a-f0-9]{32}$/D',$nonce),'Откройте корзину заново.');
+    if($id=cm_checkout_existing($customer,$nonce))return $id;
     $verified=null;
     if(!empty(cm_cfg('delivery',[])[$input['delivery']??'']['dynamic_points'])){
-        if($id=q_val("SELECT id FROM cm_order WHERE market='site' AND shop=0 AND remote=?",[$customer.'-'.$nonce]))return (int)$id;
         $verified=cm_quote($customer,$input);
         cm_require(hash_equals(hash('sha256',cm_json($verified)),$check),'Тариф, срок или состав заказа изменились. Проверьте итог ещё раз.');
     }
     return cm_tx(function()use($customer,$input,$nonce,$check,$verified){
         $remote=$customer.'-'.$nonce;
-        if($id=q_val("SELECT id FROM cm_order WHERE market='site' AND shop=0 AND remote=?",[$remote])) return (int)$id;
+        if($id=cm_checkout_existing($customer,$nonce))return $id;
         cm_require(q_val('SELECT verified FROM cm_customer WHERE id=?',[$customer]),'Подтвердите почту в личном кабинете.');
         cm_conn_read(true);
         $quote=cm_quote($customer,$input,$verified);
@@ -211,8 +215,9 @@ function cm_paid(int $sale,int $amount,string $ref):void {
     });
 }
 function cm_cancel(array $o,string $actor):void {
+    $sale=$o['id'];$o=cm_order($sale);
     if($o['state']==='cancelled')return;
-    $sale=$o['id'];
+    cm_require(!cm_dispatch_active($sale),'В заказе есть отметка передачи. Проверьте фактическое возвращение посылки и снимите отметку у владельца перед отменой.');
     foreach(q_all('SELECT * FROM cm_line WHERE sale=?',[$sale]) as $l) cm_package_restore($l,$l['qty'],"Отмена №$sale",$actor);
     if($o['coupon']){
         q('DELETE FROM cm_use WHERE sale=?',[$sale]);
@@ -230,6 +235,7 @@ function cm_state(int $id,string $state,string $actor):void {
         $routes=['new'=>['packing','cancelled'],'packing'=>['packed','cancelled'],'packed'=>[$o['delivery']==='pickup'?'ready':'shipped','cancelled'],'ready'=>['done','cancelled'],'shipped'=>['done']];
         cm_require(in_array($state,$routes[$o['state']]??[],true),'Статус уже изменился. Проверьте заказ.');
         cm_require($o['market']==='site'||in_array($state,['packing','packed'],true),'Изменение статуса доставки нужно подтвердить на площадке.');
+        if(in_array($state,['packing','packed'],true))cm_require(cm_pick_eligible($o),'Проверьте оплату и состояние заказа перед сборкой.');
         if($state==='packed')cm_require(!q_val('SELECT COUNT(*) FROM cm_line WHERE sale=? AND picked<>qty',[$id]),'Сначала отметьте все позиции в листе подбора.');
         if($o['market']==='site'&&$o['delivery']!=='pickup')cm_shipping_transition($o,$state);
         if($state==='cancelled')cm_cancel($o,$actor);
@@ -252,14 +258,21 @@ function cm_discount(int $sale,int $amount,string $actor):void {
         cm_notify($sale,'Итого '.cm_rub($o['total']-$amount));
     });
 }
-function cm_return(int $customer,int $line,int $qty,string $reason):int {
-    return cm_tx(function()use($customer,$line,$qty,$reason){
+function cm_return(int $customer,int $line,int $qty,string $reason,?string $token=null):int {
+    $reason=cm_text($reason,1200);
+    cm_require($token===null||preg_match('/^[a-f0-9]{32}$/D',$token),'Откройте заявку на возврат заново.');
+    return cm_tx(function()use($customer,$line,$qty,$reason,$token){
         $l=q_one('SELECT * FROM cm_line WHERE id=?',[$line]);
         $o=$l?cm_order($l['sale'],$customer):null;
+        if($token!==null&&($prev=q_one('SELECT * FROM cm_return WHERE request_token=?',[$token]))){
+            cm_require($o&&$prev['sale']===$o['id']&&$prev['line']===$line&&$prev['qty']===$qty&&$prev['reason']===$reason,
+                'По этой форме уже есть другая заявка. Проверьте раздел «Возвраты».');
+            return $prev['id'];
+        }
         cm_require($o&&$o['state']==='done'&&$o['payment']==='paid','Возврат возможен по полученному заказу.');
         $pending=q_val("SELECT COALESCE(SUM(qty),0) FROM cm_return WHERE line=? AND state<>'rejected'",[$line]);
         cm_require($qty>0&&$qty<=$l['qty']-$pending,'Проверьте количество. По этой позиции уже есть заявка.');
-        $id=q_ins('cm_return',compact('qty','line')+['sale'=>$l['sale'],'reason'=>cm_text($reason,1200),'state'=>'new','created'=>time(),'updated'=>time()]);
+        $id=q_ins('cm_return',compact('qty','line','reason')+['sale'=>$l['sale'],'request_token'=>$token,'state'=>'new','created'=>time(),'updated'=>time()]);
         cm_notify($l['sale'],"Заявка на возврат №$id принята");
         return $id;
     });
@@ -269,7 +282,8 @@ function cm_return_update(int $id,string $state,string $actor):void {
         $r=q_one('SELECT * FROM cm_return WHERE id=?',[$id]);
         $next=['new'=>['approved','rejected'],'approved'=>['received','rejected'],'received'=>['closed']];
         cm_require($r&&in_array($state,$next[$r['state']]??[],true),'Проверьте статус заявки.');
-        if($state==='closed'&&$r['restock']!==null)cm_require(q_val('SELECT id FROM cm_refund WHERE claim=?',[$id]),'Сначала зарегистрируйте расчёт по заявке.');
+        if($state==='closed')cm_require($r['restock']!==null&&q_val('SELECT 1 FROM cm_refund WHERE claim=? AND sale=? AND amount=? AND bonus=?',
+            [$id,$r['sale'],$r['amount'],$r['bonus']]),'Сначала запишите осмотр и зарегистрируйте расчёт по заявке.');
         q_upd('cm_return',['state'=>$state,'updated'=>time()],$id);
         cm_log(CM_RET[$state],"Возврат №$id",$actor);
         cm_notify($r['sale'],"Возврат №$id — ".CM_RET[$state]);

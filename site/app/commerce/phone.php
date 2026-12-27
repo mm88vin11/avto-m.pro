@@ -1,20 +1,24 @@
 <?php
 if(!defined('AVTOM'))exit;
 
-const CM_PHONE_UNAVAILABLE='Вход по SMS сейчас недоступен. Войдите по почте и паролю.';
-const CM_PHONE_WRONG='Код не подошёл или уже недействителен. Проверьте SMS или запросите новый код.';
+require_once __DIR__.'/phone_call.php';
+
+const CM_PHONE_UNAVAILABLE='Вход по телефону сейчас недоступен. Войдите по почте и паролю.';
+const CM_PHONE_WRONG='Код не подошёл или уже недействителен. Проверьте цифры или запросите новый код.';
 const CM_PHONE_LIMIT='Слишком много попыток. Попробуйте позже или войдите по почте.';
 const CM_PHONE_EVENTS=['ready'=>'Готов к выдаче','shipped'=>'Передан в доставку','cancelled'=>'Заказ отменён'];
 
+function cm_phone_base():bool {
+    $c=cm_cfg('phone',[]);
+    $test=cfg('dev')&&cm_cfg('test')===true&&cm_cfg('http') instanceof Closure;
+    return ($c['enabled']??false)===true&&($test||(!cfg('dev')&&CM_CANONICAL&&cm_cfg('network')===true&&(PHP_SAPI==='cli'||is_https())))
+        &&extension_loaded('openssl')&&PHP_INT_SIZE>=8&&is_int($c['daily_limit']??null)&&$c['daily_limit']>0;
+}
 function cm_phone_enabled(bool $notices=false):bool {
     $c=cm_cfg('phone',[]);
-    if(($c['enabled']??false)!==true||($notices&&($c['notices']??false)!==true))return false;
+    if(!cm_phone_base()||($notices&&($c['notices']??false)!==true))return false;
     if($notices&&(!is_int($c['notice_limit']??null)||$c['notice_limit']<1))return false;
-    $test=cfg('dev')&&cm_cfg('test')===true&&cm_cfg('http') instanceof Closure;
-    return ($test||(!cfg('dev')&&CM_CANONICAL&&cm_cfg('network')===true&&(PHP_SAPI==='cli'||is_https())))
-        &&extension_loaded('openssl')&&PHP_INT_SIZE>=8
-        &&is_int($c['daily_limit']??null)&&$c['daily_limit']>0
-        &&is_string($c['login']??null)&&filter_var($c['login'],FILTER_VALIDATE_EMAIL)
+    return is_string($c['login']??null)&&filter_var($c['login'],FILTER_VALIDATE_EMAIL)
         &&is_string($c['key']??null)&&trim($c['key'])!==''
         &&is_string($c['sign']??null)&&preg_match('/^[a-zA-Z0-9 ._-]{1,11}$/D',$c['sign'])&&trim($c['sign'])!=='';
 }
@@ -69,7 +73,7 @@ function cm_phone_recheck(string $password):array {
     $owner=cm_phone_owner();
     $allow=cm_tx(fn()=>rate_hit('phone:password:'.ip_hash(),10,900)&&rate_hit('phone:owner:'.$owner['id'],6,900));
     cm_require($allow,CM_PHONE_LIMIT);
-    cm_require(strlen($password)<=72&&password_verify($password,$owner['password']),'Проверьте текущий пароль от кабинета.');
+    cm_require(strlen($password)<=72&&!str_contains($password,chr(0))&&password_verify($password,$owner['password']),'Проверьте текущий пароль от кабинета.');
     return $owner;
 }
 function cm_phone_pending(string $purpose):?array {
@@ -83,8 +87,10 @@ function cm_phone_cancel():void {
         unset($_SESSION['phone_pending']);
     }
 }
-function cm_phone_request(string $input,string $purpose,string $password='',bool $agree=false):void {
-    cm_require(cm_phone_enabled(),CM_PHONE_UNAVAILABLE);
+function cm_phone_request(string $input,string $purpose,string $password='',bool $agree=false,bool $call=false,string $scope=''):void {
+    $method=$call?'call':'sms';
+    $scope=$call?$scope:'';
+    cm_require(cm_phone_method_enabled($method,$scope),CM_PHONE_UNAVAILABLE);
     cm_require(!cm_phone_pending($purpose),'Сначала отмените предыдущий запрос.');
     $binding=$purpose==='bind';
     cm_require(($binding&&$agree)||($purpose==='login'&&empty($_SESSION['client'])),'Подтвердите привязку номера.');
@@ -93,7 +99,7 @@ function cm_phone_request(string $input,string $purpose,string $password='',bool
     $owner=$binding?cm_phone_recheck($password):null;
     $id=cm_id();$until=time()+300;$browser=cm_phone_browser();
     $lookup=cm_phone_hash('lookup',$phone);
-    $ok=cm_tx(function()use($id,$purpose,$browser,$lookup,$owner,$phone,$until){
+    $ok=cm_tx(function()use($id,$purpose,$browser,$lookup,$owner,$phone,$until,$method,$scope){
         if(!rate_hit('phone:ip:'.ip_hash(),12,1800)||!rate_hit('phone:browser:'.$browser,5,1800))return false;
         if($owner){
             $current=cm_phone_owner();
@@ -103,18 +109,20 @@ function cm_phone_request(string $input,string $purpose,string $password='',bool
         // Unknown numbers, collisions, throttled numbers and accepted requests share one screen.
         if(!rate_hit('phone:minute:'.$lookup,1,59)||!rate_hit('phone:half:'.$lookup,4,1800)||
             !rate_hit('phone:day:'.$lookup,10,86400))return true;
+        if($method==='call'&&!rate_hit('phone:call:'.$lookup,3,86400))return true;
         $found=q_one('SELECT c.id,c.generation FROM cm_phone_link l JOIN cm_customer c ON c.id=l.customer WHERE l.lookup=? AND c.verified=1',[$lookup]);
         if((bool)$owner===(bool)$found)return true;
         $c=$owner??$found;
         q_ins('cm_phone_challenge',['id'=>$id,'purpose'=>$purpose,'customer'=>$c['id'],'generation'=>$c['generation'],
-            'lookup'=>$lookup,'sealed'=>cm_phone_seal($phone,$c['id']),'browser'=>$browser,'expires'=>$until]);
-        cm_notice_add("phone_code:$id",$c['id'],'sms',$purpose,null,$until);
+            'lookup'=>$lookup,'sealed'=>cm_phone_seal($phone,$c['id']),'browser'=>$browser,'expires'=>$until,'method'=>$method,'call_scope'=>$scope]);
+        $notice=cm_notice_add("phone_code:$id",$c['id'],$method,$purpose,null,$until);
+        if($method==='call')q('UPDATE cm_notice SET terms=? WHERE id=?',[cm_cfg('phone')['call']['policy_version'],$notice]);
         cm_queue('phone_code',"phone_code:$id",['id'=>$id]);
         return true;
     });
     cm_require($ok,CM_PHONE_LIMIT);
     cm_phone_cancel();
-    $_SESSION['phone_pending']=compact('id','purpose','until')+['mask'=>'•••• '.substr($phone,-4)];
+    $_SESSION['phone_pending']=compact('id','purpose','until','method')+['mask'=>'•••• '.substr($phone,-4)];
 }
 function cm_phone_current(string $id,string $state):?array {
     return q_one("SELECT p.* FROM cm_phone_challenge p JOIN cm_customer c ON c.id=p.customer
@@ -123,14 +131,17 @@ function cm_phone_current(string $id,string $state):?array {
         OR (p.purpose='login' AND EXISTS (SELECT 1 FROM cm_phone_link l WHERE l.lookup=p.lookup AND l.customer=c.id)))",
         [$id,$state,time()]);
 }
-function cm_phone_reserve(bool $notice=false):bool {
+function cm_phone_reserve(bool $notice=false,bool $call=false):bool {
     $day=gmdate('Y-m-d',time()+10800);
     $cfg=cm_cfg('phone');
-    $q=q_one('SELECT * FROM cm_phone_quota WHERE day=?',[$day])??['attempts'=>0,'notices'=>0];
+    $q=q_one('SELECT * FROM cm_phone_quota WHERE day=?',[$day])??['attempts'=>0,'notices'=>0,'calls'=>0];
     if($q['attempts']>=$cfg['daily_limit']||($notice&&$q['notices']>=$cfg['notice_limit']))return false;
-    q('INSERT INTO cm_phone_quota(day,attempts,notices) VALUES(?,1,?)
-        ON CONFLICT(day) DO UPDATE SET attempts=attempts+1,notices=notices+excluded.notices',[$day,(int)$notice]);
-    if($q['attempts']+1===(int)ceil($cfg['daily_limit']*0.8))cm_log('Использовано 80% дневного лимита SMS',$day);
+    if($call&&($notice||$q['calls']>=($cfg['call']['daily_limit']??0)||!rate_hit('phone:provider:call',90,60)))return false;
+    q('INSERT INTO cm_phone_quota(day,attempts,notices,calls) VALUES(?,1,?,?)
+        ON CONFLICT(day) DO UPDATE SET attempts=attempts+1,notices=notices+excluded.notices,calls=calls+excluded.calls',
+        [$day,(int)$notice,(int)$call]);
+    if($q['attempts']+1===(int)ceil($cfg['daily_limit']*0.8))cm_log('Использовано 80% дневного лимита SMS и звонков',$day);
+    if($call&&$q['calls']+1===(int)ceil($cfg['call']['daily_limit']*0.8))cm_log('Использовано 80% дневного лимита звонков',$day);
     return true;
 }
 function cm_phone_send(string $phone,string $text):void {
@@ -155,7 +166,8 @@ function cm_phone_code_attempt(string $id):bool {
     $row=cm_tx(function()use($id){
         $p=cm_phone_current($id,'queued');
         if(!$p)return null;
-        if(!cm_phone_enabled()||!cm_phone_reserve()){
+        if(!cm_phone_method_enabled($p['method'],$p['call_scope'])||$p['expires']<=time()+20||
+            !cm_phone_reserve(false,$p['method']==='call')){
             q('DELETE FROM cm_phone_challenge WHERE id=?',[$id]);
             return null;
         }
@@ -166,7 +178,8 @@ function cm_phone_code_attempt(string $id):bool {
     $code=(string)random_int(100000,999999);
     $label=$row['purpose']==='bind'?'привязки телефона':'входа';
     try{
-        cm_phone_send(cm_phone_open($row),"AVTO-M. Код $label: $code. Никому не сообщайте.");
+        if($row['method']==='call')cm_phone_call_send(cm_phone_open($row),$code,$row['call_scope']);
+        else cm_phone_send(cm_phone_open($row),"AVTO-M. Код $label: $code. Никому не сообщайте.");
     }catch(Throwable $e){
         q('DELETE FROM cm_phone_challenge WHERE id=?',[$id]);
         throw $e;
@@ -182,14 +195,15 @@ function cm_phone_change(int $customer,bool $bind):int {
     return (int)q_val('SELECT generation FROM cm_customer WHERE id=?',[$customer]);
 }
 function cm_phone_verify(string $purpose,string $code):array {
-    cm_require(cm_phone_enabled(),CM_PHONE_UNAVAILABLE);
+    cm_require(cm_phone_available(),CM_PHONE_UNAVAILABLE);
     $pending=cm_phone_pending($purpose);
     cm_require($pending,CM_PHONE_WRONG);
     $id=$pending['id'];$browser=cm_phone_browser();
     $result=cm_tx(function()use($id,$browser,$purpose,$code){
         if(!rate_hit('phone:verify:'.ip_hash(),30,900)||!rate_hit('phone:check:'.$browser,15,900))return false;
         $p=cm_phone_current($id,'ready');
-        if(!$p||!hash_equals($p['browser'],$browser)||$p['purpose']!==$purpose)return null;
+        if(!$p||!hash_equals($p['browser'],$browser)||$p['purpose']!==$purpose||
+            !cm_phone_method_enabled($p['method'],$p['call_scope']))return null;
         if(!preg_match('/^\d{6}$/D',$code)||!hash_equals($p['digest'],cm_phone_hash('code',$id.$browser.$code))){
             if($p['tries']>=4)q('DELETE FROM cm_phone_challenge WHERE id=?',[$id]);
             else q('UPDATE cm_phone_challenge SET tries=tries+1 WHERE id=?',[$id]);

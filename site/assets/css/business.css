@@ -236,3 +236,17 @@ html[data-theme="dark"] .cm a.cm-button.cm-primary,.cm a.cm-button.cm-primary {c
   .cm .biz-watch-table td small {margin-top:0}
   .cm .biz-watch-table details[open] {text-align:left}
 }
+.biz-api-fields {margin:12px 0}
+.biz-api-lines td:not(:first-child),.biz-api-lines th:not(:first-child) {text-align:right;font-variant-numeric:tabular-nums}
+.cm .biz-api-lines {margin-block:14px}
+@media(max-width:760px){
+  .cm .biz-api-fields .cm-field:has([name=payout]),.cm .biz-filters .cm-field:has([name=rate_state]) {grid-column:1/-1}
+  .cm .biz-api-lines td:first-child {display:block;color:var(--cm-text)}
+  .cm .biz-api-lines td:first-child::before {display:none}
+  .cm .biz-api-lines td:first-child span {font-weight:600}
+  .cm .biz-price-list td[data-title="Маржа"]>span {text-align:right}
+  .cm .biz-price-list>.cm-actions {gap:12px}
+}
+@media(min-width:761px) and (max-width:1180px){
+  .cm .biz-api-fields>.cm-field:has([name=payout]) {grid-column:span 2}
+}

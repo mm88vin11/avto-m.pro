@@ -36,7 +36,11 @@ function cm_ozon_method_row($row):array {
 }
 function cm_ozon_selection(string $key,array $api,string $revision):?array {
     $s=$_SESSION['cm_ozon_selection']??[];
-    if(!$s||$s['expires']<time()||$s['key']!==$key||$s['revision']!==$revision
+    if($s&&$s['expires']<time()){
+        unset($_SESSION['cm_ozon_selection']);
+        return null;
+    }
+    if(!$s||$s['key']!==$key||$s['revision']!==$revision
         ||$s['route']!==hash('sha256',cm_json($api)))return null;
     return $s;
 }
@@ -174,6 +178,11 @@ function cm_ozon_inbound_read(array $ctx,string $waybill):array {
         cm_require($time<=$status_at&&(!isset($events[$time])||$events[$time]===$code),
             'Статус и история Ozon расходятся. Повторите сверку позже.');
         $events[$time]=$code;
+    }
+    foreach($events as $code){
+        if(in_array($code,['received','written_off','utilized'],true)){
+            cm_require($code===$status,'История содержит другой итог возврата. Сверьте его в Ozon.');
+        }
     }
     return compact('kind','created','status','status_at','events');
 }
