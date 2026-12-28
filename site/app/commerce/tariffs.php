@@ -18,6 +18,9 @@ const CM_TARIFF_SERVICE=[
 ];
 
 function cm_tariff_stamp(string $m,int $shop):string {
+    // The owner can change this account in another request while the API call is in flight.
+    unset($GLOBALS['avtom_settings_cache'][$shop ? "shop.$shop.mp_api" : 'mp_api']);
+    cm_conn_read(true);
     $feed=cm_feed($m,$shop);
     $cfg=mp_api_for_shop($shop);
     $key=match($m){
@@ -28,6 +31,16 @@ function cm_tariff_stamp(string $m,int $shop):string {
     };
     cm_require(!array_filter($key,static fn($v)=>!is_scalar($v)||trim((string)$v)===''),'Подключите ключи выбранного магазина.');
     return hash('sha256',cm_json([$m,$shop,$key]));
+}
+function cm_tariff_scope(string $stamp,string $binding):string {
+    return hash('sha256',cm_json([$stamp,$binding]));
+}
+function cm_tariff_basis(array $fees):int {
+    $basis=(int)($fees['tariff_detail']['basis']??0);
+    if($basis>0)return $basis;
+    // Older Market calculations stored the trial price outside of the service breakdown.
+    if(!empty($fees['tariff_at'])&&($fees['market']??'')==='ym'&&($fees['price']??'')!=='')return cm_cents($fees['price']);
+    return 0;
 }
 function cm_tariff_cycle_key(string $m,array $v):string {
     if($m!=='ym')return '';
@@ -90,6 +103,11 @@ function cm_tariff_quote(string $m,array $row):array {
         }
         $fees=['commission'=>cm_decimal($commission)];
         $meta=['offer'=>$row['offer_id']];
+        if(isset($row['price']['price'])){
+            cm_require(in_array($row['price']['currency_code']??'RUB',['RUB','RUR'],true),'Проверьте валюту цены Ozon. Нужны рубли.');
+            $meta['basis']=cm_tariff_money($row['price']['price']);
+            cm_require($meta['basis']>0,'Нет действующей цены Ozon. Сверьте цену в кабинете.');
+        }
     }else{
         $items=$row['tariffs']??[];
         cm_require(is_array($items)&&$items&&count($items)<=200,'Нет полного расчёта услуг Маркета.');
@@ -226,8 +244,13 @@ function cm_tariff_cycle(?int $now=null):int {
     $saved=0;
     // No HTTP inside a write transaction. Limit each write group so checkout can interleave.
     foreach(array_chunk($rows,10) as $group){
-        $saved+=cm_tx(static function()use($group,$work,$result,$fail,$retry,$pause,$now,$channel,$nonce,$gate,$split){
+        $saved+=cm_tx(static function()use($group,$work,$result,$fail,$retry,$pause,$now,$channel,$nonce,$gate,$split,$m,$shop){
             if(q_val('SELECT nonce FROM cm_rate_lock WHERE channel=?',[$channel])!==$nonce)return 0;
+            $account=null;
+            if($fail===''){
+                try{$account=cm_tariff_stamp($m,$shop);}
+                catch(DomainException|RuntimeException){/* Pause without writing an unverified quote. */}
+            }
             $current=cm_rate_scopes($channel,array_column($group,'product'));
             $n=0;
             foreach($group as $row){
@@ -236,7 +259,9 @@ function cm_tariff_cycle(?int $now=null):int {
                 if($fresh!==$row)continue;
                 $note=$pause[$id]??($fail!==''?$fail:($result[$id]['note']??''));
                 $paused=isset($pause[$id])||($fail!==''&&!$retry);
-                if($row['scope']!==''&&($current[$id]['digest']??null)!==$row['scope']){
+                if($fail===''&&$account!==$row['stamp']){
+                    $paused=true;$note='Изменился магазин. Проверьте подключение и заново запросите тариф.';
+                }elseif(!isset($current[$id])||($row['scope']!==''&&$current[$id]['digest']!==$row['scope'])){
                     $paused=true;$note='Изменилась привязка во время проверки. Сверьте магазин и параметры тарифа.';
                 }
                 $fees=null;
@@ -245,6 +270,8 @@ function cm_tariff_cycle(?int $now=null):int {
                         cm_require(isset($result[$id]['quote']),'Тариф отсутствует. Сверьте параметры товара.');
                         $fees=array_replace($work[$id],$result[$id]['quote']);
                         $fees['tariff_at']=$now;
+                        $fees['tariff_scope']=cm_tariff_scope($account,$current[$id]['digest']);
+                        $fees['market']=$m;$fees['shop']=$shop;
                         cm_fin_rate($fees);
                     }catch(DomainException $e){$fees=null;$note=cm_safe($e);}
                 }
@@ -282,6 +309,8 @@ function cm_tariff_cycle(?int $now=null):int {
 function cm_tariff_buckets(array $fees,int $qty,int $gross):array {
     $amount=cm_cents($fees['logistics']??0);
     $detail=$fees['tariff_detail']??[];
+    if(($detail['market']??'')==='ozon'&&!empty($detail['basis']))
+        cm_require($gross===$detail['basis']*$qty,'Цена в заказе отличается от цены расчёта Ozon. Уточните услуги по отчёту магазина.');
     if(($detail['market']??'')!=='ym')return ['shipping'=>$amount*$qty];
     cm_require(!empty($detail['basis'])&&$gross===$detail['basis']*$qty,'Цена в заказе отличается от цены расчёта Маркета. Уточните услуги по отчёту магазина.');
     $out=[];

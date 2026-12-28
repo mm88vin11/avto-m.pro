@@ -103,7 +103,10 @@ function cm_sync_cycle(int $seconds=30):int {
             if(empty($c[$kind]))continue;
             $name=$key.'.'.$kind;
             $last=q_one('SELECT * FROM cm_sync WHERE name=?',[$name]);
-            $interval=($last['error']??'')!==''?300:(!empty($last['cursor'])?30:($kind==='order'?60:300));
+            $error=$last['error']??'';
+            // A row issue must not delay subsequent pages by five minutes. Transport failures still back off.
+            $continue=$kind==='order'&&$error!==''&&$error===(json_decode($last['cursor']??'',true)['incomplete']??null);
+            $interval=$error!==''&&!$continue?300:(!empty($last['cursor'])?30:($kind==='order'?60:300));
             $due=($last['updated']??0)+$interval;
             if($due<=time())$streams[]=['name'=>$name,'due'=>$due,'kind'=>$kind,'market'=>$match[1],'shop'=>(int)$match[2]];
         }

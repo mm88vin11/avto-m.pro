@@ -33,3 +33,28 @@ html[data-theme=dark] .cm .cn-nav a:not([aria-current]):not(:hover),html[data-th
   .cm .cn-stats :is(b,a) {font-size:17px}
   .cm .cn-form .cm-grid {grid-template-columns:1fr}
 }
+.cm .trial-line{display:grid;grid-template-columns:minmax(0,1fr) 104px;align-items:end;gap:12px}
+.cm .trial-line>*{min-width:0}
+.cm .trial-line>.cm-button svg{display:none}
+.cm .trial-line.trial-multi{grid-template-columns:minmax(0,1fr) 104px auto}
+.cm .trial-stock{font-variant-numeric:tabular-nums}
+.cm .trial-stock :is(.trial-head,.trial-record){display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(82px,13%));gap:12px;align-items:center;padding-block:12px;border-bottom:1px solid var(--line)}
+.cm .trial-record>*{min-width:0}
+.cm .trial-stock :is(.trial-head,.trial-record)>:not(:first-child){text-align:right}
+.cm .trial-record strong{color:var(--cm-accent)}
+.cm .trial-record [role="cell"] small{display:none}
+.cm .trial-head,.cm .trial-record small{font-size:14px;font-weight:470;color:var(--cm-text)}
+.cm #trial-result .cm-sheet{margin-top:16px}
+.cm #trial-result .cm-row small,.cm .trial-record [role="rowheader"] small{display:block}
+@media(max-width:760px){
+  .cm .trial-line{grid-template-columns:minmax(0,1fr) 76px;gap:8px}
+  .cm .trial-line.trial-multi{grid-template-columns:minmax(0,1fr) 66px 44px}
+  .cm .trial-line>.cm-button{width:44px;min-width:44px;padding:0;justify-self:end}
+  .cm .trial-line>.cm-button span{display:none}
+  .cm .trial-line>.cm-button svg{display:block}
+  .cm .trial-stock .trial-head{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}
+  .cm .trial-stock .trial-record{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 4px}
+  .cm .trial-record [role="rowheader"]{grid-column:1/-1}
+  .cm .trial-stock .trial-record>[role="cell"]{text-align:left}
+  .cm #trial-result .trial-record [role="cell"] small{display:block;font-size:13px}
+}

@@ -16,7 +16,7 @@ $help=match($market){
     'ym'=>'Укажите размеры упаковки и пробную цену. В поле «Логистика» попадёт сумма услуг Маркета на одну единицу, включая комиссию и приём платежа. Поля комиссии и эквайринга обнулятся. Не добавляйте те же услуги второй раз.'
 };
 ?>
-<details <?= $load&&($load['paused']||$load['note'])||isset($result['fees']['tariff_at'])||($why&&($_POST['task']??'')==='tariff')?'open':'' ?>>
+<details <?= $r['status']==='stale'||$load&&($load['paused']||$load['note'])||isset($result['fees']['tariff_at'])||($why&&($_POST['task']??'')==='tariff')?'open':'' ?>>
 <summary>Тарифы по API <?= isset($stored['tariff_at'])?'· '.cm_time($stored['tariff_at']):'' ?></summary>
 <p><?= $help ?></p>
 <div class="biz-fields biz-api-fields">
@@ -29,8 +29,11 @@ $help=match($market){
 <?php if($r['current']&&$r['current']!==$detail['basis']): ?>
 <p class="cm-warning">Цена продажи отличается от пробной. Для проверки текущей маржи укажите <?= cm_rub($r['current']) ?> и нажмите «Загрузить тарифы».</p>
 <?php endif ?>
-<?php elseif($market==='ozon'&&!isset($detail['services']['fbs_first_mile_max_amount'])): ?>
+<?php elseif($market==='ozon'): ?>
+<?php if(!empty($detail['basis'])): ?><p data-tariff-basis="<?= (int)$detail['basis'] ?>">Ozon рассчитал удержания для цены <b><?= cm_rub($detail['basis']) ?></b>. После изменения цены повторно загрузите тарифы.</p><?php endif ?>
+<?php if(!isset($detail['services']['fbs_first_mile_max_amount'])): ?>
 <p class="cm-notice">Ozon не указал первую милю. Если за неё есть плата, добавьте её в «Прочие затраты».</p>
+<?php endif ?>
 <?php endif ?>
 <?php if($market!=='ym'): ?><p>Комиссия FBS · <b><?= h(str_replace('.',',',$stored['commission'])) ?>%</b></p><?php endif ?>
 <?php if(!empty($detail['services'])): ?>

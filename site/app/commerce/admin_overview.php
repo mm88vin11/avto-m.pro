@@ -12,6 +12,7 @@ $network=cm_cfg('network')===true&&!cm_cfg('network_lock');
 ?>
 <div class="cm-row op-intro">
     <p><?= h(date('d.m.Y').' · '.date('H:i').' мск') ?> · Собственный склад</p>
+    <?php if(is_owner()): ?><a href="<?= cm_page('orders') ?>?unified=1">Все заказы и склады</a><?php endif ?>
     <a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a>
 </div>
 <section class="cm-sheet op-volume">

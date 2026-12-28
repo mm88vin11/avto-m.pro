@@ -76,6 +76,8 @@ if(!$pid){
     echo '</div><table><thead><tr><th>Товар</th><th>Закупка</th><th>Цена</th><th>Медиана</th><th>Маржа</th><th>Рекомендация</th></tr></thead><tbody>';
     foreach($onPage as $id=>$r){
         $m=$r['calc'];$st=$r['status'];
+        $basis=cm_tariff_basis($r['fees']);
+        $unverified=$basis&&$m&&$basis!==$m['recommended'];
         echo '<tr><td data-title="Товар"><div class="cm-actions"><label class="cm-check"><input data-price-row type="checkbox" name="ids['.$id.']" value="1" aria-label="'.h($r['sku']).'"></label><div><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.h($r['sku']).'</a><small>'.h($r['title']).'</small>';
         if(isset($autoRules[$id])){
             $rule=$autoRules[$id];
@@ -84,14 +86,15 @@ if(!$pid){
         }
         echo '</div></div></td>';
         foreach(['Закупка'=>'cost','Цена'=>'current','Медиана'=>'median'] as $title=>$k)echo '<td data-title="'.$title.'">'.cm_rub($r[$k]?:null).'</td>';
-        echo '<td data-title="Маржа" class="'.(in_array($st,['below','loss'])?'cm-negative':'').'"><span>'.($m&&$r['current']?str_replace('.',',',$m['margin']).'%':'—').'<small>'.CM_FIN_STATUSES[$st].'</small></span></td><td data-title="Рекомендация"><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.($m?cm_rub($m['recommended']):'Рассчитать').'</a></td></tr>';
+        echo '<td data-title="Маржа" class="'.(in_array($st,['below','loss'])?'cm-negative':'').'"><span>'.($m&&$r['current']?str_replace('.',',',$m['margin']).'%':'—').'<small>'.CM_FIN_STATUSES[$st].'</small></span></td><td data-title="Рекомендация"><a href="'.$costUrl(['sku'=>$r['sku']]).'">'.($unverified?'Сверить тариф':($m?cm_rub($m['recommended']):'Рассчитать')).'</a></td></tr>';
     }
     echo '</tbody></table></form><div class="cm-actions">';
     foreach([-1=>'Назад',1=>'Далее'] as $i=>$text)if($page+$i>0&&($page+$i-1)*$size<count($rows))echo '<a href="'.$costUrl(['page'=>$page+$i]+$filters).'">'.$text.'</a>';
     echo '</div></section>';return;
 }
 $r=cm_fin_one($pid,$channel);$parts=cm_cost($pid);
-$fees=$result['fees']??($r['fees']?:($plan?:['sources'=>array_keys(array_filter($r['quotes'],fn($q)=>$q['used']))]));
+$revision=cm_fin_revision($r,$channel);
+$fees=$r['fees']?:($plan?:['sources'=>array_keys(array_filter($r['quotes'],fn($q)=>$q['used']))]);
 $load=q_one('SELECT * FROM cm_rateload WHERE product=? AND channel=?',[$pid,$channel]);
 if($apiRates&&!$why){
     $src=cm_rate_scopes($channel,[$pid])[$pid];
@@ -110,7 +113,7 @@ if($apiRates&&!$why){
         }catch(DomainException){}
     }
 }
-if($why&&in_array($_POST['task']??'',['estimate','tariff'],true))$fees=$_POST+['sources'=>[]]+$fees;
+if($why&&($_POST['calc_rev']??null)===$revision&&in_array($_POST['task']??'',['estimate','tariff'],true))$fees=$_POST+['sources'=>[]]+$fees;
 echo '<div class="cm-row"><a href="'.$costUrl([]).'">← Все цены</a><form method="get" class="cm-actions">'.cm_hidden('sku',$sku).cm_select('channel','Канал продаж',$ch,$channel).cm_button('Открыть расчёт',false).'</form></div>';
 echo '<section class="cm-sheet"><details'.(!empty($_GET['find'])?' open':'').'><summary>Состав и закупка'.($parts['rows']?' · '.cm_rub($parts['cost']).' · доступно '.$parts['capacity'].' компл.':' у поставщиков').'</summary>';
 foreach($parts['rows'] as $part)echo '<div class="cm-row"><div>'.h($part['sku'].' · '.$part['name']).'</div><span>'.$part['units'].' шт. × '.cm_rub($part['cost']).'</span><strong>'.cm_rub($part['units']*$part['cost']).'</strong>'.cm_form('part',['id'=>$pid,'offer'=>$part['id'],'units'=>0],'').cm_end('Убрать',false).'</div>';
@@ -123,17 +126,19 @@ else echo '<a href="/admin/commerce/suppliers">Добавить предложе
 echo '</details></section>';
 if($parts['stale'])echo '<p class="cm-warning">Закупочные цены устарели. Обновите прайс перед переоценкой.</p>';
 if(!empty($load['note']))echo '<p class="cm-warning">'.h($load['note']).'</p>';
-$initial=$result['values']??null;
+if($r['status']==='stale'&&$r['reason'])echo '<p class="cm-warning">'.h($r['reason']).'</p>';
+$initial=null;
 if(!$initial&&$r['fees'])try{$initial=cm_fin_simulate($r,$r['fees']);}catch(DomainException $e){cm_empty($e->getMessage());}
+if($initial&&(cm_tariff_basis($r['fees'])||$r['status']==='stale'))$initial['discount']=null;
 ?>
 <section class="cm-sheet">
 <div class="cm-row"><h2>Экономика одной продажи</h2><a class="cm-button" href="<?= $costUrl(['sku'=>$sku,'plan'=>1]) ?>">Сравнить магазины и скидки</a><strong>Цена сейчас · <?= cm_rub($r['current']?:null) ?></strong></div>
-<?= cm_form('estimate',['id'=>$pid,'channel'=>$channel,'calc_rev'=>hash('sha256',q_val('SELECT fees FROM cm_price WHERE product=? AND channel=?',[$pid,$channel])??'')],'cm-stack biz-calc') ?>
+<?= cm_form('estimate',['id'=>$pid,'channel'=>$channel,'calc_rev'=>$revision],'cm-stack biz-calc') ?>
 <div class="biz-report">
-<?php foreach(['recommended'=>'Рекомендуемая цена','profit'=>'Прибыль с продажи','margin'=>'Маржа','roi'=>'Прибыль к закупке'] as $k=>$label)
+<?php foreach(['recommended'=>cm_tariff_basis($r['fees'])||$r['status']==='stale'?'Пробная оценка цены':'Рекомендуемая цена','profit'=>'Прибыль с продажи','margin'=>'Маржа','roi'=>'Прибыль к закупке'] as $k=>$label)
     echo '<div><small>'.$label.'</small><strong data-sum="'.$k.'">'.($initial?(in_array($k,['margin','roi'])?str_replace('.',',',$initial[$k]).'%':cm_rub($initial[$k])):'—').'</strong></div>'; ?>
 </div>
-<p data-calc-help class="cm-quiet">Проверьте условия и сохраните расчёт.</p>
+<p data-calc-help <?= $r['status']==='stale'?'data-expired':'' ?> class="cm-quiet">Проверьте условия и сохраните расчёт.</p>
 <div class="biz-fields">
 <?php if($parts['rows'])echo cm_field('cost','Закупка комплекта, ₽',cm_decimal($parts['cost']),'money',true,'readonly');
 else echo cm_field('cost','Закупка, ₽',$fees['cost']??'','money'); ?>

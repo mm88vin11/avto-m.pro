@@ -185,7 +185,8 @@ function cm_fin_export(string $tab,array $q):never {
         $lines=[['Артикул','Товар','Закупка','Цена','Медиана','Минимум','Рекомендация','Прибыль','Маржа %','Статус']];
         foreach(cm_fin_filtered($q) as $r){
             $a=$r['calc'];
-            $lines[]=[$r['sku'],$r['title'],$r['cost']?cm_decimal($r['cost']):'',$r['current']?cm_decimal($r['current']):'',$r['median']?cm_decimal($r['median']):'',$a?cm_decimal($a['minPrice']):'',$a?cm_decimal($a['recommended']):'',$a&&$r['current']?cm_decimal($a['profit']):'',$a&&$r['current']?$a['margin']:'',CM_FIN_STATUSES[$r['status']]];
+            $basis=cm_tariff_basis($r['fees']);
+            $lines[]=[$r['sku'],$r['title'],$r['cost']?cm_decimal($r['cost']):'',$r['current']?cm_decimal($r['current']):'',$r['median']?cm_decimal($r['median']):'',$a&&(!$basis||$basis===$a['minPrice'])?cm_decimal($a['minPrice']):'',$a&&(!$basis||$basis===$a['recommended'])?cm_decimal($a['recommended']):'',$a&&$r['current']?cm_decimal($a['profit']):'',$a&&$r['current']?$a['margin']:'',CM_FIN_STATUSES[$r['status']]];
         }
     }
     private_headers();header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename="avtom-'.$tab.'.csv"');

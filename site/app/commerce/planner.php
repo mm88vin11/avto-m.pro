@@ -48,14 +48,23 @@ function cm_plan_sale(array $r,array $params):array {
             if($pre<=1000000000)$required=$pre;
         }catch(DomainException $e){/* A very large profit goal can be out of range even when this sale is valid. */}
     }
-    $safePrice=max($unit['safeFloor'],$unit['markupPrice'],!empty($fees['ignore_median'])?0:($r['median']??0));
+    // A lower discounted price may be valid while an intervening kopeck fails the margin goal.
+    // The displayed "up to" limit must hold for every smaller discount from the original price.
+    $initial=$base===$net?$unit:cm_margin($cost,$base,$fees,$r['median']);
+    $policy=max($unit['markupPrice'],!empty($fees['ignore_median'])?0:($r['median']??0));
+    $safePrice=max($initial['safeFloor'],$policy);
     $available=max(0,(int)($r['stock']['sale_qty']??$r['stock']['qty']??0)-(int)($r['stock']['buffer']??0));
     $short=isset($r['stock']['qty'])?max(0,$count-$available):null;
-    $maxPct=$base>=$safePrice?intdiv(($base-$safePrice)*10000,$base):null;
+    $maxPct=$initial['goalMet']&&$base>=$safePrice?intdiv(($base-$safePrice)*10000,$base):null;
     $meets=$profit>=$params['target'];
-    $unitMeets=$unit['goalMet']&&$net>=$safePrice;
-    $sensitive=($fees['market']??'')==='ym'&&!empty($fees['tariff_at'])&&($fees['price']??'')!==''&&cm_cents($fees['price'])!==$net;
-    return compact('cost','base','net','revenue','invested','profit','margin','contribution','volume','required','maxPct','meets','short','unit','unitMeets','sensitive');
+    $unitMeets=$unit['goalMet']&&$net>=$policy;
+    $basis=cm_tariff_basis($fees);
+    $sensitive=$basis>0&&$basis!==$net;
+    if($basis){
+        $maxPct=null;
+        if($required!==null&&$required-cm_charge($required,$params['discount'])!==$basis)$required=null;
+    }
+    return compact('basis','cost','base','net','revenue','invested','profit','margin','contribution','volume','required','maxPct','meets','short','unit','unitMeets','sensitive');
 }
 function cm_plan_matrix(int $id,string $primary,array $params):array {
     $shops=cm_channels_list();
@@ -114,7 +123,8 @@ function cm_plan_action(array $v,string $actor):array {
 }
 function cm_price_day_write(array $r,string $channel):void {
     $date=cm_fin_date(date('Y-m-d'));
-    $usable=$r['status']!=='stale'&&!$r['stale'];
+    $basis=cm_tariff_basis($r['fees']);
+    $usable=$r['status']!=='stale'&&!$r['stale']&&(!$basis||$basis===($r['calc']['recommended']??null));
     $sources=array_map(fn($q)=>['price'=>$q['price'],'used'=>$q['used'],'at'=>$q['at'],'stale'=>$q['stale']],$r['quotes']);
     q('INSERT INTO cm_price_day(product,day,channel,current,cost,median,safe_price,sources,sampled)
         VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(product,channel,day) DO UPDATE SET current=excluded.current,cost=excluded.cost,

@@ -385,7 +385,7 @@ $cfg['channels']['wb.0']['warehouse']=999;
 $link=q_val("SELECT id FROM cm_link WHERE market='wb' AND product=?",[$pid]);
 reject(fn()=>cm_stock_send(['link'=>$link,'revision'=>q_val('SELECT revision FROM cm_stock WHERE product=?',[$pid])]));
 reject(fn()=>cm_link($pid,'wb',0,'0','0',true));
-foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','tariffs','checkout-guard','phone-call','dispatch','cashflow','stock-guard','settlement','placements','business-review','supplier-review','packages-wb'] as $suite){
+foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','tariffs','checkout-guard','phone-call','dispatch','cashflow','stock-guard','settlement','placements','business-review','supplier-review','trial','sale-audit','fee-review','unified-orders','packages-wb'] as $suite){
     $module=__DIR__.'/test-'.$suite.'.php';
     (static function($path){require $path;})($module);
 }

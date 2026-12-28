@@ -5,6 +5,8 @@ from pathlib import Path
 parser=argparse.ArgumentParser()
 parser.add_argument('--source', type=Path)
 parser.add_argument('--upgrade-from', type=Path)
+parser.add_argument('--unified-browser',action='store_true',help='Check the unified shop and marketplace order list')
+parser.add_argument('--trial-browser',action='store_true',help='Preview a stock sale without writes, including shared kits and repeat input')
 parser.add_argument('--buyer-browser',action='store_true',help='Run buyer isolation, ledger, garage and repeat order scenarios')
 parser.add_argument('--notifications-browser',action='store_true',help='Test notice status, reset and legacy access links')
 parser.add_argument('--queue-browser',action='store_true',help='Test owner queue filters and safe batch status refresh')
@@ -48,14 +50,14 @@ with tempfile.TemporaryDirectory(prefix='avtom_test_') as temp:
     else:install(src,site)
     (site/'app/config.php').write_text("""<?php return ['data_dir'=>dirname(__DIR__,2).'/data','site_url'=>'https://merchant.example.invalid','dev'=>true,'commerce'=>['test'=>true]];""")
     if args.upgrade_from:
-        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(!in_array(q_val('PRAGMA user_version'),[33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55],true))exit(2);
+        subprocess.run(php+['-r',"""require "app/lib/bootstrap.php";if(!in_array(q_val('PRAGMA user_version'),[33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56],true))exit(2);
 setting_save('upgrade_sentinel','keep');echo "Existing catalog ",q_val('SELECT count(*) FROM products'),PHP_EOL;"""],cwd=site,check=True)
         install(src,site)
     subprocess.run(php+[str(project/'tools/commerce-test.php'),'upgrade' if args.upgrade_from else 'clean'],cwd=site,check=True)
     subprocess.run(php+['app/jobs/commerce.php'],cwd=site,check=True)
     assert b'"schema": 56' in subprocess.check_output(php+['app/jobs/commerce.php','--check'],cwd=site)
 
-if args.browser or args.supply_browser or args.pick_browser or args.listing_browser or args.crm_browser or args.buyer_browser or args.notifications_browser or args.queue_browser or args.watch_browser or args.phone_call_browser or args.tariffs_browser or args.cashflow_browser or args.replies_browser or args.media_sets_browser:
+if args.browser or args.unified_browser or args.trial_browser or args.supply_browser or args.pick_browser or args.listing_browser or args.crm_browser or args.buyer_browser or args.notifications_browser or args.queue_browser or args.watch_browser or args.phone_call_browser or args.tariffs_browser or args.cashflow_browser or args.replies_browser or args.media_sets_browser:
     import secrets, socket, time
     with tempfile.TemporaryDirectory(prefix='avtom_test_') as tmp:
         root=Path(tmp)
@@ -93,6 +95,8 @@ q("DELETE FROM settings WHERE key='seed.photos_pending'");"""],input=pwd.encode(
             if args.cashflow_browser: runpy.run_path(str(project/'tools/cashflow-browser.py'),init_globals=options)
             if args.tariffs_browser: runpy.run_path(str(project/'tools/tariffs-browser.py'),init_globals=options)
             if args.media_sets_browser: runpy.run_path(str(project/'tools/media-sets-browser.py'),init_globals=options)
+            if args.unified_browser: runpy.run_path(str(project/'tools/unified-browser.py'),init_globals=options)
+            if args.trial_browser: runpy.run_path(str(project/'tools/trial-browser.py'),init_globals=options)
             if args.listing_browser: runpy.run_path(str(project/'tools/commerce-listing-browser.py'),init_globals=options)
             error=root/'data/error.log'
             assert not error.exists() or not error.stat().st_size,'PHP log contains errors'

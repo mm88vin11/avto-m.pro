@@ -60,16 +60,16 @@ try{
 <div><small><?= $caption ?></small><strong data-plan-total="<?= $key ?>" class="<?= $calc[$key]<0?'cm-negative':'' ?>"><?= $key==='margin'?str_replace('.',',',$calc[$key]).'%':cm_rub($calc[$key]) ?></strong></div>
 <?php endforeach ?>
 </div>
-<?php if($calc['sensitive']): ?><p class="cm-warning">Тариф Маркета получен для другой цены. Для точного сравнения обновите тариф.</p><?php endif ?>
+<?php if($calc['sensitive']): ?><p class="cm-warning">Расходы рассчитаны для цены <?= cm_rub($calc['basis']) ?>. Для точного сравнения обновите тариф.</p><?php endif ?>
 <?php if(!$calc['meets']): ?><p class="cm-warning">До цели по прибыли не хватает <?= cm_rub($params['target']-$calc['profit']) ?>.</p><?php endif ?>
 <?php if($calc['short']): ?><p class="cm-warning">Для плана не хватает <?= $calc['short'] ?> шт. на своём складе. <a href="/admin/commerce/purchase?q=<?= rawurlencode($sku) ?>">Проверить закупку</a></p><?php endif ?>
 <div class="cm-row"><span>После скидки за штуку</span><b><?= cm_rub($calc['net']) ?></b></div>
 <div class="cm-row"><span>Прибыль за штуку до общих расходов</span><b><?= cm_rub($calc['unit']['profit']) ?></b></div>
-<div class="cm-row"><span>Цена до скидки, чтобы получить <?= cm_rub($params['target']) ?> за партию</span><b><?= $calc['required']===null?'Выше лимита':cm_rub($calc['required']) ?></b></div>
+<div class="cm-row"><span>Цена до скидки, чтобы получить <?= cm_rub($params['target']) ?> за партию</span><b><?= $calc['required']===null?($calc['basis']?'Нужен тариф для новой цены':'Выше лимита'):cm_rub($calc['required']) ?></b></div>
 <?php if($calc['volume']===null): ?>
 <p>Каждая продажа уменьшает итог. Снизьте затраты или поднимите цену до увеличения объёма.</p>
 <?php elseif($calc['volume']): ?><div class="cm-row"><span>Продажи для покрытия расходов и цели при текущей скидке</span><b><?= $calc['volume'] ?> шт.</b></div><?php endif ?>
-<div class="cm-row"><span>Скидка с учётом наценки, целевой маржи и выбранной медианы</span><b><?= $calc['maxPct']===null?'Цена уже ниже порога':'до '.str_replace('.',',',cm_decimal($calc['maxPct'])).'%' ?></b></div>
+<div class="cm-row"><span>Скидка с учётом наценки, целевой маржи и выбранной медианы</span><b><?= $calc['maxPct']===null?($calc['basis']?'Нужен тариф после скидки':'Цена уже ниже порога'):'до '.str_replace('.',',',cm_decimal($calc['maxPct'])).'%' ?></b></div>
 <small>Порог скидки рассчитан для одной продажи. Расходы партии и цель по прибыли учитываются отдельно, в расчёте всей партии.</small>
 <details><summary>На что уйдёт выручка</summary>
 <?php

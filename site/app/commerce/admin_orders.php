@@ -1,6 +1,12 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+require_once __DIR__.'/unified_orders.php';
+if(isset($_GET['unified'])){
+    require __DIR__.'/admin_unified_orders.php';
+    return;
+}
+if($id)echo cm_unified_back($_GET,'store',$id);
 require_once __DIR__.'/dispatch_admin.php';
 if(isset($_GET['dispatch'])){
     cm_dispatch_board($_GET);
@@ -32,7 +38,9 @@ if($search!==''){
 }
 $orders=q_all("SELECT o.*,c.name,(SELECT batch FROM cm_pick_member WHERE sale=o.id AND active=1) batch, (SELECT SUM(qty) FROM cm_line WHERE sale=o.id) units FROM cm_order o LEFT JOIN cm_customer c ON o.customer=c.id WHERE ".implode(' AND ',$where)." ORDER BY o.id DESC LIMIT 41 OFFSET $offset",$params);
 ?>
-<div class="cm-actions"><a href="?dispatch=1">Контроль отгрузки</a><a href="?batch=0">Группы подбора · <?= q_val("SELECT COUNT(*) FROM cm_pick_batch WHERE state='open'") ?> в работе</a><a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a></div>
+<div class="cm-actions">
+<?php if(is_owner()): ?><a class="cm-button" href="?unified=1">Общая лента заказов</a><?php endif ?>
+<a href="?dispatch=1">Контроль отгрузки</a><a href="?batch=0">Группы подбора · <?= q_val("SELECT COUNT(*) FROM cm_pick_batch WHERE state='open'") ?> в работе</a><a href="<?= cm_page('fbo') ?>">Заказы со складов площадок</a></div>
 <section class="cm-sheet">
 <form class="cm-grid" method="get">
 <?= cm_field('q','Заказ, артикул или контакт',$search,'text',false).cm_select('market','Площадка',[''=>'Все площадки']+CM_MARKETS,$market).cm_select('state','Статус',[''=>'Все статусы','live'=>'Без отменённых']+CM_STATE,$state).cm_field('day','Оформлены за день',$date,'date',false).cm_select('pay','Оплата',[''=>'Все оплаты']+CM_PAY,$pay).cm_button('Найти заказы') ?>

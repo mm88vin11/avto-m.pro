@@ -101,10 +101,14 @@
     }
     const expenses=fixed+charge(p,rate), profit=p-cost-expenses, discount=profit>=charge(p,target)?Math.max(0,p-safeFloor):0;
     const quoted = form.querySelector('[data-tariff-basis]');
-    const ym = quoted && !(form.elements.manual_rates && form.elements.manual_rates.checked);
-    show({price:p,cost,expenses,reserve,profit,margin:100*profit/p,roi:100*profit/cost,median,recommended,markupPrice,minPrice,breakEven,discount},
-      ym && +quoted.dataset.tariffBasis!==p ? 'Изменилась цена. Запросите услуги Маркета ещё раз. Пока расчёт предварительный.' :
-      ym ? (profit<charge(p,target)?'Цена ниже цели. ':'')+'Перед скидкой проверьте тариф Маркета для новой цены.' :
+    const automatic = !form.elements.manual_rates?.checked;
+    const fixedQuote = quoted && automatic;
+    const stale = automatic && help.hasAttribute('data-expired');
+    const provider = form.elements.channel?.value.startsWith('ozon.') ? 'Ozon' : 'Маркета';
+    show({price:p,cost,expenses,reserve,profit,margin:100*profit/p,roi:100*profit/cost,median,recommended,markupPrice,minPrice,breakEven,discount:fixedQuote||stale?null:discount},
+      fixedQuote && +quoted.dataset.tariffBasis!==p ? 'Изменилась цена. Запросите тариф '+provider+' ещё раз. Пока расчёт предварительный.' :
+      stale ? 'Перед скидкой обновите данные. Пока расчёт предварительный.' :
+      fixedQuote ? (profit<charge(p,target)?'Цена ниже цели. ':'')+'Перед скидкой проверьте тариф '+provider+' для новой цены.' :
       profit<charge(p,target) ? 'Цена ниже целевой маржи. Проверьте рекомендацию и округление.' :
       'Целевая маржа достигнута. Скидка до '+fmt(discount)+' сохранит её.');
   }

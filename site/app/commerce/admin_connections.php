@@ -68,7 +68,7 @@ function cm_conn_category_ui(string $key,string $market,array $c):void {
     <?php
 }
 
-$sections=['general'=>'Сайт и очередь','channels'=>'Магазины','payments'=>'Оплата','delivery'=>'Доставка','services'=>'Поставщики и ИИ','check'=>'Диагностика'];
+$sections=['general'=>'Сайт и очередь','channels'=>'Магазины','payments'=>'Оплата','delivery'=>'Доставка','services'=>'Поставщики и ИИ','check'=>'Диагностика','trial'=>'Пробная продажа'];
 $section=cm_text($_GET['section']??'general',24);
 cm_require(isset($sections[$section]),'Выберите раздел настроек.');
 $key=cm_text($_GET['key']??'',64,true);
@@ -87,7 +87,9 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
     <span class="cn-status <?= $network?'cn-on':'' ?>"><?= $network?'Внешние запросы разрешены':'Внешние запросы выключены' ?></span>
     <a href="/admin/commerce/jobs">В очереди · <?= $pending ?></a>
 </div>
-<?php if($section==='check'):
+<?php if($section==='trial'):
+    require __DIR__.'/admin_trial.php';
+elseif($section==='check'):
     $report=cm_preflight(); ?>
     <section class="cm-sheet">
         <div class="cm-top"><h2>Проверка готовности</h2><a href="?section=check">Проверить ещё раз</a></div>
@@ -107,6 +109,7 @@ $pending=(int)q_val("SELECT count(*) FROM cm_job WHERE state IN ('pending','retr
             <ul class="cn-notes"><?php foreach($report['notes'] as $note)echo '<li>'.h($note).'</li>'; ?></ul>
         <?php else: ?><p class="cm-notice">Проблем в локальных настройках не найдено.</p><?php endif ?>
     </section>
+    <div class="cm-actions"><a class="cm-button" href="?section=trial">Проверить продажу без списания</a></div>
     <section class="cm-sheet"><h2>Последние изменения</h2>
         <?php $events=q_all("SELECT actor,target,created FROM cm_event WHERE event='Настройки продаж' ORDER BY id DESC LIMIT 10");
         if(!$events)cm_empty('Здесь появится история изменений настроек владельцем.');

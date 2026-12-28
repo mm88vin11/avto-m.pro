@@ -92,6 +92,12 @@ function cm_fin_catalog(array $products,string $channel='site.0'):array {
     $ttl=(int)cm_cfg('offer_ttl',86400);
     $rows=[];
     [$market,$shop]=explode('.',$channel);$source=$market==='ym'?'ymarket':$market;
+    $scopes=[];$sellerStamp=null;
+    if($plans&&in_array($market,['ym','ozon','wb'],true)){
+        try{$sellerStamp=cm_tariff_stamp($market,(int)$shop);}
+        catch(DomainException|RuntimeException){/* Manual fee calculations still work without a connected seller. */}
+        if($sellerStamp!==null)$scopes=cm_rate_scopes($channel,array_keys($plans));
+    }
     foreach($products as $id=>$p){
         $rule=$rules[$id]??$default;
         $fees=json_decode($plans[$id]['fees']??'[]',true)?:[];
@@ -124,8 +130,15 @@ function cm_fin_catalog(array $products,string $channel='site.0'):array {
                 $calc=cm_margin($cost,$current,$fees,$median);
                 if($current)$status=$calc['profit']<0?'loss':($calc['goalMet']?'good':'below');
                 else $status='unlisted';
-                $basis=$fees['tariff_detail']['basis']??0;
-                if($stale||(!empty($fees['tariff_at'])&&$fees['tariff_at']<time()-86400*2)||($basis&&$current&&$basis!==$current))$status='stale';
+                $basis=cm_tariff_basis($fees);
+                if(isset($fees['tariff_at'])){
+                    if(!isset($scopes[$id])||($fees['tariff_scope']??null)!==cm_tariff_scope($sellerStamp,$scopes[$id]['digest']))
+                        $reason='Сверьте магазин и привязку товара. Затем нажмите «Загрузить тарифы».';
+                    elseif($fees['tariff_at']<time()-172800)$reason='Тарифу больше двух суток. Нажмите «Загрузить тарифы».';
+                    elseif($basis&&$current&&$basis!==$current)$reason='Цена продажи изменилась. Сверьте цену и повторно загрузите тарифы.';
+                }
+                if($reason!=='')$calc=null;
+                if($stale||$reason!=='')$status='stale';
             }catch(DomainException $e){$reason=$e->getMessage();}
         }
         if($historic)$status='stale';
@@ -161,20 +174,36 @@ function cm_fin_store(int $id,string $channel,array $fees,string $actor,string $
         q_ins('cm_price_log',['product'=>$id,'channel'=>$channel,'kind'=>$kind,'details'=>cm_json(['from'=>json_decode($old['fees']??'null',true),'to'=>$fees]),'actor'=>$actor,'created'=>time()]);
     });
 }
+// Fingerprint only the inputs that affect this calculation, not unrelated sales or other SKUs.
+function cm_fin_revision(array $r,string $channel):string {
+    $id=$r['id'];
+    [$market,$shop]=explode('.',$channel);
+    $stamp=$scope=$schedule=null;
+    if(in_array($market,['ym','ozon','wb'],true)){
+        try{$stamp=cm_tariff_stamp($market,(int)$shop);}
+        catch(DomainException|RuntimeException){}
+        $scope=cm_rate_scopes($channel,[$id])[$id]['digest']??null;
+        $schedule=cm_rate_names([$id],$channel)[$id]??null;
+    }
+    $components=q_all('SELECT c.offer,c.units,o.cost FROM cm_part c JOIN cm_offer o ON o.id=c.offer WHERE c.product=? ORDER BY c.offer',[$id]);
+    $quotes=array_map(static fn($q)=>[$q['price'],$q['shop'],$q['used'],$q['stale']],$r['quotes']);
+    return hash('sha256',cm_json([$id,$channel,$r['fees'],$r['current'],$r['cost'],$r['stale'],$quotes,$components,$stamp,$scope,$schedule]));
+}
 function cm_fin_estimate(array $v,string $actor):array {
     $id=cm_int($v['id'],1,2147483647);$channel=cm_fin_channel($v);
     [$m,$shop]=explode('.',$channel);
     $r=cm_fin_one($id,$channel);
     $auto=isset($v['auto_rate']);
-    $before=q_val('SELECT fees FROM cm_price WHERE product=? AND channel=?',[$id,$channel]);
-    $revision=hash('sha256',$before??'');
+    $revision=cm_fin_revision($r,$channel);
     if(isset($v['calc_rev']))cm_require(is_string($v['calc_rev'])&&hash_equals($revision,$v['calc_rev']),'Расчёт уже изменился. Откройте его снова и проверьте новые данные.');
     $stamp=null;$scope='';
     cm_require(!isset($v['manual_rates'])||(!$auto&&($v['task']??'')!=='tariff'),'Выберите один вариант. Для ручных условий выключите автоматический запрос тарифа.');
     if(($v['task']??'')==='tariff'||$auto){
         cm_require(in_array($m,['wb','ozon','ym'],true),'Для этой площадки расходы вводятся вручную.');
         $stamp=cm_tariff_stamp($m,(int)$shop);
-        $scope=cm_rate_scopes($channel,[$id])[$id]['digest'];
+        $binding=cm_rate_scopes($channel,[$id])[$id];
+        $scope=$binding['digest'];
+        $v=cm_rate_bind($m,$binding,$v)+$v;
         $quote=cm_tariff($m,(int)$shop,$v);
         $v=array_replace($v,$quote);
         $at=time();
@@ -186,13 +215,16 @@ function cm_fin_estimate(array $v,string $actor):array {
     if(isset($at)){
         $fees['tariff_at']=$at;
         $fees['tariff_detail']=$quote['tariff_detail'];
+        $fees['tariff_scope']=cm_tariff_scope($stamp,$scope);
     }elseif(isset($r['fees']['tariff_at'])&&!isset($v['manual_rates'])){
         cm_require(cm_tariff_same($m,$r['fees'],$fees),'Изменились условия тарифа. Загрузите тарифы ещё раз либо отметьте, что проверили их вручную.');
-        $fees+=array_intersect_key($r['fees'],array_flip(['tariff_at','tariff_detail']));
+        $fees+=array_intersect_key($r['fees'],array_flip(['tariff_at','tariff_detail','tariff_scope']));
     }
     $values=cm_fin_simulate($r,$fees);
-    cm_tx(function()use($id,$channel,$fees,$actor,$auto,$m,$shop,$stamp,$before,$scope){
-        cm_require(q_val('SELECT fees FROM cm_price WHERE product=? AND channel=?',[$id,$channel])===$before,'Расчёт изменился во время запроса. Откройте свежие условия и проверьте их.');
+    cm_tx(function()use($id,$channel,$fees,$actor,$auto,$m,$shop,$stamp,$revision,$scope){
+        foreach(['mp_display_prices','mp_discount_default','wb_discount_default'] as $key)unset($GLOBALS['avtom_settings_cache'][shop_key($key)]);
+        $current=cm_fin_one($id,$channel);
+        cm_require(hash_equals($revision,cm_fin_revision($current,$channel)),'Во время проверки изменились условия, закупка или расписание. Сверьте обновлённый расчёт.');
         if($stamp!==null)cm_require(cm_rate_scopes($channel,[$id])[$id]['digest']===$scope&&hash_equals($stamp,cm_tariff_stamp($m,(int)$shop)),'Изменились реквизиты магазина. Сверьте подключение и обновите тарифы.');
         cm_fin_store($id,$channel,$fees,$actor,'Расчёт');
         if($auto)q('INSERT OR REPLACE INTO cm_rateload(product,channel,updated,next_try,stamp,cycle,scope) VALUES(?,?,?,?,?,?,?)',

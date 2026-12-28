@@ -6,7 +6,7 @@ $cfg0=$GLOBALS['CFG']['commerce'];
 db()->beginTransaction();
 try{
     $cfg=&$GLOBALS['CFG']['commerce'];
-    $cfg['channels']['ym.0']['campaign']=200;
+    $cfg['channels']['ym.0']=['campaign'=>200]; // Isolate from the catalogue publication test's category 123.
     $cfg['channels']['wb.0']=[];$cfg['channels']['ozon.0']=[];
     setting_save('mp_api',['wb_token'=>'test','ymarket_token'=>'test','ymarket_business_id'=>678,'ozon_client_id'=>'1','ozon_api_key'=>'test']);
     $v=['category'=>12,'price'=>'500.01','cost'=>300,'weight'=>2159,'length'=>'20,5','width'=>12,'height'=>9,'payout'=>'2','channel'=>'ym.0'];
@@ -128,7 +128,7 @@ try{
     $cfg['channels']['ym.0']['campaign']=201;
     check(cm_tariff_cycle($n+90000)===0&&$rule($id)['paused']===1);
     check($read($id)['logistics']==='7.00');
-    $cfg['channels']['ym.0']['campaign']=200;
+    $cfg['channels']['ym.0']=['campaign'=>200]; // Isolate from the catalogue publication test's category 123.
     $manual=cm_fin_estimate(['id'=>$id,'manual_rates'=>1,'commission'=>11]+$v,'QA');
     check(!$rule($id)&&!isset($manual['fees']['tariff_at'])&&!isset($manual['fees']['tariff_detail']));
     $GLOBALS['avtom_admin_user']=['role'=>'owner','id'=>1,'name'=>'QA'];

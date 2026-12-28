@@ -5,6 +5,8 @@ $channels=cm_fbo_channels();$enabled=cm_fbo_channels(true);
 [$where,$params,$missing,$filter]=cm_fbo_filter($_GET);
 $href=fn($extra=[])=>h($base.'?'.http_build_query(array_filter($extra+$filter,fn($v)=>$v!=='')));
 if($id):
+    require_once __DIR__.'/unified_orders.php';
+    echo cm_unified_back($_GET,'platform',$id);
     $o=q_one('SELECT * FROM cm_fbo WHERE id=?',[$id]);
     cm_require($o,'Заказ площадки не найден.');
     $market=$o['market'];$channel=$market.'.'.$o['shop'];
@@ -62,7 +64,8 @@ $orders=q_all("SELECT o.id,o.remote,o.created,o.market,o.shop,o.state,o.qty,o.to
     o.source IS NULL AS proxy,$missing AS unlinked FROM cm_fbo o WHERE $where ORDER BY o.created DESC,o.id DESC LIMIT 40 OFFSET $offset",$params);
 $reviews=[''=>'Все записи','unchecked'=>'Ждут сверки','checked'=>'Сверены','missing'=>'Нет привязки','issue'=>'Проверить данные'];
 ?>
-<div class="cm-top"><p>Здесь заказы, которые собирает площадка. Остатки магазина не меняются.</p><a href="<?= cm_page('orders') ?>">Заказы для сборки в магазине</a></div>
+<div class="cm-top"><p>Здесь заказы, которые собирает площадка. Остатки магазина не меняются.</p><div class="cm-actions"><?php if(is_owner()): ?><a class="cm-button" href="<?= cm_page('orders') ?>?unified=1">Общая лента заказов</a><?php endif ?>
+<a href="<?= cm_page('orders') ?>">Заказы для сборки в магазине</a></div></div>
 <?php if(is_owner()):
     $sync=q_all('SELECT * FROM cm_fbo_sync ORDER BY channel,lane');
     $errors=count(array_filter($sync,fn($stream)=>isset($enabled[$stream['channel']])&&$stream['error']!==''));
