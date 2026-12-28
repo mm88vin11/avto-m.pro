@@ -108,7 +108,7 @@ $issue=cm_supply_problem($r);
 <div class="cm-row"><h2><?= h($o['name']) ?></h2><a href="/admin/commerce/suppliers?<?= h(http_build_query(['supplier'=>$o['supplier'],'sku'=>$r['sku'],'brand'=>$r['brand']])) ?>">Прайс и закупка</a></div>
 <div class="cm-row"><div><strong><?= h($o['title']) ?></strong><small><?= h($o['brand'].' · '.$o['sku']) ?> · <?= cm_time($o['updated']) ?></small></div>
 <div>Закупка <?= cm_rub($o['cost']) ?><small>С наценкой <?= cm_rub($o['retail']) ?></small></div>
-<div>Остаток <?= $o['qty'] ?> шт.<small>Поставка <?= $o['days'] ?> дн. и запас <?= $o['delay'] ?> дн.</small></div>
+<div>Остаток <?= $o['qty'] ?> шт.<small>С учётом запаса <?= $o['eta'] ?> дн.</small><?php if($o['dispatch']): ?><small><?= h($o['window']) ?></small><?php endif ?></div>
 </div>
 <?php if($canConfirm): ?>
 <details <?= !$canBuy&&$r['state']!=='confirmed'||$issue?'open':'' ?>><summary>Подтвердить будущую поставку</summary>

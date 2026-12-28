@@ -103,6 +103,8 @@ function cm_publication(int $product,string $m,int $shop,array $extra):array {
 }
 function cm_publish(array $job):void {
     ['market'=>$m,'shop'=>$s,'product'=>$id,'input'=>$input,'digest'=>$hash]=$job;
+    $guard=cm_placement_job($job);
+    cm_require($guard['stage']==='queued','Карточку уже передавали. Проверьте историю отправок.');
     $cfg=cm_feed($m,$s);
     cm_require(!empty($cfg['publish']),'Размещение в этом магазине отключено.');
     cm_media_dispatch_guard($id,$input);
@@ -113,16 +115,14 @@ function cm_publish(array $job):void {
         $sku=cm_item($id)['sku'];
         cm_require(!cm_wb_lookup($s,$sku),'Карточка уже есть на WB. Добавление остановлено, чтобы исключить дубль.');
     }
+    cm_placement_begin($job);
     cm_media_release($id,$input);
+    cm_placement_validate($job);
     $r=cm_api($m,$s,'POST',$path,$data);
     if($m==='ozon')cm_require(!empty($r['result']['task_id']),'Ozon не вернул номер задания.');
     if($m==='ym')cm_require(($r['status']??'')==='OK'&&empty($r['results'][0]['errors'])&&empty($r['result']['results'][0]['errors']),'Проверьте соответствие категории Маркета.');
     if($m==='wb')cm_require(($r['error']??true)===false,'WB не подтвердил приём карточки.');
-    cm_publication_record($job,'accepted','',(string)($r['result']['task_id']??''));
-    if($m==='ozon')cm_queue('ozon_import',"ozon_import:$s:$hash",['product'=>$id,'market'=>'ozon','shop'=>$s,'digest'=>$hash,'sku'=>$data['items'][0]['offer_id']],60);
-    if($m==='wb')cm_queue('wb_media',"media:$s:$hash",['product'=>$id,'shop'=>$s,'market'=>'wb','digest'=>$hash,'sku'=>$sku,
-        'category'=>$data[0]['subjectID'],'images'=>cm_media_images($id,$input),'input'=>$input],90);
-    cm_log('Принято API, ожидает проверки',"$m.$s / №$id ".($r['result']['task_id']??''));
+    cm_placement_finish($job,$data,$r);
 }
 
 
@@ -217,6 +217,8 @@ function cm_wb_lookup(int $shop,string $sku):?array {
     return $cards?reset($cards):null;
 }
 function cm_wb_media(array $job):bool {
+    $record=cm_placement_job($job);
+    if($record['stage']!=='sent'||in_array($record['photo_state'],['done','verified'],true))return false;
     $s=$job['shop'];$id=$job['product'];
     $p=cm_item($id);
     cm_require(cm_feed('wb',$s)['publish']??false,'Публикация WB выключена.');
@@ -226,12 +228,14 @@ function cm_wb_media(array $job):bool {
     cm_require(!empty($card['nmID'])&&(int)($card['subjectID']??0)===$job['category']&&mb_strtolower($card['brand']??'')===mb_strtolower($p['brand']),
         'Номер карточки получен, но категория или бренд не совпадают. Сверьте привязку.');
     if(!empty($card['photos'])){
-        if(isset($job['digest']))cm_publication_record($job,'kept','Фотографии на WB уже есть. Сохранена галерея площадки.');
+        cm_placement_photo_done($job,true);
         return false;
     }
     cm_media_dispatch_guard($id,$job['input']??[]);
+    cm_placement_begin($job,true);
+    cm_placement_validate($job);
     $r=cm_api('wb',$s,'POST','/content/v3/media/save',['nmId'=>(int)$card['nmID'],'data'=>$job['images']]);
     cm_require(($r['error']??true)===false,'WB не подтвердил загрузку фотографий.');
-    if(isset($job['digest']))cm_publication_record($job,'photos','WB принял фотографии. Проверьте модерацию.');
+    cm_placement_photo_done($job,false);
     return true;
 }

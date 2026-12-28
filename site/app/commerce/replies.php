@@ -10,9 +10,19 @@ function cm_reply_product(array $t):?array {
         $product=q_val('SELECT product FROM cm_link WHERE market=? AND shop=? AND remote=?',[$market,$shop,$sku]);
         if($product)$ids[]=$product;
     }
+    if($market==='avito'&&isset(shop_list('avito')[$shop])){
+        $prev=$GLOBALS['integration_shop']??[];
+        try{
+            shop_select('avito',$shop);
+            $found=q_all('SELECT product_id FROM avito_items WHERE avito_id=? AND excluded=0 AND test=0 LIMIT 2',[$sku]);
+            $ids=array_merge($ids,array_column($found,'product_id'));
+        }finally{$GLOBALS['integration_shop']=$prev;avito_catalog_reset();}
+    }
     if(in_array($market,['wb','ym'],true)){
-        $found=q_all('SELECT product_id FROM mp_product_ids WHERE market=? AND shop_id=? AND retired=0
-            AND product_id IS NOT NULL AND offer_code=? LIMIT 2',[$market==='ym'?'ymarket':'wb',$shop,$sku]);
+        $wbNumber=$market==='wb'&&preg_match('/^WB №([0-9]+)$/D',$sku,$match);
+        $key=$wbNumber?'external_id':'offer_code';
+        $found=q_all("SELECT product_id FROM mp_product_ids WHERE market=? AND shop_id=? AND retired=0
+            AND product_id IS NOT NULL AND $key=? LIMIT 2",[$market==='ym'?'ymarket':'wb',$shop,$wbNumber?$match[1]:$sku]);
         $ids=array_merge($ids,array_column($found,'product_id'));
     }elseif($market==='ozon'){
         // Only local, active, seller-scoped product snapshots can prove a SKU match.
@@ -108,9 +118,9 @@ function cm_reply_cancel(array $t,array $work,string $actor):void {
 function cm_reply_action(array $v,string $actor):array {
     return cm_tx(function()use($v,$actor){
         $id=cm_int($v['id']??'',1,2147483647);
-        $t=q_one('SELECT * FROM cm_thread WHERE id=? AND head=1',[$id]);
+        $t=q_one('SELECT * FROM cm_thread WHERE id=?',[$id]);
         $work=cm_reply_work($id);
-        cm_require($t&&is_string($v['stamp']??null)&&hash_equals(cm_reply_stamp($t,$work),$v['stamp']),
+        cm_require($t&&($t['head']||$v['task']==='reply_settle')&&is_string($v['stamp']??null)&&hash_equals(cm_reply_stamp($t,$work),$v['stamp']),
             'Страница устарела. Сверьте обращение, карточку и последнюю версию черновика.');
         $result=['redirect'=>cm_page('messages').'?thread='.$id];
         if($v['task']==='reply_draft'){
@@ -172,7 +182,7 @@ function cm_reply_preflight(array $t):void {
         $v=cm_api($market,$shop,'GET',"/api/v1/$path?id=".rawurlencode($id))['data']??[];
         cm_require(($v['id']??null)===$id&&($v['state']??'')===($question?'suppliersPortalSynch':'none')
             &&!isset($v['answer']),$warning);
-        $sku=$v['productDetails']['supplierArticle']??$v['productDetails']['nmId']??'';
+        $sku=cm_inbox_wb_article($v);
         $body=cm_inbox_body([$v['text']??'',$v['pros']??'',$v['cons']??'']);
         $rating=$v['productValuation']??null;
     }elseif($market==='ozon'){

@@ -6,6 +6,7 @@ function cm_admin_action(array $v,string $actor):array {
     $id=(int)($v['id']??0);
     $shop=(int)($v['shop']??0);$m=(string)($v['market']??'');
     if(str_starts_with($op,'supply_'))return cm_supply_action($v,$actor);
+    if(str_starts_with($op,'supplier_review_'))return cm_supplier_review_action($v,$actor);
     if(str_starts_with($op,'dispatch_'))return cm_dispatch_action($v,$actor);
     if(str_starts_with($op,'fulfill_'))return cm_fulfill_action($v,$actor);
     if(!is_owner())cm_require(in_array($op,['pick','state','print','reply','reply_draft','reply_cancel','stock','return','parcel'],true),'Это действие доступно владельцу.');
@@ -13,6 +14,7 @@ function cm_admin_action(array $v,string $actor):array {
     if(str_starts_with($op,'cf_'))return cm_cf_action($v,$actor);
     if(str_starts_with($op,'stock_guard_'))return cm_stock_guard_action($v,$actor);
     if(str_starts_with($op,'watch_'))return cm_watch_change($v,$actor);
+    if($op==='placement_review')return cm_placement_action($v,$actor);
     if($op==='queue_poll')return cm_queue_poll($v,$actor);
     if(str_starts_with($op,'ozon_delivery_'))return cm_ozon_delivery_action($v,$actor);
     if(str_starts_with($op,'media_set_'))return cm_media_set_action($v,$actor);
@@ -93,7 +95,7 @@ function cm_admin_action(array $v,string $actor):array {
         case 'refund':
             cm_cancel_refund($id,$v['ref'],$actor);break;
         case 'discount':
-            cm_discount($id,cm_cents($v['discount']),$actor);break;
+            cm_discount_apply($id,$v,$actor);break;
         case 'return':
             cm_require(($v['state']??'')!=='closed','Проверьте возврат денег и поступление товара.');
             cm_return_update($id,$v['state'],$actor);break;
@@ -131,26 +133,14 @@ function cm_admin_action(array $v,string $actor):array {
             $payload=cm_publication($id,$m,$shop,$input);
             $images=cm_media_images($id,$input);
             $token=cm_id();
-            $_SESSION['cm_preview']=['token'=>$token,'market'=>$m,'shop'=>$shop,'product'=>$id,'input'=>$input,'digest'=>cm_publication_digest($id,$m,$input,$payload),'at'=>time(),'actor'=>$actor];
+            $_SESSION['cm_preview']=['scope'=>cm_placement_scope($m,$shop),'token'=>$token,'market'=>$m,'shop'=>$shop,'product'=>$id,'input'=>$input,'digest'=>cm_publication_digest($id,$m,$input,$payload),'at'=>time(),'actor'=>$actor];
             return compact('payload','token','m','shop','images','input');
         case 'publish':
             $job=$_SESSION['cm_preview']??[];
             cm_require($job&&hash_equals($job['token'],$v['token'])&&time()-$job['at']<1800,'Повторите предпросмотр карточки.');
             cm_media_confirm($job,$v);
             cm_require(!empty(cm_feed($job['market'],$job['shop'])['publish']),'Публикация в этом магазине не подключена.');
-            cm_tx(function()use($job){
-                $uniq='publish:'.$job['market'].':'.$job['shop'].':'.$job['digest'];
-                $state=q_val('SELECT state FROM cm_job WHERE uniq=?',[$uniq]);
-                cm_require(!$state,match($state){
-                    'done'=>'Эта версия уже принята площадкой. Проверьте её статус в магазине.',
-                    'review'=>'Задание уже есть в очереди. Проверьте ответ площадки перед повтором.',
-                    default=>'Эта версия уже в очереди. Повторное задание не создано.'});
-                $data=cm_publication($job['product'],$job['market'],$job['shop'],$job['input']);
-                cm_require(hash_equals($job['digest'],cm_publication_digest($job['product'],$job['market'],$job['input'],$data)),
-                    'Карточка изменилась. Заново проверьте её перед отправкой.');
-                cm_queue('publish',$uniq,$job);
-                cm_publication_record($job,'queued');
-            });
+            cm_placement_enqueue($job,$actor);
             unset($_SESSION['cm_preview']);
             return ['text'=>'Карточка в очереди. Проверьте приём задания и модерацию у площадки.'];
         default:throw new DomainException('Проверьте выбранную операцию.');

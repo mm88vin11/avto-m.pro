@@ -89,6 +89,11 @@ function cm_inbox_chat_head(int $account,array $chat):?array {
     return cm_inbox_chat_row($account,cm_inbox_chat_id($chat['id']??''),(string)cm_inbox_number($item['id']??null),
         $chat['last_message'],true);
 }
+function cm_inbox_wb_article(array $v):string {
+    $owner=cm_text($v['productDetails']['supplierArticle']??'',255,true);
+    if($owner!=='')return $owner;
+    return isset($v['productDetails']['nmId'])?'WB №'.cm_inbox_number($v['productDetails']['nmId']):'';
+}
 function cm_inbox_wb(int $shop,bool $question,array $page,bool $history):array {
     $key=$question?'questions':'feedbacks';
     $archive=!empty($page['archive']);
@@ -100,7 +105,7 @@ function cm_inbox_wb(int $shop,bool $question,array $page,bool $history):array {
     foreach(cm_inbox_list($result['data'][$key]??null) as $v){
         $answer=cm_text($v['answer']['text']??'',12000,true);
         $rows[]=['id'=>$v['id']??'','created'=>cm_inbox_time($v['createdDate']??null),
-            'sku'=>$v['productDetails']['supplierArticle']??$v['productDetails']['nmId']??'',
+            'sku'=>cm_inbox_wb_article($v),'moderation'=>$v['answer']['state']??'',
             'body'=>cm_inbox_body([$v['text']??'',$v['pros']??'',$v['cons']??'']),'rating'=>$v['productValuation']??null,
             'answer'=>$answer,'state'=>$answer!==''?'answered':($history?'archive':'open')];
     }
@@ -213,6 +218,8 @@ function cm_inbox_avito(int $shop,bool $chat,array $page):array {
 
 function cm_inbox_close(array $thread,string $state,?string $answer=null):void {
     if($thread['state']==='sent')return;
+    // A changed status does not establish the outcome of a network write.
+    if($thread['state']==='pending'&&q_val('SELECT started FROM cm_reply_work WHERE thread=?',[$thread['id']]))return;
     q("UPDATE cm_reply_work SET outcome='external',settled=?,version=version+1
         WHERE thread=? AND outcome IN ('draft','queued','review')",[time(),$thread['id']]);
     if($thread['state']==='pending'){
@@ -385,7 +392,7 @@ function cm_inbox_detail(int $thread):int {
             q('INSERT INTO cm_inbox_part(thread,remote,role,body,moderation,created) VALUES(?,?,?,?,?,?)
                ON CONFLICT(thread,remote) DO UPDATE SET role=excluded.role,body=excluded.body,moderation=excluded.moderation,
                created=excluded.created',[$thread,$remote,$role,$body,$moderation,$created]);
-            if(in_array($role,['shop','business'],true)||($role==='answer'&&$current['state']==='archive'))$answered=true;
+            if(in_array($role,['shop','business','answer'],true))$answered=true;
         }
         if($answered)cm_inbox_close($current,'answered');
         if($after!==''){

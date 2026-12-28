@@ -1,6 +1,14 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+if(isset($_GET['calendar'])){
+    cm_vendor_calendar_screen(cm_int($_GET['calendar'],1,2147483647));
+    return;
+}
+if(isset($_GET['review_offer'])){
+    cm_vendor_review_screen(cm_int($_GET['review_offer'],1,2147483647));
+    return;
+}
 if(isset($_GET['mapping'])){
     require __DIR__.'/admin_supplier_rest.php';
     return;
@@ -9,6 +17,7 @@ if(cm_wh_header('suppliers',$result))return;
 $f=cm_wh_filters('suppliers',$_GET);
 $all=q_all('SELECT * FROM cm_supplier ORDER BY name');
 $suppliers=array_column($all,'name','id');
+$routes=cm_vendor_routes();
 $edit=array_column($all,null,'id')[$id]??[];
 $connectors=[''=>'Ручной ввод'];
 foreach(cm_cfg('suppliers',[]) as $key=>$api)$connectors[$key]=$api['label']??$key;
@@ -17,7 +26,7 @@ if($edit){$tiers=[];foreach(json_decode($edit['tiers'],true) as $k=>$v)$tiers[]=
 ?>
 <section class="cm-sheet"><div class="cm-row"><h2>Поставщики и наценки</h2><div class="cm-actions"><a href="/admin/commerce/requests?state=open">Запросы покупателей</a><a href="?mapping=1">Настроить поля API</a></div><?php if($edit): ?><a href="/admin/commerce/suppliers">Добавить поставщика</a><?php endif ?></div>
 <?php foreach($all as $r): ?>
-<div class="cm-row"><a href="?supplier=<?= $r['id'] ?>"><?= h($r['name']) ?></a><a href="?id=<?= $r['id'] ?>">Условия</a><span><?= h($connectors[$r['connector']]??'Проверьте подключение') ?></span><span>Запас по сроку · <?= $r['delay'] ?> дн.</span><b><?= $r['visible']?'На витрине':'Скрыт' ?></b></div>
+<div class="cm-row"><a href="?supplier=<?= $r['id'] ?>"><?= h($r['name']) ?></a><a href="?id=<?= $r['id'] ?>">Условия</a><a href="?calendar=<?= $r['id'] ?>">Расписание<?= isset($routes[$r['id']])?' · включено':'' ?></a><span><?= h($connectors[$r['connector']]??'Проверьте подключение') ?></span><span>Запас по сроку · <?= $r['delay'] ?> дн.</span><b><?= $r['visible']?'На витрине':'Скрыт' ?></b></div>
 <?php endforeach ?>
 <details <?= !$all||$edit?'open':'' ?>><summary><?= $edit?'Изменить условия':'Новый поставщик' ?></summary>
 <p>Укажите нижнюю границу цены и наценку в процентах. Например, 100=80 означает наценку 80% с 100 ₽ до следующей границы.</p>
@@ -50,14 +59,15 @@ $page=cm_wh_page($sql,$args,$order,$_GET);
 <?php if($o['product']): ?>
 <div class="cm-actions"><a href="/admin/commerce/stock?sku=<?= $url ?>">Склад</a><a href="/admin/commerce/cost?sku=<?= $url ?>">Расчёт цены</a></div>
 <?php elseif(q_val('SELECT id FROM products WHERE sku=?',[$o['sku']])): ?><small>Сверьте бренд в каталоге</small>
-<?php else: echo cm_form('draft',['id'=>$o['id']],'').cm_end('Создать черновик',false);endif ?>
+<?php else: ?><a href="?review_offer=<?= $o['id'] ?>">Проверить и создать черновик</a><?php endif ?>
 </div></td>
 <td data-title="Закупка"><div><?= cm_rub($o['cost']) ?><small>
 <a href="/admin/commerce/purchase?procurement=1&amp;offer=<?= $o['id'] ?>"><?= ($rule=cm_procurement_rule($o['id']))?'От '.$rule['minimum'].' · кратно '.$rule['step']:'Условия партии' ?></a>
 </small></div></td>
 <td data-title="Розница"><?= $stale?'—':cm_rub(cm_retail($o['cost'],json_decode($o['tiers'],true))) ?></td>
 <td data-title="Остаток"><?= $o['qty'] ?> шт.</td>
-<td data-title="Срок"><?= $o['days']+$o['delay'] ?> дн.</td>
+<?php $slot=cm_vendor_slot($o,$routes); ?>
+<td data-title="Срок"><div><?= $slot['eta'] ?> дн.<?php if($slot['dispatch']): ?><small>Отгрузка <?= h($slot['dispatch']) ?></small><?php endif ?></div></td>
 <td data-title="Обновлено"><div><?= $stale?'<strong>Обновите цену</strong>':'' ?><small><?= cm_time($o['updated']) ?></small></div></td></tr>
 <?php endforeach ?>
 </tbody></table>

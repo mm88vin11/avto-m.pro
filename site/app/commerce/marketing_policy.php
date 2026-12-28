@@ -55,16 +55,15 @@ function cm_mkt_stop(int $id,string $actor):void {
 }
 // The same address must not receive the same final letter from two overlapping
 // segments. Compare the approved body (including coupon and bonus) in SQLite.
-function cm_mkt_conflict(int $customer,string $subject,string $body,int $when,?int $dispatch=null):bool {
-    $from=$when-86400;$to=$when+86400;
-    if($dispatch!==null){
-        $predicate="m.campaign<>? AND m.state IN ('sent','sending','review') AND m.updated>?";
-        $args=[$dispatch,$from];
-    }else{
-        $predicate="((m.state IN ('sent','sending','review') AND m.updated>?) OR
-            (m.state='queued' AND a.cancelled IS NULL AND a.starts<? AND (a.starts>? OR ?=1)))";
-        $args=[$from,$to,$from,(int)($when<=time()+86400)];
-    }
+function cm_mkt_collision(string $subject,string $body,int $when):array {
+    $sql="EXISTS(SELECT 1 FROM cm_mkt_member m JOIN cm_mkt_campaign a ON a.id=m.campaign
+        WHERE m.customer=c.id AND a.subject=? AND a.body=? AND
+         ((m.state IN ('sent','sending','review') AND m.updated>?) OR
+          (m.state='queued' AND a.cancelled IS NULL AND a.starts<? AND (a.starts>? OR CAST(? AS INTEGER)=1))))";
+    return [$sql,[$subject,$body,$when-86400,$when+86400,$when-86400,(int)($when<=time()+86400)]];
+}
+function cm_mkt_conflict(int $customer,string $subject,string $body,int $when,int $dispatch):bool {
     return (bool)q_val("SELECT 1 FROM cm_mkt_member m JOIN cm_mkt_campaign a ON a.id=m.campaign
-        WHERE m.customer=? AND a.subject=? AND a.body=? AND $predicate LIMIT 1",[$customer,$subject,$body,...$args]);
+        WHERE m.customer=? AND a.subject=? AND a.body=? AND m.campaign<>?
+        AND m.state IN ('sent','sending','review') AND m.updated>? LIMIT 1",[$customer,$subject,$body,$dispatch,$when-86400]);
 }

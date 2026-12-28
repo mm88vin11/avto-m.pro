@@ -59,7 +59,7 @@ function cm_fin_orders(array $period,?int $only=null,int $limit=0,?array $before
         try{
             cm_require($r['lines']&&$r['subtotal']>=0,'Нет состава заказа.');
             $base=max(0,$r['total']-$r['freight']);
-            $lineBases=cm_allocate($base,array_map(static fn($line)=>$line['qty']*$line['price'],$r['lines']));
+            $lineBases=cm_fin_goods($r,array_map(static fn($line)=>$line['qty']*$line['price'],$r['lines']),$base);
             $planned=[];$targets=[];
             foreach($r['lines'] as $i=>$l){
                 $fees=json_decode($l['fees']??'[]',true)?:[];

@@ -20,7 +20,7 @@ $offer=cm_offer($source,['sku'=>'00-СЦ-48','brand'=>'Тест Бренд','tit
 q_upd('cm_supplier',['connector'=>'offline-test'],$source);
 $product=cm_product_draft($offer);
 q_upd('products',['published'=>1],$product);
-echo cm_json(compact('customer','offer','product'));"""],cwd=here)
+echo cm_json(compact('customer','offer','product','source'));"""],cwd=here)
 ids=json.loads(fixture)
 db=sqlite3.connect(here/'data/avtom.sqlite')
 errors=[]
@@ -61,7 +61,7 @@ def verify_layout(page,screen):
         overflow=page.evaluate('''[document.documentElement.scrollWidth-innerWidth,...Array.from(document.querySelectorAll('.cm form,.cm section,.cm table,.cm nav,.cm label')).filter(v=>v.clientWidth&&v.scrollWidth>v.clientWidth+3).map(i=>i.tagName+i.className+':'+i.scrollWidth+'>'+i.clientWidth)]''')
         assert overflow[0]<=0 and len(overflow)==1,(screen,width,overflow)
         layouts+=1
-        if width in (1440,375) and screen in ('queue','owner','ready','checkout','purchased','mapping','review'):
+        if width in (1440,375) and screen in ('queue','owner','ready','checkout','purchased','mapping','review','calendar','active'):
             page.screenshot(path=scr/f'supply-{screen}-{width}.png',full_page=True)
 
 
@@ -230,6 +230,21 @@ with sync_playwright() as pw:
         follow(owner,owner.locator('a[href="/admin/commerce/orders?id='+str(sale)+'"]'))
         assert '318,50' in owner.locator('.cm').inner_text()
         check_mapping(owner)
+        go(owner,'/admin/commerce/suppliers?calendar='+str(ids['source']))
+        schedule=form(owner,'supplier_review_calendar')
+        verify_layout(owner,'calendar')
+        center(schedule.locator('[name=enabled]')).check()
+        schedule.locator('[name=cutoff]').fill('15:30')
+        schedule.locator('[name=departure]').fill('13:30')
+        send(owner,schedule,error=True)
+        assert schedule.locator('[name=cutoff]').input_value()=='15:30'
+        assert schedule.locator('[name=enabled]').is_checked()
+        schedule.locator('[name=departure]').fill('17:00')
+        send(owner,schedule)
+        assert 'Ближайшая отгрузка' in owner.locator('.cm').inner_text()
+        assert schedule.locator('[name=revision]').input_value()=='1'
+        verify_layout(owner,'active')
+        assert db.execute('SELECT enabled,cutoff,departure FROM cm_supplier_calendar WHERE supplier=?',(ids['source'],)).fetchone()==(1,'15:30','17:00')
         assert not errors,errors
         print(f'PASS supply request to order, roles, stale stock, reapproval, cart, JSON mapping and {layouts} layout checks')
     finally:

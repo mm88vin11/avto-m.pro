@@ -109,6 +109,15 @@ class Audit:
         skip = p.get_by_text('Пропустить', exact=True).first
         if skip.is_visible():
             skip.click()
+        if role == 'test-catalog':
+            before = self.calls()
+            for path in ('orders?id=1','returns?sale=1','settlement','connections','jobs'):
+                response = p.request.get(self.url + '/admin/commerce/' + path, max_redirects=0)
+                assert response.status == 403 and 'OUT-100' not in response.text(), path
+            assert self.replay('/admin/commerce/orders?id=1', dict(task='parcel', id='1')).status == 403
+            assert self.calls() == before
+            p.close()
+            return
         self.get('/admin/commerce/orders?id=1&receipt=income#receipts')
         if role == 'test-manager':
             assert not p.locator('#receipts,#ozon-return,#yoo-receipts').count()
@@ -128,6 +137,7 @@ class Audit:
         assert 'Чеки оплаты' in panel.inner_text() and 'ФД 741' not in panel.inner_text()
         before = self.calls()
         bad = self.form('yoo_receipts').evaluate('(f) => Object.fromEntries(new FormData(f))')
+        assert self.replay('/admin/commerce/settlement', dict(bad, confirm='1')).status == 405
         bad.update(_csrf='bad', confirm='1')
         response = self.replay('/admin/commerce/orders?id=1', bad)
         assert response.status != 500 and self.calls() == before
@@ -326,7 +336,7 @@ def main():
                 browser = pw.chromium.launch(headless=True, args=['--no-sandbox'])
                 audit = Audit(browser, root, url, password, db, args.screenshots, env)
                 try:
-                    for role, width in [('test-manager',375),('test-ops',375),('test-ops',1320)]:
+                    for role, width in [('test-catalog',375),('test-manager',375),('test-ops',375),('test-ops',1320)]:
                         audit.admin(role, width)
                     print('PASS manager and owner permissions, YooKassa receipts and Ozon methods and reverse shipping', flush=True)
                     audit.payments()

@@ -14,7 +14,8 @@ foreach($source as $code=>$label){
     foreach(shop_list($code==='avito'?'avito':'mp') as $shop=>$name)$shops["$code.$shop"]=$label.' · '.$name;
 }
 $templates=array_column(q_all('SELECT * FROM cm_template ORDER BY title'),'title','body');
-$filters=[];$where=['t.head=1'];$params=[];
+$visible="(t.head=1 OR (t.state='pending' AND w.outcome IN ('review','sending')))";
+$filters=[];$where=[$visible];$params=[];
 foreach(['market'=>$source,'kind'=>$types,'channel'=>$shops,'status'=>$states] as $key=>$options){
     $value=$_GET[$key]??($key==='status'?'open':'');
     $filters[$key]=is_string($value)&&isset($options[$value])?$value:'';
@@ -43,7 +44,7 @@ $detail=max(0,(int)($_GET['thread']??0));
 $history=max(1,min(1000000,(int)($_GET['history']??1)));
 $skip=($history-1)*25;
 $url=static fn(array $changes=[])=>'?'.h(http_build_query($changes+$filters+['page'=>$page]));
-if($detail){$where=['t.id=?','t.head=1'];$params=[$detail];$offset=0;}
+if($detail){$where=['t.id=?',$visible];$params=[$detail];$offset=0;}
 $rows=q_all("SELECT t.*,j.state job,j.error problem,f.thread loading,f.error problem_read
     $joins WHERE ".implode(' AND ',$where)." ORDER BY $order LIMIT 26 OFFSET $offset",$params);
 ?>
@@ -54,7 +55,7 @@ $rows=q_all("SELECT t.*,j.state job,j.error problem,f.thread loading,f.error pro
 <?php
 $totals=q_one("SELECT sum(t.state='open') waiting,sum(".$tests['late'].") late,
     sum(t.state='open' AND ".$tests['low'].") low,sum(".$tests['draft'].") draft,sum(".$tests['trouble'].") trouble
-    $joins WHERE t.head=1");
+    $joins WHERE $visible");
 $sync=[];
 foreach(cm_cfg('channels',[]) as $channel=>$cfg){
     if(!isset($shops[$channel]))continue;
@@ -108,7 +109,7 @@ $fields=['id'=>$thread,'stamp'=>cm_reply_stamp($r,$work)];
 $label=$shops[$r['market'].'.'.$r['shop']]??(CM_MARKETS[$r['market']].' · №'.$r['shop']);
 $parts=$chat
     ?q_all("SELECT body,direction role,created,moderation FROM cm_thread WHERE kind='chat' AND shop=? AND account=? AND dialog=?
-        AND head=0 ORDER BY created DESC,id DESC LIMIT 26 OFFSET $skip",[$r['shop'],$r['account'],$r['dialog']])
+        AND head=0 AND id<>? AND created<=? ORDER BY created DESC,id DESC LIMIT 26 OFFSET $skip",[$r['shop'],$r['account'],$r['dialog'],$thread,$r['created']])
     :q_all("SELECT body,role,created,moderation FROM cm_inbox_part WHERE thread=? ORDER BY created DESC,rowid DESC LIMIT 26 OFFSET $skip",[$thread]);
 ?>
 <article class="cm-sheet" id="thread-<?= $thread ?>">
@@ -149,6 +150,7 @@ $parts=$chat
 <?php if($r['problem_read']): ?><p class="cm-warning"><?= h($r['problem_read']) ?> Фоновая загрузка истории повторится позже.</p>
 <?php elseif($r['loading']): ?><small>История загружается. Обновите страницу позже.</small><?php endif ?>
 <div>
+<?php if($chat&&!$r['head']): ?><p class="cm-warning">В диалоге есть более новые сообщения. Сверьте результат этой попытки отдельно.</p><?php endif ?>
 <?php if($chat): ?><b><?= $roles[$r['direction']] ?></b><?php endif ?>
 <p><?= $r['body']!==''?nl2br(h($r['body'])):'Оценка без текста' ?></p>
 </div>

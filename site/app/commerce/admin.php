@@ -9,6 +9,7 @@ if(is_owner())$tabs=['overview'=>'Рабочий день','finance'=>'Фина�
 if(is_owner())$tabs['settlement']='Сверка заказов';
 $tab=$a[1]??array_key_first($tabs);
 if(!isset($tabs[$tab])||count($a)>2)not_found();
+if($tab==='settlement'&&$isPost){private_headers();header('Allow: GET, HEAD');http_response_code(405);exit;}
 $actor=admin_user()['name'].' · №'.admin_user()['id'];
 $id=(int)($_GET['id']??0);
 $sku=trim((string)($_GET['sku']??''));

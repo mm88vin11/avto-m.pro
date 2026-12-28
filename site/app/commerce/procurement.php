@@ -110,7 +110,8 @@ function cm_procurement_input(array $v):array {
 function cm_procurement_plan(array $input):array {
     cm_wh_register();
     ['targets'=>$targets,'deadline'=>$deadline,'strategy'=>$strategy,'vendor'=>$vendor,'budget'=>$budget,'omit'=>$omit]=$input;
-    $today=date('Y-m-d');$cutoff=cm_wh_cutoff();
+    $routes=cm_vendor_routes();
+    $today=date('Y-m-d',$routes['base']);$cutoff=cm_wh_cutoff();
     cm_require($today<=$deadline,'Срок уже прошёл. Выберите новую дату.');
     $required=[];$goods=[];$materials=[];
     foreach($targets as $product=>$target){
@@ -163,11 +164,14 @@ function cm_procurement_plan(array $input):array {
                 coalesce(t.minimum,1) minimum,coalesce(t.step,1) step,coalesce(t.revision,0) revision
                 FROM cm_offer o JOIN cm_supplier s ON s.id=o.supplier LEFT JOIN cm_procurement_term t ON t.offer=o.id
                 WHERE o.sku=? AND o.brand=? '.($vendor?'AND o.supplier=? ':'').'ORDER BY o.days+s.delay,o.cost,o.id LIMIT 201';
-            foreach(q($query,$vendor?[$sku,$brand,$vendor]:[$sku,$brand]) as $r){
+            $candidates=q_all($query,$vendor?[$sku,$brand,$vendor]:[$sku,$brand]);
+            foreach(cm_vendor_rank($candidates,$routes,true) as $r){
                 cm_require(++$count<=200,'Больше 200 предложений. Выберите одного поставщика или сократите список товаров.');
                 $offer=$r['id'];$step=$r['step'];$busy=$reserved[$offer]??0;
                 $free=max(0,$r['qty']-$busy);$capacity=intdiv($free,$step)*$step;
-                $days=$r['days']+$r['delay'];$eta=date('Y-m-d',strtotime("+$days days"));
+                $eta=$r['arrival'];
+                $r['transit']=$r['eta'];
+                unset($r['eta']);
                 $retail=cm_retail($r['cost'],json_decode($r['tiers'],true,32,JSON_THROW_ON_ERROR));
                 $why=match(true){
                     isset($omit[$offer])=>'Исключено',
@@ -218,7 +222,7 @@ function cm_procurement_plan(array $input):array {
             $orders[$supplier]['total']+=$value;
             $orders[$supplier]['eta']=max($orders[$supplier]['eta'],$r['eta']);
             $orders[$supplier]['lines'][]=['product'=>$id,'offer'=>$offer,'qty'=>$qty,'sku'=>$m['sku'],'brand'=>$m['brand'],
-                'title'=>$r['title'],'cost'=>$r['cost'],'days'=>$r['days']+$r['delay']];
+                'title'=>$r['title'],'cost'=>$r['cost'],'days'=>$r['transit'],'supplier_slot'=>$r['supplier_slot']];
         }
     }
     ['sum'=>$total,'date'=>$arrival]=$comparison[$strategy];

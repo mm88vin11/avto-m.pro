@@ -41,6 +41,25 @@ function cm_allocate(int $amount,array $weights):array {
     return $amount<0?array_map(fn($n)=>-$n,$result):$result;
 }
 
+// Site receipts apply the discount, then points, to cumulative line values in line ID order.
+// A largest-remainder split here could leave a returned SKU with a fictitious profit or loss.
+function cm_fin_goods(array $sale,array $weights,int $amount):array {
+    $subtotal=$sale['subtotal']??0;
+    $base=$subtotal-($sale['discount']??0);
+    $bonus=$sale['bonus']??0;
+    if(($sale['market']??'')!=='site'||$subtotal<1||$subtotal>1000000000||$subtotal!==array_sum($weights)
+        ||$base<$bonus||$base>$subtotal||$bonus<0||$base-$bonus!==$amount)return cm_allocate($amount,$weights);
+    $gross=$prior=0;$paid=[];
+    foreach($weights as $i=>$value){
+        $gross+=$value;
+        $discounted=intdiv($gross*$base,$subtotal);
+        $net=$base?$discounted-intdiv($discounted*$bonus,$base):0;
+        $paid[$i]=$net-$prior;
+        $prior=$net;
+    }
+    return $paid;
+}
+
 /** Assign refunds to their own lines. Allocate each charge using its historical cost driver. */
 function cm_fin_parts(array $sale):array {
     $lines=$sale['lines'];$parts=$gross=$quantities=$purchase=[];
@@ -57,8 +76,13 @@ function cm_fin_parts(array $sale):array {
     }
     $sold=array_sum($gross)?$gross:$quantities;
     $totalPaid=$sale['revenue']+array_sum(array_column($parts,'refund'));
-    $paid=cm_allocate($totalPaid,$sold);
-    $goods=cm_allocate(max(0,$totalPaid-($sale['freight']??0)),$sold);
+    $goods=cm_fin_goods($sale,$sold,max(0,$totalPaid-($sale['freight']??0)));
+    // The last item returned can carry the entire refund for delivery. Allocate only the
+    // remaining freight income across retained items, never to a fully refunded line.
+    $eligible=[];
+    foreach($parts as $i=>$part)$eligible[$i]=max(0,$goods[$i]-$part['refund']);
+    $units=array_map(static fn($p)=>max(0,$p['units']),$parts);
+    $freight=cm_allocate($sale['revenue']-array_sum($eligible),array_sum($eligible)?$eligible:$units);
     $totals=$sale['actual']??$sale['expected']??[];
     if($known)foreach(CM_REAL as $k=>$label){
         $weights=match($k){
@@ -73,8 +97,8 @@ function cm_fin_parts(array $sale):array {
         foreach(cm_allocate($totals[$k],$weights) as $i=>$amount)$parts[$i]['fees'][$k]=$amount;
     }
     foreach($parts as $i=>&$part){
-        $part['rev']=$paid[$i]-$part['refund'];
-        $part['eligible']=max(0,$goods[$i]-$part['refund']);
+        $part['rev']=$eligible[$i]+$freight[$i];
+        $part['eligible']=$eligible[$i];
         if(!$known)continue;
         $part['profit']=$part['rev']-array_sum($part['fees']);
         if($part['rev']>0&&isset($sale['targets'][$i]))$part['target']=cm_charge($part['rev'],$sale['targets'][$i]);

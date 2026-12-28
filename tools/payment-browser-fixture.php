@@ -9,6 +9,7 @@ const QA_OZON_POINT='Москва, Садовая, дом 11';
 function payment_fixture_seed(string $password):void {
     if(PHP_SAPI!=='cli'||!cfg('dev')||!cm_cfg('test')||q_val('SELECT 1 FROM cm_order'))exit(2);
     $hash=password_hash($password,PASSWORD_DEFAULT);
+    q_ins('users',['login'=>'test-catalog','pass_hash'=>$hash,'role'=>'manager','permissions'=>cm_json(['products']),'name'=>'Каталог']);
     q_ins('users',['login'=>'test-manager','pass_hash'=>$hash,'role'=>'manager','permissions'=>cm_json(['commerce']),'name'=>'Менеджер']);
     q_ins('users',['login'=>'test-ops','pass_hash'=>$hash,'role'=>'owner','name'=>'Владелец']);
     cm_stock(1,80,0,179900,'QA');

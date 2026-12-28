@@ -3,14 +3,14 @@ if(!defined('AVTOM'))exit;
 
 // The transport is owned by the private server config. The owner can describe the response only.
 const CM_SUPPLIER_FIELDS=['sku'=>'Артикул','brand'=>'Бренд','title'=>'Название','cost'=>'Закупочная цена',
-    'currency'=>'Валюта','qty'=>'Остаток в штуках','days'=>'Срок поставки','description'=>'Описание'];
+    'currency'=>'Валюта','qty'=>'Остаток в штуках','days'=>'Срок поставки','description'=>'Описание','attributes'=>'Характеристики'];
 const CM_SUPPLIER_COST=['rub'=>'Рубли','kop'=>'Копейки'];
 const CM_SUPPLIER_LEAD=['days'=>'Дни','hours'=>'Часы'];
 function cm_supplier_basis(array $api):string {
     return hash('sha256',cm_json([$api['url']??null,$api['rest']??null]));
 }
 function cm_supplier_scope(string $key,array $api):string {
-    return hash('sha256',cm_json([$key,cm_supplier_basis($api),$api['mapping']??null,$api['mapping_revision']??null]));
+    return hash('sha256',cm_json([$key,cm_supplier_basis($api),$api['mapping']??null,$api['mapping_revision']??null,$api['token']??'']));
 }
 function cm_supplier_interval(array $api):int {
     return max(300,(int)cm_cfg('supplier_interval',3600),(int)($api['mapping']['interval']??0));
@@ -65,6 +65,11 @@ function cm_supplier_parse(array $rest,array $response,string $sku,string $brand
     $data=compact('sku','brand');
     foreach($fields as $target=>$field){
         $value=$match[$field]??null;
+        if($target==='attributes'){
+            $attrs=cm_vendor_attributes($value);
+            if($attrs)$data[$target]=$attrs;
+            continue;
+        }
         if($target==='description'&&$value===null)continue;
         cm_require(is_scalar($value)&&!is_bool($value),'Нет подходящего значения в поле «'.CM_SUPPLIER_FIELDS[$target].'».');
         if($target!=='sku'&&$target!=='brand')$data[$target]=$value;
@@ -123,7 +128,7 @@ function cm_supplier_mapping_input(array $v,array $api):array {
     cm_require(is_array($columns)&&!array_diff_key($columns,CM_SUPPLIER_FIELDS),'Проверьте список полей.');
     $fields=[];
     foreach(CM_SUPPLIER_FIELDS as $key=>$label){
-        $name=cm_text($columns[$key]??'',100,$key==='description');
+        $name=cm_text($columns[$key]??'',100,in_array($key,['description','attributes'],true));
         if($name!=='')$fields[$key]=$name;
     }
     $path=cm_text($v['path']??'',1000,true);
@@ -193,12 +198,13 @@ function cm_supplier_rest_action(array $v,string $actor):array {
 // Show the effect of this sample on a linked price list and on every component of the same kit.
 function cm_supplier_impact(string $key,array $row):array {
     $cost=cm_cents($row['cost']);
-    $suppliers=q_all('SELECT s.name,s.delay,s.tiers,s.visible,o.cost,o.qty,o.days FROM cm_supplier s
+    $routes=cm_vendor_routes();
+    $suppliers=q_all('SELECT s.id supplier,s.name,s.delay,s.tiers,s.visible,o.cost,o.qty,o.days FROM cm_supplier s
         LEFT JOIN cm_offer o ON o.supplier=s.id AND o.sku=? AND o.brand=? WHERE s.connector=? ORDER BY s.name LIMIT 21',
         [$row['sku'],$row['brand'],$key]);
     foreach($suppliers as &$s){
         $s['retail']=cm_retail($cost,json_decode($s['tiers'],true));
-        $s['eta']=$row['days']+$s['delay'];
+        $s+=cm_vendor_slot(['days'=>$row['days']]+$s,$routes);
         unset($s['tiers']);
     }
     unset($s);

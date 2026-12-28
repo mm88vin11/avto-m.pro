@@ -249,6 +249,7 @@ function cm_wh_purchase_changes(array $input,HashContext $hash):Generator {
     // Both drafts and outstanding orders count towards the target. One supplier may only
     // contribute its advertised availability less our outstanding amount from that offer.
     $pending=[];$reserved=[];$seen=[];
+    $routes=cm_vendor_routes();
     $coverage=$input['coverage']??0;$demand=$coverage?cm_wh_demand($coverage):[];
     foreach(q("SELECT l.product,l.offer,sum(l.qty-l.received) amount FROM cm_purchase_line l
         JOIN cm_purchase h ON h.id=l.purchase WHERE h.state IN ('draft','ordered') GROUP BY l.product,l.offer") as $line){
@@ -263,8 +264,7 @@ function cm_wh_purchase_changes(array $input,HashContext $hash):Generator {
         }
         $source=cm_wh_rows($input);
     }else{
-        $source=iterator_to_array(cm_wh_rows($input));
-        usort($source,static fn($a,$b)=>[$a['cost'],$a['delay']+$a['days'],$a['id']]<=>[$b['cost'],$b['delay']+$b['days'],$b['id']]);
+        $source=cm_vendor_rank(iterator_to_array(cm_wh_rows($input)),$routes);
     }
     foreach($source as $r){
         $sku=cm_code($r['sku']);$brand=mb_strtoupper(trim((string)$r['brand']));
@@ -275,9 +275,10 @@ function cm_wh_purchase_changes(array $input,HashContext $hash):Generator {
             if(!$brand||isset($ambiguous[$sku][$brand])){
                 yield [$label,'—','—','Нет однозначной пары артикул и бренд',null];continue;
             }
-            $offers=q("SELECT o.id,o.title,o.supplier,o.cost,o.qty,o.days,o.updated,s.delay,s.name FROM cm_offer o JOIN cm_supplier s ON s.id=o.supplier
+            $offers=q_all("SELECT o.id,o.title,o.supplier,o.cost,o.qty,o.days,o.updated,s.delay,s.name FROM cm_offer o JOIN cm_supplier s ON s.id=o.supplier
                 WHERE o.sku=? AND o.brand=? ".($input['vendor']?'AND o.supplier=? ':'')."ORDER BY o.cost,o.days+s.delay,o.id",
                 $input['vendor']?[$sku,$brand,$input['vendor']]:[$sku,$brand]);
+            $offers=cm_vendor_rank($offers,$routes);
         }else{
             $product=$r['product'];$stock=$r['stock']??0;
             if(!$product){yield [$label,'—','—','Нет точной пары в каталоге',null];continue;}
@@ -302,11 +303,11 @@ function cm_wh_purchase_changes(array $input,HashContext $hash):Generator {
                 }
             }
             $data=compact('product','sku','brand','qty')+['offer'=>$o['id'],'supplier'=>$o['supplier'],'name'=>$o['name'],
-                'cost'=>$o['cost'],'days'=>$o['days']+$o['delay'],'title'=>$o['title']];
+                'cost'=>$o['cost'],'days'=>$o['eta'],'supplier_slot'=>$o['supplier_slot'],'title'=>$o['title']];
             hash_update($hash,cm_json($o));
             $seen[$product]=($seen[$product]??0)+$qty;
             $found=true;$need-=$qty;
-            yield [$label,$was,$qty.' × '.cm_rub($o['cost']).' = '.cm_rub($o['cost']*$qty),$o['name'].' · '.$data['days'].' дн.',$data];
+            yield [$label,$was,$qty.' × '.cm_rub($o['cost']).' = '.cm_rub($o['cost']*$qty),$o['name'].' · '.$data['days'].' дн.'.($o['dispatch']?' · отгрузка '.$o['dispatch']:''),$data];
             if(!$need)break;
         }
         if(!$found||($need>0&&$input['tab']==='stock'))yield [$label,$was,'—',$need<=0?'Пополнение не требуется':'Не хватает '.$need.' шт. Проверьте цены и наличие.',null];
@@ -388,9 +389,16 @@ function cm_wh_apply(array $input,string $digest,string $actor):array {
 }
 
 function cm_wh_changed_terms(int $id):int {
-    return (int)q_val('SELECT count(*) FROM cm_purchase_line l JOIN cm_offer o ON o.id=l.offer
-        JOIN cm_supplier s ON s.id=o.supplier WHERE l.purchase=?
-        AND (o.updated<? OR l.cost<>o.cost OR l.qty>o.qty OR l.days<>o.days+s.delay)',[$id,cm_wh_cutoff()]);
+    $routes=cm_vendor_routes();
+    $changed=0;
+    foreach(q('SELECT o.supplier,o.days,s.delay,l.days transit,l.supplier_slot,
+        (o.updated<? OR l.cost<>o.cost OR l.qty>o.qty) changed
+        FROM cm_purchase_line l JOIN cm_offer o ON o.id=l.offer
+        JOIN cm_supplier s ON s.id=o.supplier WHERE l.purchase=?',[cm_wh_cutoff(),$id]) as $line){
+        $slot=cm_vendor_slot($line,$routes);
+        if($line['changed']||$line['transit']!==$slot['eta']||$line['supplier_slot']!==$slot['supplier_slot'])++$changed;
+    }
+    return $changed;
 }
 
 function cm_wh_purchase_action(array $v,string $actor):array {

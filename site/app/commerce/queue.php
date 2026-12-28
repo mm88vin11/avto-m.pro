@@ -192,6 +192,7 @@ function cm_queue_query(array $params):array {
     $throttle=[(new CmServiceWait(60,429))->getMessage(),(new CmServiceWait(60,503))->getMessage()];
     foreach($jobs as &$j){
         $j['hold']=in_array($j['error'],$throttle,true)&&$j['next']>time()&&in_array($j['state'],['review','retry'],true);
+        $j['can_poll']=$j['kind']!=='ozon_import'||cm_placement_pollable($j['payload']);
         $j['context']=cm_queue_context($j);
         unset($j['payload']);
     }
@@ -207,10 +208,11 @@ function cm_queue_poll(array $v,string $actor):array {
         $moved=$old=$wait=0;
         foreach($ids as $id=>$ts){
             $id=cm_int($id,1,2147483647);
-            $row=q_one('SELECT kind,state,updated,next,uniq FROM cm_job WHERE id=?',[$id]);
+            $row=q_one('SELECT kind,state,updated,next,uniq,payload FROM cm_job WHERE id=?',[$id]);
             cm_require(!$row||in_array($row['kind'],CM_JOB_POLL,true),'Разрешено запрашивать только статусы платежей, возвратов, доставки и импорта Ozon.');
             if(!$row||$row['state']!=='review'||$row['updated']!==cm_int($ts,1,4102444800)){$old++;continue;}
             if(cm_billing_wait_until($row['uniq'])){$wait++;continue;}
+            if($row['kind']==='ozon_import'&&!cm_placement_pollable($row['payload'])){$old++;continue;}
             cm_retry_job($id,$actor);
             if($row['next']>time())q("UPDATE cm_job SET next=? WHERE id=? AND state='pending'",[$row['next'],$id]);
             ++$moved;

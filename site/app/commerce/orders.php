@@ -253,6 +253,17 @@ function cm_state(int $id,string $state,string $actor):void {
         cm_log(CM_STATE[$state],"№$id",$actor);
     });
 }
+// A second tab, double click or retry must never add a second discount to the same quote.
+function cm_discount_apply(int $sale,array $v,string $actor):void {
+    cm_require(is_owner(),'Изменить сумму может владелец.');
+    cm_tx(function()use($sale,$v,$actor){
+        $o=cm_order($sale);
+        cm_require(in_array($v['seen_total']??null,[$o['total'],(string)$o['total']],true)
+            &&in_array($v['seen_discount']??null,[$o['discount'],(string)$o['discount']],true),
+            'Сейчас к оплате '.cm_rub($o['total']).'. Дополнительную скидку не применили. Обновите заказ и проверьте сумму.');
+        cm_discount($sale,cm_cents($v['discount']??''),$actor);
+    });
+}
 function cm_discount(int $sale,int $amount,string $actor):void {
     cm_tx(function()use($sale,$amount,$actor){
         $o=cm_order($sale);

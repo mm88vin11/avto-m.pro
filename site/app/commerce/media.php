@@ -142,11 +142,12 @@ function cm_publication_record(array $job,string $state,string $detail='',string
     q("INSERT INTO cm_publication(product,market,shop,digest,actor,task,state,detail,created,updated)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(market,shop,digest) DO UPDATE SET
         state=excluded.state, detail=excluded.detail, updated=excluded.updated,
-        task=CASE WHEN excluded.task<>'' THEN excluded.task ELSE cm_publication.task END",
+        actor=CASE WHEN excluded.state='queued' THEN excluded.actor ELSE cm_publication.actor END,
+        task=CASE WHEN excluded.state='queued' OR excluded.task<>'' THEN excluded.task ELSE cm_publication.task END",
         [$job['product'],$job['market'],$job['shop'],$job['digest'],$job['actor']??'Система',$task,$state,mb_substr($detail,0,500),time(),time()]);
 }
 
-const CM_PUB_STATE=['unchanged'=>'Без изменений','queued'=>'В очереди','accepted'=>'Площадка приняла задание','kept'=>'Сохранены фото WB','photos'=>'Фотографии приняты','review'=>'Нужна проверка','failed'=>'Отклонено','imported'=>'Товар импортирован','processing'=>'Идёт проверка'];
+const CM_PUB_STATE=['verified'=>'Проверено в кабинете','cancelled'=>'Закрыто без отправки','unchanged'=>'Без изменений','queued'=>'В очереди','accepted'=>'Площадка приняла задание','kept'=>'Сохранены фото WB','photos'=>'Фотографии приняты','review'=>'Нужна проверка','failed'=>'Отклонено','imported'=>'Товар импортирован','processing'=>'Идёт проверка'];
 function cm_media_preview(int $product,int $draft,string $file):never {
     $asset=q_one('SELECT a.* FROM cm_media_asset a JOIN cm_draft d ON d.id=a.draft WHERE d.product=? AND d.id=? AND a.filename=?',[$product,$draft,$file]);
     cm_require($asset,'Откройте сохранённую версию слайда.');
@@ -158,6 +159,8 @@ function cm_media_ozon_status(array $job):bool {
     cm_require(($job['market']??null)==='ozon','Проверьте магазин в истории отправок.');
     $shop=cm_int($job['shop'],0,2147483647);
     if(empty(cm_feed('ozon',$shop)['publish']))return false;
+    $binding=cm_placement_job($job);
+    cm_require($binding['stage']==='sent'&&$binding['sku']===($job['sku']??''),'Сверьте артикул задания Ozon.');
     $rec=q_one("SELECT * FROM cm_publication WHERE product=? AND shop=? AND market='ozon' AND digest=?",
         [$job['product'],$shop,$job['digest']]);
     cm_require($rec&&preg_match('/^[1-9]\d{0,17}$/D',$rec['task']),'Проверьте номер задания в кабинете Ozon.');

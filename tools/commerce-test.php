@@ -17,7 +17,7 @@ function reject(callable $f){
     try{$f();}catch(DomainException $e){check(true);return;}
     throw new Exception('Did not reject line '.debug_backtrace()[0]['line']);
 }
-check(q_val('PRAGMA user_version')===54);
+check(q_val('PRAGMA user_version')===56);
 if(($argv[1]??'')==='upgrade')check(setting_global('upgrade_sentinel')==='keep');
 check(q_val('SELECT count(*) FROM products')>100);
 check(q_val('PRAGMA integrity_check')==='ok');
@@ -310,6 +310,7 @@ foreach(['ozon','ym','wb'] as $m){
     $payload=cm_publication($pid,$m,0,$extra);
     check(str_contains(cm_json($payload),$sku));
     $job=['market'=>$m,'shop'=>0,'product'=>$pid,'input'=>$extra,'digest'=>hash('sha256',cm_json($payload))];
+    $job=cm_placement_enqueue(['scope'=>cm_placement_scope($m,0)]+$job,'QA');
     reject(fn()=>cm_publish(['digest'=>'incorrect']+$job));
     $cfg['http']=function($verb,$url,$headers,$body){
         if(str_contains($url,'get/cards/list'))return ['cards'=>[]];
@@ -319,6 +320,7 @@ foreach(['ozon','ym','wb'] as $m){
         throw new Exception('Unexpected catalog request');
     };
     cm_publish($job);
+    q("UPDATE cm_job SET state='done' WHERE id=?",[cm_placement_job($job)['job']]);
 }
 $media=json_decode(q_val("SELECT payload FROM cm_job WHERE kind='wb_media'"),true);
 $cfg['http']=function($verb,$url,$headers,$body)use($prod){
@@ -376,14 +378,14 @@ $cfg['channels']['wb.0']=$oldWB;
 require_once APP_DIR.'/commerce/preflight.php';
 $before=q_val('SELECT COUNT(*) FROM cm_job');
 $info=cm_preflight();
-check($info['schema']===54&&in_array('Внешние операции продаж отключены',$info['notes'],true));
+check($info['schema']===56&&in_array('Внешние операции продаж отключены',$info['notes'],true));
 check(!str_contains(cm_json($info),'fixture')&&!str_contains(cm_json($info),'Bearer '));
 check($before===q_val('SELECT COUNT(*) FROM cm_job'));
 $cfg['channels']['wb.0']['warehouse']=999;
 $link=q_val("SELECT id FROM cm_link WHERE market='wb' AND product=?",[$pid]);
 reject(fn()=>cm_stock_send(['link'=>$link,'revision'=>q_val('SELECT revision FROM cm_stock WHERE product=?',[$pid])]));
 reject(fn()=>cm_link($pid,'wb',0,'0','0',true));
-foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','tariffs','checkout-guard','phone-call','dispatch','cashflow','stock-guard','settlement','packages-wb'] as $suite){
+foreach(['finance','connections','warehouse','fulfill','pay','media','insights','shipping','fbo','inbox','inventory','marketing','billing','planner','performance','operations','phone','refund','requests','points','studio','supplier-rest','listing','assortment','limits','crm','notifications','fulfill-pick','account','packages','receipts','queue','watch','procurement','ozon-delivery','media-sets','yoo-receipts','tariffs','checkout-guard','phone-call','dispatch','cashflow','stock-guard','settlement','placements','business-review','supplier-review','packages-wb'] as $suite){
     $module=__DIR__.'/test-'.$suite.'.php';
     (static function($path){require $path;})($module);
 }

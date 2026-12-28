@@ -101,6 +101,21 @@ with sync_playwright() as playwright:
         page.locator('input[name=confirm]').first.check()
         send('mkt_cancel')
         assert db.execute('SELECT cancelled FROM cm_mkt_campaign WHERE id=?', (fixture['planned'],)).fetchone()[0]
+        go('/admin/commerce/crm?marketing=settings')
+        verify('limits')
+        assert not page.locator('[name=active]').is_checked()
+        fill('audience', '120')
+        fill('budget', '7500')
+        fill('gap', '7')
+        page.locator('[name=active]').check()
+        page.locator('[name=confirm]').check()
+        send('mkt_policy')
+        assert db.execute('SELECT active,audience,budget,gap FROM cm_mkt_policy').fetchone() == (1,120,750000,7)
+        assert db.execute('SELECT COUNT(*) FROM cm_mkt_campaign').fetchone()[0] == before
+        page.locator('[name=active]').uncheck()
+        page.locator('[name=confirm]').check()
+        send('mkt_policy')
+        assert not db.execute('SELECT active FROM cm_mkt_policy').fetchone()[0]
         go('/account/unsubscribe#' + fixture['leave'].split('#')[1])
         page.wait_for_load_state('load')
         assert 'crm-member@example.invalid' not in page.content() and '#' not in page.url

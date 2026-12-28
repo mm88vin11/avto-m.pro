@@ -144,6 +144,46 @@ try{
     check(!str_contains(cm_json($_SESSION['cm_mkt_preview']),'example.invalid'));
     check(!cm_send_email(['marketing'=>true,'customer'=>$b,'subject'=>'Старое письмо','text'=>'Тест']));
 
+    // Consent and bonus limits are enforced on approved campaign jobs as well as the form.
+    $before=count($letters);$money=cm_balance($a)['points'];
+    check(str_contains($render(['marketing'=>'settings']),'Настройки рассылок'));
+    reject(fn()=>$update(['confirm'=>'0']));
+    reject(fn()=>$update(['audience'=>'0']));
+    reject(fn()=>$update(['gap'=>'366']));
+    $GLOBALS['avtom_admin_user']=['role'=>'manager'];
+    reject(fn()=>$update());$GLOBALS['avtom_admin_user']=['role'=>'owner'];
+    $revision=cm_mkt_policy()['version'];
+    $update(['audience'=>'1']);
+    reject(fn()=>cm_marketing_checked('Owner 1',$view['batch']));
+    reject(fn()=>$act(['task'=>'mkt_policy','confirm'=>'1','version'=>$revision,'active'=>'1','gap'=>'0','budget'=>'5000','audience'=>'100']));
+    $full=$preview(['subject'=>'Лимит получателей']+$base);reject(fn()=>$approve($full));
+    check(!str_contains($render(['marketing'=>'preview']),'mkt_confirm'));
+    $update(['budget'=>'10']);
+    $full=$preview(['subject'=>'Слишком много бонусов']+$base);reject(fn()=>$approve($full));
+    $update(['gap'=>'7']);
+    $quiet=$preview(['subject'=>'За неделю']+$base);
+    check($quiet['count']===40);
+    $update();
+    $next=['subject'=>'Предложение выходного дня','garage'=>'yes']+$base;
+    $full=$preview($next);$approve($full);$id=$run($full);
+    $dup=$preview($next);check($dup['duplicates']===2);reject(fn()=>$approve($dup));
+    check(str_contains($render(['marketing'=>'history','run'=>$id]),'mkt_stop'));
+    $update(['budget'=>'0']);
+    check(!cm_marketing_send($id,$a)&&$status($id,$a)==='skipped'&&cm_balance($a)['points']===$money);
+    reject(fn()=>$act(['task'=>'mkt_stop','id'=>$id]));
+    $act(['task'=>'mkt_stop','id'=>$id,'confirm'=>'1']);
+    check($status($id,$b)==='cancelled'&&!cm_marketing_send($id,$b));
+    $update();$full=$preview($next);$approve($full);$id=$run($full);
+    reject(fn()=>$update(['active'=>'0']));
+    reject(fn()=>$update(['active'=>'0','stop_all'=>'1','queued'=>'1']));
+    $update(['active'=>'0','stop_all'=>'1','queued'=>'2']);
+    check($status($id,$a)==='cancelled'&&$status($id,$b)==='cancelled');
+    check(!cm_marketing_send($id,$a)&&count($letters)===$before&&cm_balance($a)['points']===$money);
+    check(!cm_mkt_policy()['active']&&cm_notice_ready());
+    // The service-mail channel remains available to an unsubscribed customer.
+    cm_notice_email('mkt-service-test',$c,'reset',null,1800);
+    $notice=q_val("SELECT id FROM cm_notice WHERE uniq='mkt-service-test'");
+    check(cm_notice_send($notice)&&count($letters)===$before+1&&!str_contains(end($letters)['body'],'unsubscribe'));
 }finally{
     db()->rollBack();
     $GLOBALS['CFG']['commerce']=$saved;$GLOBALS['avtom_admin_user']=$user;

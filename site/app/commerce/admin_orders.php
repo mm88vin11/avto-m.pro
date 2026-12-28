@@ -122,7 +122,7 @@ if($configured):
 </div>
 <?php elseif(is_owner()&&$siteOrder&&$o['payment']==='pending'&&($o['method']==='offline'||!q_val('SELECT 1 FROM cm_payment WHERE sale=?',[$id]))): ?>
 <details><summary>Скидка и оплата</summary>
-<?= cm_form('discount',compact('id'),'cm-actions').cm_field('discount','Дополнительная скидка, ₽','','money').cm_end('Применить скидку',false) ?>
+<?= cm_form('discount',['id'=>$id,'seen_total'=>$o['total'],'seen_discount'=>$o['discount']],'cm-actions').cm_field('discount','Дополнительная скидка, ₽','','money').cm_end('Применить скидку',false) ?>
 <?php if($o['method']==='offline')echo cm_form('cash',compact('id'),'cm-actions').cm_field('amount','Получено, ₽','','money').cm_end('Подтвердить получение денег',true,'data-confirm="Оплата действительно получена?"'); ?>
 </details>
 <?php elseif(is_owner()&&$o['payment']==='refund_due'): ?>

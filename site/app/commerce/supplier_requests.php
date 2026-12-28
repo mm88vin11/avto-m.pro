@@ -9,11 +9,11 @@ const CM_SUPPLY_STATE=[
 
 function cm_request_offer(int $id):array {
     $sku=q_val('SELECT sku FROM cm_offer WHERE id=?',[$id]);
-    foreach(cm_public_offers((string)$sku) as $o)if($o['id']===$id)return $o;
+    foreach(cm_public_offers((string)$sku,'',$id) as $o)if($o['id']===$id)return $o;
     throw new DomainException('Предложение больше недоступно. Повторите поиск по артикулу.');
 }
 function cm_supply_offer_stamp(array $o):string {
-    return hash('sha256',cm_json([$o['id'],$o['sku'],$o['brand'],$o['title'],$o['qty'],$o['retail'],$o['eta']]));
+    return hash('sha256',cm_json([$o['id'],$o['sku'],$o['brand'],$o['title'],$o['qty'],$o['retail'],$o['eta'],$o['arrival'],$o['dispatch'],$o['cutoff']]));
 }
 function cm_supply_get(int $id,?int $customer=null):array {
     $r=q_one('SELECT * FROM cm_request WHERE id=?',[$id]);
@@ -164,7 +164,7 @@ function cm_supply_source(array $r):array {
     $o=q_one('SELECT o.*,s.name,s.tiers,s.delay,s.visible FROM cm_offer o JOIN cm_supplier s ON s.id=o.supplier WHERE o.id=?',[$r['offer']]);
     cm_require($o&&$o['brand']===$r['brand']&&$o['sku']===$r['sku'],'Исходное предложение изменилось. Сверьте артикул и бренд.');
     $o['retail']=cm_retail($o['cost'],json_decode($o['tiers'],true));
-    $o['eta']=$o['days']+$o['delay'];
+    $o+=cm_vendor_slot($o,cm_vendor_routes());
     $o['stamp']=hash('sha256',cm_json($o));
     $o['current']=$o['visible']&&$o['qty']>=$r['qty']&&$o['updated']>=time()-cm_cfg('offer_ttl',86400);
     return $o;

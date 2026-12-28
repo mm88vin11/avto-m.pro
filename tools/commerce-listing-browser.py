@@ -116,5 +116,32 @@ with sync_playwright() as pw:
             if market=='ozon' and width in (390,1440):
                 where.screenshot(path=scr/f'listing-{width}.png')
         page.goto(url+path)
+    # An owner can abandon an approved but unsent version, without contacting the seller.
+    subprocess.run(php+['-r',"""require 'site/app/lib/bootstrap.php';require APP_DIR.'/commerce/core.php';
+if(!cfg('dev')||!cm_cfg('test')||!str_starts_with(basename(getcwd()),'avtom_test_'))exit(2);
+$product=cm_product('LAP-10488');
+$cfg=&$GLOBALS['CFG']['commerce']['channels']['ozon.0'];
+$cfg['publish']=true;
+$cfg['categories'][cm_item($product)['category_id']]['defaults']=['attributes'=>[]];
+$input=['price'=>'1010.49','package'=>['length'=>120,'height'=>45,'width'=>65,'weight'=>385],
+    'fields'=>[],'vat'=>'0','barcode'=>'4600000000000'];
+$market='ozon'; $shop=0;
+$scope=cm_placement_scope($market,$shop);
+$digest=cm_publication_digest($product,$market,$input,cm_publication($product,$market,$shop,$input));
+cm_placement_enqueue(compact('product','market','shop','input','scope','digest'),'Владелец');
+"""],cwd=here,check=True)
+    page.goto(url+'/admin/commerce/cards?placements=1')
+    audit()
+    page.locator('summary').filter(has_text='Отменить задание').first.click()
+    cancel=page.locator('form:has([value=placement_review])').first
+    cancel.locator('[name=checked]').check()
+    for width in (320,390,768,1440):
+        page.set_viewport_size({'width':width,'height':980})
+        audit()
+        if width in (390,1440):cancel.locator('xpath=ancestor::section[1]').screenshot(path=scr/f'placements-{width}.png')
+    send(cancel.locator('button'))
+    audit()
+    assert 'Передача отменена' in page.locator('body').inner_text()
+    assert not page.locator('form:has([value=placement_review])').count()
     browser.close()
 print('PASS',checks,'placement checks, three channels, separate non-live drafts and human validation',flush=True)

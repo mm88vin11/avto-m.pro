@@ -72,7 +72,8 @@ function cm_market_amount(string $remote,int $warehouse,int $count,int $sum):arr
 }
 function cm_replay_order(array $data,?string $accepted=null):bool {
     $market=$data['market'];$shop=$data['shop'];$event=$data['event'];
-    return cm_tx(function()use($market,$shop,$event,$accepted){
+    return cm_tx(function()use($market,$shop,$event,$accepted,$data){
+        cm_conn_read(true);
         $cfg=cm_cfg('channels',[])["$market.$shop"]??[];
         $since=(int)($cfg['since']??0);
         $match=$market==='ym'?($cfg['campaign']??null):($cfg['warehouse']??null);
@@ -88,6 +89,11 @@ function cm_replay_order(array $data,?string $accepted=null):bool {
             cm_log('Пропущен повтор заказа',"$market · $shop · ".$event['id'].' · '.$reason);
             return false;
         }
+        // The original seller and warehouse must still own this event. Legacy kit
+        // reviews have their own owner-confirmed, live account and stock snapshot.
+        if(isset($data['scope'])||$accepted===null)cm_order_stream_require($market,$shop,$data['scope']??'');
+        $latest=q_val("SELECT payload FROM cm_job WHERE uniq=? AND kind='order'",["order:$market:$shop:".$event['id']]);
+        if($latest!==null&&json_decode($latest,true,40,JSON_THROW_ON_ERROR)!==$data)return false;
         cm_external_order($market,$shop,$event,$accepted);
         return true;
     });
@@ -179,43 +185,65 @@ function cm_page_messages(string $m,int $s,string $kind,string $cursor,bool $his
     }
     return [$rows,$next?cm_json($next):''];
 }
+function cm_order_stream_require(string $market,int $shop,string $scope):void {
+    cm_require($scope!=='','Исходный кабинет заказа не подтверждён. Обновите заказы площадки, затем проверьте очередь.');
+    cm_require($scope===cm_stock_stream_scope("$market.$shop"),
+        'Магазин, склад или ключ доступа изменились. Сверьте подключение и обновите заказы площадки.');
+}
+// Use short write transactions and isolate individual failed reservations. A seller change
+// between the network response and a batch, or between batches, must invalidate the page.
+function cm_order_import_batch(string $market,int $shop,string $scope,array $rows):void {
+    cm_tx(function()use($market,$shop,$scope,$rows){
+        cm_order_stream_require($market,$shop,$scope);
+        foreach($rows as $event){
+            $uniq="order:$market:$shop:".($event['id']??'');
+            $prior=q_val("SELECT payload FROM cm_job WHERE uniq=? AND state IN ('review','pending','retry','running')",[$uniq]);
+            if($prior!==null){
+                $held=json_decode($prior,true,40,JSON_THROW_ON_ERROR);
+                if(($held['scope']??'')===$scope&&($held['event']['version']??0)>($event['version']??0))continue;
+            }
+            db()->exec('SAVEPOINT cm_order_row');
+            try{
+                cm_external_order($market,$shop,$event);
+                q("UPDATE cm_job SET state='done',updated=?,error='' WHERE uniq=? AND state IN ('review','pending','retry','running')",[time(),$uniq]);
+            }catch(DomainException $x){
+                db()->exec('ROLLBACK TO cm_order_row');
+                $payload=cm_json(compact('market','shop','scope','event'));
+                q("INSERT INTO cm_job(uniq,kind,payload,state,next,error,created,updated) VALUES(?,'order',?,'review',?,?,?,?)
+                    ON CONFLICT(uniq) DO UPDATE SET payload=excluded.payload,state='review',error=excluded.error,updated=excluded.updated",
+                    [$uniq,$payload,time(),$x->getMessage(),time(),time()]);
+            }finally{
+                db()->exec('RELEASE cm_order_row');
+            }
+        }
+    });
+}
+
 // One page per stream per run. Never move the cursor past a failed network response.
 function cm_pull(string $market,int $shop,string $kind):int {
     if($kind!=='order')return cm_inbox_pull($market,$shop,$kind);
     cm_conn_read(true);
-    $c=cm_feed($market,$shop);
-    cm_require(in_array($kind,['order','question','review'],true)&&!empty($c[$kind]),'Импорт выключен.');
     $name="$market.$shop.$kind";
     $old=q_one('SELECT * FROM cm_sync WHERE name=?',[$name]);
     $scope=cm_stock_stream_scope("$market.$shop");
+    $c=cm_feed($market,$shop);
+    cm_require(!empty($c[$kind]),'Импорт выключен.');
     $cur=json_decode($old['cursor']??'[]',true);
     if(($cur['scope']??'')!==$scope)$cur=[];
     $cursor=$cur['next']??'';$to=$cur['to']??time();
     $cutover=(int)($c['since']??0);
-    if($kind==='order')cm_require($cutover>0&&$cutover<=time(),'Задайте дату начала учёта продаж для этого магазина.');
-    [$rows,$next]=$kind==='order'?cm_page_orders($market,$shop,$c,$cursor,max($to-28*86400,$cutover),$to):cm_page_messages($market,$shop,$kind,$cursor);
-    cm_require($scope===cm_stock_stream_scope("$market.$shop"),'Пока загружалась страница, настройки магазина изменились. Повторите проверку заказов.');
+    cm_require($cutover>0&&$cutover<=time(),'Задайте дату начала учёта продаж для этого магазина.');
+    cm_require($scope!=='','Проверьте кабинет и склад для импорта заказов.');
+    [$rows,$next]=cm_page_orders($market,$shop,$c,$cursor,max($to-28*86400,$cutover),$to);
     cm_require($next===''||$next!==$cursor,'Площадка повторила страницу. Обратитесь к специалисту.');
-    $n=0;
-    foreach($rows as $e){
-        if($kind==='order'){
-            if(($e['created']??0)<$cutover)continue;
-            $uniq="order:$market:$shop:".($e['id']??'');
-            try {
-                cm_external_order($market,$shop,$e);
-                q("UPDATE cm_job SET state='done',updated=?,error='' WHERE uniq=? AND state IN ('review','pending','retry')",[time(),$uniq]);
-            }catch(DomainException $x){
-                $payload=cm_json(compact('market','shop')+['event'=>$e]);
-                q("INSERT INTO cm_job(uniq,kind,payload,state,next,error,created,updated) VALUES(?,'order',?,'review',?,?,?,?)
-                    ON CONFLICT(uniq) DO UPDATE SET payload=excluded.payload,state='review',error=excluded.error,updated=excluded.updated",
-                    [$uniq,$payload,time(),$x->getMessage(),time(),time()]);
-            }
-        }else cm_message($market,$shop,$kind,$e);
-        $n++;
-    }
-    q("INSERT INTO cm_sync(name,cursor,updated,error) VALUES(?,?,?,'') ON CONFLICT(name) DO UPDATE SET cursor=excluded.cursor,updated=excluded.updated,error=''",
-        [$name,$next?cm_json(compact('next','to','scope')):'',time()]);
-    if($next===''&&$scope!=='')q('INSERT INTO cm_stock_stream(name,scope,checked) VALUES(?,?,?)
-        ON CONFLICT(name) DO UPDATE SET scope=excluded.scope,checked=excluded.checked',[$name,$scope,$to]);
-    return $n;
+    $rows=array_filter($rows,static fn($e)=>($e['created']??0)>=$cutover);
+    foreach(array_chunk($rows,10) as $batch)cm_order_import_batch($market,$shop,$scope,$batch);
+    cm_tx(function()use($market,$shop,$name,$next,$to,$scope){
+        cm_order_stream_require($market,$shop,$scope);
+        q("INSERT INTO cm_sync(name,cursor,updated,error) VALUES(?,?,?,'') ON CONFLICT(name) DO UPDATE SET cursor=excluded.cursor,updated=excluded.updated,error=''",
+            [$name,$next?cm_json(compact('next','to','scope')):'',time()]);
+        if($next==='')q('INSERT INTO cm_stock_stream(name,scope,checked) VALUES(?,?,?)
+            ON CONFLICT(name) DO UPDATE SET scope=excluded.scope,checked=excluded.checked',[$name,$scope,$to]);
+    });
+    return count($rows);
 }

@@ -138,6 +138,8 @@ function cm_retry_job(int $id,string $actor):void {
         $job=q_one("SELECT * FROM cm_job WHERE id=? AND state='review'",[$id]);
         cm_require($job,'Состояние задания изменилось. Обновите очередь.');
         if(in_array($job['kind'],['payment','refund_status','shipping_status','delivery'],true))cm_billing_wait_guard($job['uniq']);
+        cm_require(!in_array($job['kind'],['publish','wb_media'],true),'Откройте историю карточек и сверьте отправку в кабинете.');
+        if($job['kind']==='ozon_import')cm_require(cm_placement_pollable($job['payload']),'Уточните магазин и задание в истории карточек.');
         if($job['kind']==='delivery'){
             $v=json_decode($job['payload'],true);
             $sale=cm_int($v['id']??0,1,2147483647);

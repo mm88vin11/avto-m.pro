@@ -61,32 +61,47 @@ function cm_supplier_load(int $supplier,string $sku,string $brand,?array $job=nu
         cm_require(q_val('SELECT connector FROM cm_supplier WHERE id=?',[$supplier])===$key
             &&(cm_cfg('suppliers',[])[$key]??null)===$api&&$read()===$before,
             'Пока поставщик отвечал, изменились подключение или предложение. Сверьте актуальные условия.');
-        return cm_offer($supplier,$r+['description'=>$before['description']??'']);
+        $offer=cm_offer($supplier,$r+['description'=>$before['description']??'']);
+        cm_vendor_snapshot($offer,$key,$api,$r['attributes']??null);
+        return $offer;
     });
 }
-function cm_public_offers(string $query):array {
-    if(trim($query)===''||mb_strlen($query)>100) return [];
-    $rows=q_all('SELECT o.*,s.name,s.tiers,s.delay FROM cm_offer o JOIN cm_supplier s ON o.supplier=s.id
-        WHERE o.sku=? AND o.qty>0 AND o.updated>=? AND s.visible=1 LIMIT 100',[mb_strtoupper(trim($query)),time()-cm_cfg('offer_ttl',86400)]);
-    foreach($rows as &$row){
+function cm_public_offers(string $query,string $brand='',?int $offer=null):array {
+    $sku=mb_strtoupper(trim($query));
+    $brand=mb_strtoupper(trim($brand));
+    if($sku===''||mb_strlen($sku)>100||mb_strlen($brand)>100)return [];
+    $args=[$sku,time()-cm_cfg('offer_ttl',86400)];
+    $where='';
+    if($brand!==''){$where.=' AND o.brand=?';$args[]=$brand;}
+    if($offer!==null){$where.=' AND o.id=?';$args[]=$offer;}
+    $rows=q('SELECT o.id,o.sku,o.brand,o.title,o.qty,o.supplier,o.cost,o.days,s.tiers,s.delay
+        FROM cm_offer o JOIN cm_supplier s ON o.supplier=s.id
+        WHERE o.sku=? AND o.qty>0 AND o.updated>=? AND s.visible=1'.$where.' ORDER BY o.id',$args);
+    $routes=null;$list=[];
+    foreach($rows as $row){
+        $slot=cm_vendor_slot($row,$routes??=cm_vendor_routes());
+        if($slot['eta']>730)continue;
         $row['retail']=cm_retail($row['cost'],json_decode($row['tiers'],true));
-        $row['eta']=$row['days']+$row['delay'];
-        unset($row['cost'],$row['tiers'],$row['delay'],$row['supplier']);
+        unset($row['cost'],$row['tiers'],$row['delay'],$row['supplier'],$slot['supplier_slot']);
+        $list[]=$row+$slot;
+        if(count($list)>=100)break;
     }
-    unset($row);
-    usort($rows,fn($a,$b)=>[$a['retail'],$a['eta']]<=>[$b['retail'],$b['eta']]);
-    return $rows;
+    usort($list,fn($a,$b)=>[$a['retail'],$a['eta'],$a['id']]<=>[$b['retail'],$b['eta'],$b['id']]);
+    return $list;
 }
-function cm_product_draft(int $offer):int {
-    return cm_tx(function()use($offer){
+function cm_product_draft(int $offer,bool $withText=true):int {
+    return cm_tx(function()use($offer,$withText){
         $o=q_one('SELECT * FROM cm_offer WHERE id=?',[$offer]);
         cm_require($o,'Предложение не найдено.');
-        cm_require(!q_val('SELECT id FROM products WHERE sku=?',[$o['sku']]),'Артикул уже в каталоге. Откройте существующий товар.');
-        $brand=null;
-        foreach(q_all('SELECT id,name FROM brands') as $b) if(mb_strtoupper($b['name'])===$o['brand']) $brand=$b['id'];
+        cm_wh_register();
+        cm_require(!q_val('SELECT id FROM products WHERE wh_upper(sku)=?',[$o['sku']]),'Артикул уже в каталоге. Откройте существующий товар.');
+        $o['title']=cm_text(strip_tags($o['title']),300);
+        $brands=q_all('SELECT id FROM brands WHERE wh_upper(name)=? LIMIT 2',[$o['brand']]);
+        cm_require(count($brands)<=1,'В каталоге несколько одинаковых названий бренда. Сначала проверьте справочник.');
+        $brand=$brands[0]['id']??null;
         if(!$brand) $brand=q_ins('brands',['slug'=>slugify($o['brand']).'-'.substr(cm_id(),0,8),'name'=>$o['brand'],'published'=>0]);
         $product=q_ins('products',['sku'=>$o['sku'],'sku_norm'=>norm_code($o['sku']),'brand_id'=>$brand,'name'=>$o['title'],
-            'slug'=>slugify($o['title'].'-'.$o['sku']).'-'.substr(cm_id(),0,6),'description'=>strip_tags($o['description']),'published'=>0,'created_at'=>now(),'updated_at'=>now()]);
+            'slug'=>slugify($o['title'].'-'.$o['sku']).'-'.substr(cm_id(),0,6),'description'=>$withText?trim(strip_tags($o['description'])):'','published'=>0,'created_at'=>now(),'updated_at'=>now()]);
         cm_part($product,$offer,1);
         return $product;
     });

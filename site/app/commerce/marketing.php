@@ -24,6 +24,8 @@ function cm_marketing_date($value,bool $withTime=false):?int {
 }
 function cm_marketing_input(array $v):array {
     $segment=cm_crm_segment($v)+['history'=>cm_text($v['history']??'',3,true),'model'=>cm_text($v['model']??'',100,true)];
+    $gap=cm_mkt_policy()['gap'];
+    if($gap>0)$segment['quiet_days']=max($segment['quiet_days']??0,$gap);
     $segment['garage']=cm_text($v['garage']??'',3,true);
     cm_require(isset(CM_MKT_GARAGE[$segment['garage']]),'Проверьте условие для гаража.');
     cm_require(isset(CM_MKT_HISTORY[$segment['history']]),'Выберите историю покупок.');
@@ -85,10 +87,15 @@ function cm_marketing_audience(array $input,?int $only=null):PDOStatement {
         $selected='WHERE customer='.$only;
         $where[]='c.id=?';$args[]=$only;
     }
+    $duplicate='0';
+    if(isset($input['final'])){
+        [$duplicate,$before]=cm_mkt_collision($input['subject'],$input['final'],$input['starts']??time());
+        $args=array_merge($before,$args);
+    }
     // Restrict work to one customer on the final delivery check.
     return q("WITH sales AS (SELECT * FROM cm_crm_sales $selected),
         b AS (SELECT customer,SUM(bonus) points FROM cm_ledger $selected GROUP BY customer)
-    SELECT c.id,c.email,c.name,c.consent_version,sales.received,COALESCE(sales.purchases,0) purchases,
+    SELECT c.id,c.email,c.name,c.consent_version,$duplicate AS duplicate,sales.received,COALESCE(sales.purchases,0) purchases,
         COALESCE(sales.turnover,0) turnover,COALESCE(b.points,0) points,
         (SELECT MAX(m.updated) FROM cm_mkt_member m WHERE m.customer=c.id AND m.state='sent') last_sent
     FROM cm_customer c LEFT JOIN sales ON sales.customer=c.id LEFT JOIN b ON b.customer=c.id
@@ -104,11 +111,9 @@ function cm_marketing_snapshot(array $input,int $page=1):array {
     if($coupon)$body.="\nПромокод ".$coupon['code'].' на '.cm_decimal($coupon['bp']).'% до '.date('d.m.Y',$coupon['expires']).'.';
     if($input['bonus'])$body.="\nНачислено бонусов на ".cm_rub($input['bonus']).'.';
     $ctx=hash_init('sha256');$policy=cm_mkt_policy();$duplicates=0;
-    $when=$input['starts']??time();
     hash_update($ctx,cm_json([$input,$coupon,$policy['version']]));
     $offset=($page-1)*40;$rows=[];$count=0;
-    foreach(cm_marketing_audience($input) as $row){
-        $row['duplicate']=cm_mkt_conflict($row['id'],$input['subject'],$body,$when);
+    foreach(cm_marketing_audience($input+['final'=>$body]) as $row){
         if($row['duplicate'])$duplicates++;
         hash_update($ctx,cm_json($row));
         if($count>=$offset&&$count<$offset+40)$rows[]=$row;
@@ -147,12 +152,17 @@ function cm_marketing_launch(array $view,bool $legacy=false):int {
         'bp'=>$coupon['bp']??null,'expires'=>$coupon['expires']??null,'bonus'=>$v['bonus'],'audience'=>$view['count']
     ]);
     // Freeze only the approved IDs and consent versions. Don't duplicate addresses in queued payloads.
-    foreach(cm_marketing_audience($v) as $row){
+    $ctx=hash_init('sha256');$count=0;
+    hash_update($ctx,cm_json([$v,$coupon,cm_mkt_policy()['version']]));
+    foreach(cm_marketing_audience($v+['final'=>$view['body']]) as $row){
+        hash_update($ctx,cm_json($row));$count++;
         $customer=$row['id'];$ref="campaign:{$view['batch']}:$customer";
         q_ins('cm_mkt_member',['campaign'=>$id,'customer'=>$customer,'version'=>$row['consent_version'],'state'=>'queued','updated'=>$now]);
         cm_queue('email',$ref,['campaign_id'=>$id,'customer'=>$customer,'marketing'=>true],max(0,($v['starts']??$now)-time()));
         if($legacy&&$v['bonus'])cm_entry($customer,null,'Бонусы по акции',0,$v['bonus'],$ref);
     }
+    cm_require($count===$view['count']&&hash_equals($view['digest'],hash_final($ctx)),
+        'Аудитория изменилась при подготовке. Проверьте условия заново.');
     cm_log('Рассылка подтверждена',"№$id · ".$view['count'].' получателей',$view['actor']);
     return $id;
 }

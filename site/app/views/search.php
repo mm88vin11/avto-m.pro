@@ -9,7 +9,10 @@ if(isset($_GET['brand'])&&is_string($_GET['brand'])){
     try{
         [$lookupSku,$lookupBrand]=cm_lookup_pair($qs,$_GET['brand']);
         $lookupStatus=cm_lookup_status($lookupSources,$lookupSku,$lookupBrand);
-    }catch(DomainException $e){$lookupBrand='';}
+    }catch(DomainException $e){
+        $lookupBrand='';
+        if(trim($_GET['brand'])!=='')$lookupError=$e->getMessage();
+    }
 }
 if($lookupPoll)json_out(['pending'=>$lookupStatus==='pending']);
 if($lookupSources||$lookupPost){
@@ -38,8 +41,7 @@ $page = max(1, min((int)ceil($n / $pageSize), (int)($_GET['page'] ?? 1)));
 $offset = ($page - 1) * $pageSize;
 $catalogPage = fn(int $number) => '/search?' . http_build_query(['q' => $qs] + ($number > 1 ? ['page' => $number] : []));
 if ($qs !== '' && $page === 1) search_log($qs, $n);
-$offers=$page===1 ? cm_public_offers($qs) : [];
-if($lookupBrand!==''&&$lookupStatus!=='')$offers=array_filter($offers,fn($o)=>$o['brand']===$lookupBrand);
+$offers=$page===1&&$lookupError==='' ? cm_public_offers($qs,$lookupBrand) : [];
 if($offers||$lookupSources||$lookupError)meta('commerce',true);
 meta('title', ($qs !== '' ? 'Поиск: ' . $qs : 'Поиск') . ' | AVTO-M');
 meta('robots', 'noindex, follow');
@@ -77,7 +79,8 @@ meta('canonical', '/search');
   <?php endif ?>
   <?php if($offers): ?><section class="cm cm-sheet"><h2>Под заказ у поставщиков</h2>
     <?php foreach($offers as $offer): ?><div class="cm-row"><div><strong><?= h($offer['brand'].' · '.$offer['sku']) ?></strong><div><?= h($offer['title']) ?></div></div>
-    <span><?= (int)$offer['qty'] ?> шт. · <?= $offer['eta']? $offer['eta'].' '.plural($offer['eta'],'день','дня','дней'):'Сегодня' ?></span>
+    <span><?= (int)$offer['qty'] ?> шт. · <?= $offer['eta']? $offer['eta'].' '.plural($offer['eta'],'день','дня','дней'):'Сегодня' ?>
+    <?php if($offer['dispatch']): ?><small><?= h($offer['window']) ?></small><?php endif ?></span>
     <b><?= cm_rub($offer['retail']) ?></b><?php if(shop_checkout_open()): ?><a href="/account/request?offer=<?= $offer['id'] ?>">Запросить поставку</a><?php endif ?></div>
     <?php endforeach ?></section><?php endif ?>
   <?php if ($items): ?>

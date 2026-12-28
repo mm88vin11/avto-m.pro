@@ -81,10 +81,10 @@ try{
     $poll=array_fill_keys(array_values(array_intersect_key($ids,array_flip(CM_JOB_POLL))),$now);
     $poll[$ids['refund_status']]--;
     $result=cm_queue_poll(['checks'=>$poll],'QA');
-    check(str_contains($result['text'],'· 3.')&&str_contains($result['text'],'· 1.'));
+    check(str_contains($result['text'],'проверок статуса · 2.')&&str_contains($result['text'],'изменилось · 2.'));
     foreach($ids as $kind=>$id){
         $r=q_one('SELECT * FROM cm_job WHERE id=?',[$id]);
-        $pending=isset($poll[$id])&&$poll[$id]===$now;
+        $pending=$kind!=='ozon_import'&&isset($poll[$id])&&$poll[$id]===$now;
         check($r['state']===($pending?'pending':'review')&&$r['next']===$now+720);
     }
     $retry=cm_queue_poll(['checks'=>$poll],'QA');

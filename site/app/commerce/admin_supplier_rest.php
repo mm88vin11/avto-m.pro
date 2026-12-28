@@ -43,6 +43,10 @@ $active=!isset($api['enabled'])||$api['enabled'];
 <div class="cm-row"><div><strong><?= h($row['title']) ?></strong><small><?= h($row['brand'].' · '.$row['sku']) ?></small></div>
 <div><strong><?= cm_rub(cm_cents($row['cost'])) ?></strong><small>Закупка за штуку</small></div><span><?= $row['qty'] ?> шт.</span><span>Поставка <?= $row['days'] ?> дн.</span></div>
 <div class="cm-row"><span>Склад · <?= h($map['warehouse']!==''?$map['warehouse']:'без фильтра') ?></span><span>Цена · <?= CM_SUPPLIER_COST[$map['cost_unit']] ?></span><span>Срок · <?= CM_SUPPLIER_LEAD[$map['lead_unit']] ?></span></div>
+<?php if(!empty($row['attributes'])): ?>
+<h3>Распознано характеристик · <?= count($row['attributes']) ?></h3>
+<?php foreach($row['attributes'] as $a): ?><div class="cm-row"><span><?= h($a['code']) ?></span><b><?= h($a['value'].' '.$a['unit']) ?></b></div><?php endforeach ?>
+<?php elseif(isset($map['fields']['attributes'])): ?><p>Совпадений с характеристиками каталога нет. Сверьте коды, типы и единицы измерения.</p><?php endif ?>
 <?php if($impact['suppliers']): ?>
 <h3>С учётом наценки и запаса по сроку</h3>
 <?php foreach(array_slice($impact['suppliers'],0,20) as $s): ?>
@@ -73,12 +77,13 @@ if($retry&&is_array($_POST['column']??null))$fields=array_filter($_POST['column'
 <?= cm_form('supplier_rest_preview',$base,'cm-stack',$route) ?>
 <?= cm_field('path','Путь к списку предложений, пусто для верхнего уровня',$input('path',implode("\n",$map['rows']??[])),'textarea',false,'maxlength="1000" spellcheck="false"') ?>
 <div class="cm-grid">
-<?php foreach(CM_SUPPLIER_FIELDS as $field=>$label)echo cm_field('column['.$field.']',$label,$fields[$field]??$field,'text',$field!=='description','maxlength="100" spellcheck="false"') ?>
+<?php foreach(CM_SUPPLIER_FIELDS as $field=>$label)echo cm_field('column['.$field.']',$label,$fields[$field]??($field==='attributes'?'':$field),'text',!in_array($field,['description','attributes'],true),'maxlength="100" spellcheck="false"') ?>
 </div>
 <div class="cm-grid">
 <?= cm_select('cost_unit','Цена в ответе',CM_SUPPLIER_COST,$input('cost_unit',$map['cost_unit']??'rub'))
     .cm_select('lead_unit','Срок в ответе',CM_SUPPLIER_LEAD,$input('lead_unit',$map['lead_unit']??'days')) ?>
 </div>
+<small>Описание и характеристики необязательны. Для характеристик укажите поле со списком значений. Принимаем точный код или название из справочника, значение и единицу измерения.</small>
 <small>Принимаем только валюту RUB и остатки в штуках. Часы округляются вверх до целого дня.</small>
 <div class="cm-grid">
 <?= cm_field('warehouse_column','Поле склада',$input('warehouse_column',$map['warehouse_column']??''),'text',false,'maxlength="100"')

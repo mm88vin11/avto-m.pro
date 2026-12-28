@@ -1,6 +1,8 @@
 <?php
 if (!defined('AVTOM')) exit;
 
+if(isset($_GET['placements'])){require __DIR__.'/admin_placements.php';return;}
+echo '<div class="cm-actions"><a class="cm-button" href="?placements=1">История отправок</a></div>';
 if(!$pid){echo '<section class="cm-sheet"><h2>Создать карточку</h2><p>Откройте товар по артикулу или начните с предложения поставщика. Для новой запчасти можно собрать описание и инфографику перед отправкой.</p><div class="cm-actions"><a href="/admin/commerce/suppliers">По данным поставщика</a><a href="/admin/products/new">Заполнить вручную</a></div></section>';return;}
 $draft=q_one('SELECT * FROM cm_draft WHERE product=? ORDER BY id DESC LIMIT 1',[$pid]);
 if(isset($_GET['draft']))$draft=q_one('SELECT * FROM cm_draft WHERE product=? AND id=?',[$pid,(int)$_GET['draft']]);

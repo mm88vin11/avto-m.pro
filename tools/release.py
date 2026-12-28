@@ -38,7 +38,7 @@ def write(label,records):
         if check.testzip() is not None or set(check.namelist())!=set(entries):
             raise ValueError('ZIP verification failed')
     digest=hashlib.sha256(path.read_bytes()).hexdigest()
-    path.with_suffix('.json').write_text(json.dumps(dict(commit=head,base=base,sha256=digest,files=entries),indent=2,ensure_ascii=False)+'\n')
+    path.with_suffix('.json').write_text(json.dumps(dict(commit=head,kind='patch' if label.endswith('-patch') else 'full',base=base if label.endswith('-patch') else None,sha256=digest,files=entries),indent=2,ensure_ascii=False)+'\n')
     print(path,len(entries),'files',digest)
 
 parser=argparse.ArgumentParser()
@@ -65,3 +65,10 @@ with zipfile.ZipFile(io.BytesIO(git('archive','--format=zip',head+':site'))) as 
             raise ValueError('Deleted files require a separate upgrade procedure')
         names={p[5:] for p in git('diff','--name-only','-z',base,head,'--','site').decode().split('\0') if p}
         write(label+'-patch',names)
+        with zipfile.ZipFile(io.BytesIO(git('archive','--format=zip',base+':site'))) as old:
+            expected={}
+            for entry in old.infolist():
+                if not entry.is_dir():
+                    validate(entry.filename)
+                    expected[entry.filename]=hashlib.sha256(old.read(entry)).hexdigest()
+            (out/(label+'-before.json')).write_text(json.dumps(dict(commit=base,kind='baseline',files=expected),indent=2,ensure_ascii=False)+'\n')

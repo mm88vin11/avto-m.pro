@@ -107,7 +107,7 @@ function cm_supplier_rest_config(array $api):array {
         &&is_array($rest['request'])&&count($rest['request'])===2&&isset($rest['request']['sku'],$rest['request']['brand'])
         &&$rest['request']['sku']!==$rest['request']['brand']
         &&is_array($rest['fields'])&&!array_diff($required,array_keys($rest['fields']))
-        &&!array_diff(array_keys($rest['fields']),[...$required,'description']),$error);
+        &&!array_diff(array_keys($rest['fields']),[...$required,'description','attributes']),$error);
     foreach([...$rest['rows'],...array_values($rest['request']),...array_values($rest['fields'])] as $field){
         cm_require(is_string($field)&&preg_match('/^[\p{L}_][\p{L}\p{N}_. -]{0,99}$/uD',$field),$error);
     }
