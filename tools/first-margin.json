@@ -1,0 +1,31 @@
+{
+  "currency": "RUB",
+  "market": "ozon",
+  "components": [
+    {"ref": "A", "units": 1, "plan_unit": "530.00", "actual_unit": "550.00"},
+    {"ref": "B", "units": 2, "plan_unit": "240.00", "actual_unit": "248.00"},
+    {"ref": "C", "units": 1, "plan_unit": "130.00", "actual_unit": "120.00"}
+  ],
+  "prices": {"wb": "2260", "ozon": "2370", "ymarket": "2420", "avito": "2510"},
+  "plan": {
+    "price": "2500.00",
+    "target_pct": "20",
+    "commission_pct": "15",
+    "acquiring_pct": "1.5",
+    "tax_pct": "6",
+    "ads_pct": "2",
+    "shipping": "120",
+    "packing": "30",
+    "other": "10"
+  },
+  "report": {
+    "revenue": "2300.00",
+    "commission": "368",
+    "shipping": "138",
+    "acquiring": "34.50",
+    "ads": "46",
+    "other": "5",
+    "payout": "1708.50"
+  },
+  "seller": {"tax": "138", "packing": "35", "other": "8"}
+}

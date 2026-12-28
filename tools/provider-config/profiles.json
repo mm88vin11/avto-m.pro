@@ -1,0 +1,57 @@
+{
+  "payments.yoo": {
+    "title": "ЮKassa, карта и СБП",
+    "sample": {"sandbox":true,"sbp":true,"receipt":false,"vat":"","delivery_vat":"","refund_api":false},
+    "need": "ID магазина и отдельный ключ тестового магазина. СБП подключается по договору."
+  },
+  "payments.yandex": {
+    "title": "Яндекс Пэй, карта",
+    "sample": {"sandbox":true,"receipt":false,"vat":"","delivery_vat":"","refund_api":false},
+    "need": "Merchant ID и ключ Яндекс Пэй для стенда. При передаче чека возврат оформляется в кабинете."
+  },
+  "payments.ozon-checkout": {
+    "title": "Ozon Pay Checkout",
+    "sample": {"sandbox":true,"hosts":["pay.example.invalid"],"notifications":false,"receipt":false,"vat":"","delivery_vat":"","refund_api":false},
+    "need": "Тестовый токен Ozon Банка для одного магазина и подтверждённые домены payLink. Для уведомлений нужен отдельный секрет."
+  },
+  "payments.ozon": {
+    "title": "Ozon Pay через адаптер",
+    "sample": {"adapter_host":"adapter.example.invalid","hosts":["pay.example.invalid"]},
+    "need": "Договор с оператором, полный HTTPS-адрес адаптера, токен и домены переходов. Изоляцию стенда обеспечивает оператор."
+  },
+  "delivery.ozon": {
+    "title": "Ozon, фиксированный ПВЗ",
+    "sample": {"point_id":101,"shipment_method_id":501,"price":"250.00","limit":"850.00"},
+    "need": "Ключи Ozon Доставки для бизнеса, действующий способ отгрузки, ID и адрес пункта покупателя. Проверьте лимит со страховкой."
+  },
+  "delivery.search-ozon": {
+    "title": "Ozon, поиск ПВЗ",
+    "sample": {"shipment_method_id":501,"price":"0.00","limit":"850.00","auto_rate":true,"padding":2,"tare":120},
+    "need": "Ключи доставки, активный способ отгрузки и свежий справочник ПВЗ. Для расчёта нужны вес и размеры товаров."
+  },
+  "delivery.express": {
+    "title": "Яндекс Доставка Express",
+    "sample": {"class":"courier","price":"350.00","status_push":false},
+    "need": "Токен Яндекс Доставки, класс тарифа, адрес и контакт отправителя. Вызов курьера подтверждают в кабинете."
+  },
+  "delivery.cdek-v2": {
+    "title": "СДЭК, курьер",
+    "sample": {"from_code":44,"tariff":137,"price":"350.00","limit":"1100.00","status_push":false},
+    "need": "Договор СДЭК API v2, ID клиента и секрет, код города, адрес и контакт отправителя, тариф до двери."
+  },
+  "delivery.cdek-point": {
+    "title": "СДЭК, фиксированный ПВЗ",
+    "sample": {"from_code":44,"tariff":136,"point":"DEMO1","price":"250.00","limit":"900.00","status_push":false},
+    "need": "Договор СДЭК API v2, ID клиента и секрет, город и контакт отправителя, тариф до пункта, код и адрес ПВЗ."
+  },
+  "delivery.search-cdek": {
+    "title": "СДЭК, поиск ПВЗ",
+    "sample": {"from_code":44,"tariff":136,"price":"0.00","limit":"900.00","auto_rate":true,"padding":2,"tare":120,"status_push":false},
+    "need": "Договор СДЭК API v2, ID клиента и секрет, город и контакт отправителя, тариф до пункта, свежий справочник ПВЗ и размеры товаров."
+  },
+  "delivery.cdek": {
+    "title": "СДЭК через адаптер",
+    "sample": {"adapter_host":"adapter.example.invalid","price":"300.00"},
+    "need": "Согласованный с оператором HTTPS-адрес адаптера и токен. Проверьте передачу статусов и тестовый маршрут."
+  }
+}

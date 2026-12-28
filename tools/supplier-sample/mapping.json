@@ -1,0 +1,33 @@
+{
+  "sku": "001-УП/А.2",
+  "brand": "Север",
+  "rows": ["ответ", "предложения"],
+  "fields": {
+    "sku": "товар.номер",
+    "brand": "производитель",
+    "title": "название",
+    "cost": "цена",
+    "currency": "валюта",
+    "qty": "остаток",
+    "days": "поставка",
+    "description": "описание",
+    "attributes": "свойства"
+  },
+  "cost_unit": "kop",
+  "lead_unit": "hours",
+  "warehouse_column": "склад",
+  "warehouse": "007",
+  "simulation": {
+    "tiers": "0=50;1000=35",
+    "delay": 1,
+    "market_prices": ["1290.50", "1190", "1260.50", "1239.50"],
+    "fees": {
+      "commission": 10,
+      "acquiring": 2,
+      "logistics": 65,
+      "packing": 10,
+      "tax": 6,
+      "target": 12
+    }
+  }
+}
